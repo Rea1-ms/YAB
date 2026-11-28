@@ -12,41 +12,57 @@
   import Advanced from './lib/pages/Advanced.svelte';
   import UpdatePage from './lib/pages/Update.svelte';
 
+  const LAST_DIR_KEY = 'baas.lastConfigDir';
+
+  function readLastDir(): string {
+    try {
+      return localStorage.getItem(LAST_DIR_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
   const current = $derived($route);
   const scan = $derived($configScan);
-  const dir = $derived(current?.dir ?? '');
+  let lastDir = $state(readLastDir());
+  const routeDir = $derived(scan.length === 0
+    ? current?.dir
+    : scan.find((c) => c.dir === current?.dir)?.dir);
+  // 全局页没有配置目录，侧栏沿用最近选择的有效配置。
+  const dir = $derived(routeDir
+    ?? (scan.some((c) => c.dir === lastDir) ? lastDir : (scan[0]?.dir ?? '')));
   const page = $derived(current?.page ?? 'home');
   const globalPage = $derived(current?.global ?? null);
-  const currentName = $derived(scan.find((c) => c.dir === dir)?.name ?? dir);
+  const selected = $derived(scan.find((c) => c.dir === dir));
+  const currentName = $derived(selected?.name ?? dir);
+  const configError = $derived(selected?.error);
 
-  // 路由守卫：新建配置待出现后跳转；空 hash 跳第一个配置；目录失效跳回第一个
-  // 全局页（更新与帮助）不参与目录守卫
+  $effect(() => {
+    if (!routeDir || scan.length === 0 || routeDir === lastDir) return;
+    lastDir = routeDir;
+    try {
+      localStorage.setItem(LAST_DIR_KEY, routeDir);
+    } catch {
+      return;
+    }
+  });
+
   $effect(() => {
     const r = current;
     const list = scan;
     const pend = $pendingNavDir;
-    if (r?.global) return;
     if (pend && list.some((c) => c.dir === pend)) {
       pendingNavDir.set(null);
       navigate(pend, 'home');
       return;
     }
-    if (!r) {
-      if (list.length > 0) navigate(list[0].dir, 'home');
-      return;
-    }
-    if (list.length > 0 && !list.some((c) => c.dir === r.dir) && pend !== r.dir) {
-      navigate(list[0].dir, 'home');
-    }
+    if (r?.global || !dir) return;
+    if (!r || (!routeDir && pend !== r.dir)) navigate(dir, 'home');
   });
 
   // 切换激活配置：订阅/退订对应 topic；进入全局页时退订全部
   $effect(() => {
-    if (globalPage) {
-      setActiveDir(null);
-      return;
-    }
-    if (current && current.dir) setActiveDir(current.dir);
+    setActiveDir(configError ? null : (routeDir ?? null));
   });
 
   // —— 新建 / 重命名 / 删除 ——
@@ -58,7 +74,7 @@
 
   function onConfigChange(e: Event): void {
     const v = (e.currentTarget as HTMLSelectElement).value;
-    if (v && v !== dir) navigate(v, page);
+    if (v && (v !== dir || globalPage)) navigate(v, page);
   }
 
   function onLangChange(e: Event): void {
@@ -116,7 +132,7 @@
         <button
           class="mini"
           type="button"
-          disabled={!dir}
+          disabled={!dir || !!configError}
           onclick={() => {
             renameValue = currentName;
             showRename = true;
@@ -127,7 +143,7 @@
         <button
           class="mini"
           type="button"
-          disabled={!dir || dir === 'default_config'}
+          disabled={!dir || !!configError || dir === 'default_config'}
           title={$t('default_config 不允许删除')}
           onclick={() => (showDelete = true)}
         >
@@ -171,8 +187,10 @@
   <main class="main">
     {#if globalPage === 'update'}
       <UpdatePage />
-    {:else if !dir}
+    {:else if !routeDir}
       <div class="placeholder">{scan.length === 0 ? $t('等待后端连接…') : $t('暂无配置')}</div>
+    {:else if configError}
+      <div class="placeholder config-error" role="alert">{configError}</div>
     {:else}
       {#key dir}
         {#if page === 'home'}
@@ -322,6 +340,9 @@
     min-width: 0;
     display: flex;
     overflow: hidden;
+  }
+  .config-error {
+    overflow-wrap: anywhere;
   }
   .placeholder {
     margin: auto;

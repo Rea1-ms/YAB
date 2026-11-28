@@ -1,8 +1,17 @@
-param([int]$PreviewProcessId, [string]$Executable, [string]$ReportPath)
+[CmdletBinding(DefaultParameterSetName = 'Preview')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'DesktopCheck')][switch]$CheckDesktop,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][int]$PreviewProcessId,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$Executable,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$ReportPath
+)
 $ErrorActionPreference = 'Stop'
 # Only move the isolated preview supplied by the test; never change display settings.
-$preview = Get-Process -Id $PreviewProcessId
-if ($preview.Path -ne $Executable) { throw 'The preview executable does not match its process.' }
+if (-not $CheckDesktop) {
+    [Console]::WriteLine('loading the native DPI probe')
+    $preview = Get-Process -Id $PreviewProcessId
+    if ($preview.Path -ne $Executable) { throw 'The preview executable does not match its process.' }
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -50,6 +59,8 @@ public static class YabDpiProbe {
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, WindowCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorCallback callback, IntPtr state);
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
@@ -126,17 +137,26 @@ public static class YabDpiProbe {
     }
     static IntPtr Find(int process, string title) {
         var watch = Stopwatch.StartNew();
+        string observed = "";
+        using var preview = Process.GetProcessById(process);
         while (watch.ElapsedMilliseconds < 10000) {
+            if (preview.HasExited) throw new InvalidOperationException("DPI preview exited with code " + preview.ExitCode + " while waiting for " + title);
             IntPtr found = IntPtr.Zero;
+            var titles = new List<string>();
             EnumWindows((window, state) => {
                 uint owner; GetWindowThreadProcessId(window, out owner);
-                if (owner == process && Title(window) == title) found = window;
+                if (owner == process) {
+                    string caption = Title(window);
+                    titles.Add("[" + caption + "]");
+                    if (caption == title) found = window;
+                }
                 return true;
             }, IntPtr.Zero);
+            observed = titles.Count == 0 ? "no top-level windows" : String.Join(", ", titles);
             if (found != IntPtr.Zero) { Thread.Sleep(160); return found; }
             Thread.Sleep(25);
         }
-        throw new TimeoutException("The isolated DPI preview did not reach " + title);
+        throw new TimeoutException("The isolated DPI preview did not reach " + title + ". Observed: " + observed);
     }
     static int[] Bounds(IntPtr window, IntPtr parent) {
         if (window == IntPtr.Zero) return null;
@@ -194,21 +214,35 @@ public static class YabDpiProbe {
             LogicalFace = font.Face, Height = font.Height, Weight = font.Weight, Bounds = bounds, TextHeight = measured.Bottom });
     }
     [DllImport("user32.dll", EntryPoint="GetParent")] static extern IntPtr GetParentWindow(IntPtr window);
+    static List<Rect> ActiveMonitors() {
+        var monitors = new List<Rect>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr dc, ref Rect area, IntPtr state) => {
+            monitors.Add(area); return true;
+        }, IntPtr.Zero);
+        return monitors;
+    }
+    public static string DesktopUnavailableReason() {
+        if (!Environment.UserInteractive) return "No interactive Windows desktop.";
+        const uint DesktopReadObjects = 0x0001;
+        IntPtr desktop = OpenInputDesktop(0, false, DesktopReadObjects);
+        if (desktop == IntPtr.Zero) return "Windows input desktop unavailable (Win32 error " + Marshal.GetLastWin32Error() + ").";
+        CloseDesktop(desktop);
+        return ActiveMonitors().Count == 0 ? "No active monitors in the Windows session." : null;
+    }
     public static List<YabDpiSample> Run(int process, string directory) {
         IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try {
-            var monitors = new List<Rect>();
-            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr dc, ref Rect area, IntPtr state) => {
-                monitors.Add(area); return true;
-            }, IntPtr.Zero);
+            var monitors = ActiveMonitors();
             if (monitors.Count == 0) throw new InvalidOperationException("No active monitors.");
             var samples = new List<YabDpiSample>();
             foreach (string page in new string[] { "sidebar", "progress", "finish" }) {
+                Console.WriteLine("waiting for the " + page + " page");
                 IntPtr window = Find(process, "YAB-DPI-PREVIEW:" + page);
                 Rect original; GetWindowRect(window, out original);
                 var initial = Read(window, page, -1);
                 for (int pass = 0; pass < 4; ++pass) {
                     for (int index = 0; index < monitors.Count; ++index) {
+                        Console.WriteLine("sampling " + page + ", pass " + (pass + 1) + "/4, display " + (index + 1) + "/" + monitors.Count);
                         Rect target = monitors[index];
                         if (!SetWindowPos(window, IntPtr.Zero, target.Left + 20, target.Top + 20, 0, 0, 0x15))
                             throw new InvalidOperationException("Cannot move isolated preview.");
@@ -230,8 +264,14 @@ public static class YabDpiProbe {
     }
 }
 '@
+if ($CheckDesktop) {
+    @{ SkipReason = [YabDpiProbe]::DesktopUnavailableReason() } | ConvertTo-Json -Compress
+    return
+}
 try {
     [YabDpiProbe]::Run($PreviewProcessId, (Split-Path $ReportPath)) | ConvertTo-Json -Depth 5 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+    [Console]::WriteLine('waiting for the preview to close')
+    if (-not $preview.WaitForExit(10000)) { throw 'The finish page did not close the isolated DPI preview.' }
 } finally {
     # This marker ends the preview's inert section; it never installs anything.
     Set-Content -LiteralPath (Join-Path (Split-Path $Executable) 'complete.txt') -Value 'complete' -Encoding utf8

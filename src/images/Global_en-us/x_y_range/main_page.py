@@ -10,6 +10,7 @@ x_y_range = {
     'news-webview': (50, 102, 90, 210),
     'news-webview-detail': (50, 102, 90, 210),
     'news-webview-close': (1194, 22, 1235, 64),
+    'update-notice-schedule': (472, 322, 603, 355),
     'startup-promo-close': (1148, 52, 1198, 99),
     'startup-promo-dismiss': (82, 626, 122, 666),
     'startup-promo-dismiss-2': (84, 636, 112, 664),
@@ -37,13 +38,15 @@ x_y_range = {
     "Failed-to-receive-Platform-Steam-GetEntitlementsAsJsonArray": (440, 275, 840, 390),
     "Failed-to-request-prices": (440, 315, 840, 350),
 
-    'purchase-pyroxenes-menu': (515, 97, 767, 128),
+    'purchase-pyroxenes-menu': (107, 12, 241, 42),
     'purchase-pyroxenes-limited-selected': (307, 167, 459, 195),
     'purchase-pyroxenes-pyroxenes-selected-1': (580, 167, 697, 195),
     'purchase-pyroxenes-pyroxenes-selected-2': (390, 167, 500, 195),
     'purchase-pyroxenes-package-selected-1': (841, 167, 954, 195),
     'purchase-pyroxenes-package-selected-2': (776, 167, 888, 195),
-    'purchase-pyroxenes-daily-free-purchasable': (323, 457, 444, 518),
-    'purchase-pyroxenes-daily-free-non-purchasable': (353, 457, 414, 518),
-    'purchase-pyroxenes-confirm-purchase-notice': (525, 70, 747, 125)
+    'purchase-pyroxenes-general-selected-2': (73, 307, 155, 325),
+    'purchase-pyroxenes-daily-selected': (868, 91, 912, 112),
+    'purchase-pyroxenes-daily-free-purchasable': (361, 414, 408, 432),
+    'purchase-pyroxenes-daily-free-non-purchasable': (361, 414, 408, 432),
+    'purchase-pyroxenes-confirm-purchase-notice': (516, 72, 775, 98)
 }

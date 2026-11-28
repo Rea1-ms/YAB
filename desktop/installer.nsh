@@ -1,4 +1,10 @@
 !include "${__FILEDIR__}\installer-ui.nsh"
+!include "${__FILEDIR__}\installer-data.nsh"
+!ifndef BUILD_UNINSTALLER
+  !ifdef YAB_INSTALL_COPY_DEBUG
+    !include "${__FILEDIR__}\installer-copy-debug.nsh"
+  !endif
+!endif
 
 ; The builder calls this after its own SetDetailsPrint none. Restore only the
 ; live status line, keeping its application-running checks and file operations.
@@ -26,6 +32,9 @@
 !macroend
 
 !macro customInstall
+  !ifmacrodef UAC_AsUser_Call
+    !insertmacro yabPrepareInstallData
+  !endif
   ; Only installed copies may launch automatic installer updates.
   Push $R9
   ClearErrors
@@ -55,6 +64,9 @@
   !endif
   !insertmacro yabUIHeader
   !ifndef BUILD_UNINSTALLER
+    !ifdef YAB_INSTALL_COPY_DEBUG
+      !insertmacro yabCopyDebugFunctions
+    !endif
     Function .onInstSuccess
       YabInstallUI::Complete /NOUNLOAD "$(yabInstalled)"
     FunctionEnd
@@ -64,6 +76,7 @@
     Var yabKeepAppData
     Var yabKeepAppDataCheckbox
     Var yabDataDialog
+    Var yabUninstallLocation
 
     Function un.yabDataPageCreate
       ${if} ${isUpdated}
@@ -75,17 +88,25 @@
       ${if} $yabDataDialog == error
         Abort
       ${endif}
-      ${NSD_CreateCheckbox} 0 12u 100% 16u "$(yabKeepData)"
+      ${NSD_CreateLabel} 0 0 100% 11u "$(yabUninstallLocationLabel)"
+      Pop $0
+      ${NSD_CreateText} 0 13u 100% 14u "$INSTDIR"
+      Pop $yabUninstallLocation
+      SendMessage $yabUninstallLocation ${EM_SETREADONLY} 1 0
+      ${NSD_CreateCheckbox} 0 36u 100% 16u "$(yabKeepData)"
       Pop $yabKeepAppDataCheckbox
-      ${NSD_CreateLabel} 0 40u 100% 90u "$(yabKeepDataText)"
+      ${NSD_CreateLabel} 0 56u 100% 76u "$(yabKeepDataText)"
       Pop $0
       ${NSD_SetState} $yabKeepAppDataCheckbox $yabKeepAppData
+      ; Back bypasses the leave callback. Remember changes as they happen.
+      ${NSD_OnClick} $yabKeepAppDataCheckbox un.yabDataChoiceChanged
       Call un.yabApplyTheme
       !insertmacro yabStyleCheckbox $yabKeepAppDataCheckbox "un."
       nsDialogs::Show
     FunctionEnd
 
-    Function un.yabDataPageLeave
+    Function un.yabDataChoiceChanged
+      Pop $0
       ${NSD_GetState} $yabKeepAppDataCheckbox $yabKeepAppData
     FunctionEnd
 
@@ -97,14 +118,94 @@
       ${if} $yabKeepAppData != ${BST_UNCHECKED}
         Return
       ${endif}
-      ; Use only known application paths, never environment-provided directories.
+      StrCpy $0 $INSTDIR
+      StrCpy $1 $installMode
+      !ifmacrodef UAC_AsUser_Call
+        ${if} ${UAC_IsInnerInstance}
+          ; Send the selected installation to the unelevated process. Only
+          ; that process walks directories writable by the initiating user.
+          !insertmacro UAC_AsUser_Call Function un.yabRemoveAccountData ${UAC_SYNCREGISTERS}
+        ${else}
+          Call un.yabRemoveAccountData
+        ${endif}
+      !else
+        Call un.yabRemoveAccountData
+      !endif
+      IfFileExists "$INSTDIR\config" +4 0
+      IfFileExists "$INSTDIR\data" +3 0
+      Delete "$INSTDIR\.yab-data-owner"
+      Delete "$INSTDIR\desktop-update.json"
+      ClearErrors
+    FunctionEnd
+
+    Function un.yabRemoveAccountData
+      Push $R0
+      Push $R1
+      Push $R2
+      Push $R3
+      StrCpy $R0 $0
+      StrCpy $R1 "current-user"
+      ${if} $1 == "all"
+        StrCpy $R1 "all-users"
+      ${endif}
+      !insertmacro yabReadDataOwner $R0 $R2 $R3
+      !insertmacro yabReadProcessSid
+      ${if} $R2 == ""
+      ${orIf} $R2 == $0
+        !insertmacro yabRemoveDataDirectory "$R0\config"
+        !insertmacro yabRemoveDataDirectory "$R0\data"
+      ${endif}
       SetShellVarContext current
-      !insertmacro yabRemoveDataDirectory "$INSTDIR\config"
+      !insertmacro yabRemoveDataDirectory "$LOCALAPPDATA\YAB\$R1"
       !insertmacro yabRemoveDataDirectory "$APPDATA\yab-desktop"
       ${if} $installMode == "all"
         SetShellVarContext all
       ${endif}
+      Pop $R3
+      Pop $R2
+      Pop $R1
+      Pop $R0
     FunctionEnd
+
+    !ifdef YAB_SAFE_DATA_REMOVAL
+      Function un.yabRemoveOwnedTree
+        Exch $0
+        Push $1
+        Push $2
+        Push $3
+        System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
+        ${if} $1 != -1
+          IntOp $2 $1 & 16
+          ${if} $2 == 0
+            Delete "$0"
+          ${else}
+            IntOp $2 $1 & 0x400
+            ${if} $2 == 0
+              ClearErrors
+              FindFirst $2 $3 "$0\*"
+              ${ifNot} ${Errors}
+                ${do}
+                  ${if} $3 != "."
+                  ${andIf} $3 != ".."
+                    Push "$0\$3"
+                    Call un.yabRemoveOwnedTree
+                  ${endif}
+                  ClearErrors
+                  FindNext $2 $3
+                ${loopUntil} ${Errors}
+                FindClose $2
+              ${endif}
+            ${endif}
+            ; Remove a junction itself and never enumerate its target.
+            RMDir "$0"
+          ${endif}
+        ${endif}
+        Pop $3
+        Pop $2
+        Pop $1
+        Pop $0
+      FunctionEnd
+    !endif
 
     ; The builder removes shortcuts and registry entries after customRemoveFiles.
     ; Retry known program directories deepest first, then the installation root.
@@ -140,9 +241,59 @@
 !macroend
 
 !macro customUnWelcomePage
+  !ifdef UAC_IsInnerInstance
+    Var yabUnWelcomeSeen
+    Var yabUnWelcomeResumed
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE un.yabWelcomePre
+    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.yabWelcomeLeave
+  !endif
   !define MUI_WELCOMEPAGE_TITLE "$(yabUnWelcomeTitle)"
   !insertmacro MUI_UNPAGE_WELCOME
-  UninstPage custom un.yabDataPageCreate un.yabDataPageLeave
+  !ifdef UAC_IsInnerInstance
+    Function un.yabWelcomePre
+      ${if} ${UAC_IsInnerInstance}
+      ${andIf} $yabUnWelcomeResumed != "1"
+        StrCpy $yabUnWelcomeResumed "1"
+        !insertmacro UAC_AsUser_GetGlobalVar $yabUnWelcomeSeen
+        ${if} $yabUnWelcomeSeen == "1"
+          Abort
+        ${endif}
+      ${endif}
+    FunctionEnd
+    Function un.yabWelcomeLeave
+      StrCpy $yabUnWelcomeSeen "1"
+    FunctionEnd
+  !endif
+!macroend
+
+!macro yabUninstallDataPage
+  UninstPage custom un.yabDataPageCreate
+!macroend
+
+!ifmacrondef yabUnregisteredUninstallNotice
+  !macro yabUnregisteredUninstallNotice
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(yabUnregisteredUninstall)"
+  !macroend
+!endif
+
+; These are the two InstallLocation values read by the assisted installer.
+; Its silent old-version removal also supports legacy registrations without them.
+!macro yabRequireUninstallRegistration
+  ${ifNot} ${Silent}
+    StrCpy $R0 $perUserInstallationFolder
+    ${if} ${isForAllUsers}
+    ${orIf} ${UAC_IsInnerInstance}
+      StrCpy $R0 $perMachineInstallationFolder
+    ${elseIfNot} ${isForCurrentUser}
+    ${andIf} $R0 == ""
+      StrCpy $R0 $perMachineInstallationFolder
+    ${endif}
+    ${if} $R0 == ""
+      !insertmacro yabUnregisteredUninstallNotice
+      SetErrorLevel 2
+      Quit
+    ${endif}
+  ${endif}
 !macroend
 
 !macro customUnInit
@@ -176,8 +327,10 @@
 
 ; Tests replace this operation with a log writer and never remove files.
 !ifmacrondef yabRemoveDataDirectory
+  !define YAB_SAFE_DATA_REMOVAL
   !macro yabRemoveDataDirectory DIRECTORY
-    RMDir /r "${DIRECTORY}"
+    Push "${DIRECTORY}"
+    Call un.yabRemoveOwnedTree
   !macroend
 !endif
 

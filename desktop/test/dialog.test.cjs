@@ -4,19 +4,27 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const path = require('path');
 const { spawn } = require('child_process');
+const newTestDirectory = require('./output.cjs').testDirectories([
+  'dark/*.png', 'light/*.png', '*/result.json', '*/pixels.json', '*/readiness-failure.json',
+]);
 
 test('desktop messages render both themes, preserve results and theme system file browsing', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/shell-dialog-'));
+  const scratch = await newTestDirectory('shell-dialog-');
   for (const theme of ['dark', 'light']) {
     const data = path.join(scratch, theme);
     await fs.mkdir(data);
     const env = { ...process.env, YAB_DIALOG_TEST_DATA: data, YAB_DIALOG_TEST_THEME: theme };
     delete env.ELECTRON_RUN_AS_NODE;
     const executable = require('electron');
-    const preview = spawn(executable, [path.join(__dirname, 'dialog-render.cjs')], { env, windowsHide: true, timeout: 35000 });
-    t.after(() => { if (preview.exitCode === null && preview.signalCode === null) preview.kill(); });
+    const preview = spawn(executable, [path.join(__dirname, 'dialog-render.cjs')], { env, windowsHide: true });
+    const phaseTimeout = setTimeout(() => preview.kill(), 35000);
+    preview.once('close', () => clearTimeout(phaseTimeout));
+    t.after(() => {
+      clearTimeout(phaseTimeout);
+      if (preview.exitCode === null && preview.signalCode === null) preview.kill();
+    });
     let output = '';
     let openShell;
     const shellReady = new Promise(resolve => { openShell = resolve; });
@@ -35,6 +43,8 @@ test('desktop messages render both themes, preserve results and theme system fil
     await Promise.race([shellReady, finished.then(result => {
       throw new Error(`Message preview exited before the file dialog: ${JSON.stringify(result)}\n${output}\nPreview data: ${data}`);
     })]);
+    // Give the native picker its own time to open, respond and exit.
+    phaseTimeout.refresh();
     const pixels = path.join(data, 'pixels.json');
     const probe = spawn('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
       '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', pixels, '-Kind', 'shell'],
@@ -60,5 +70,4 @@ test('desktop messages render both themes, preserve results and theme system fil
       assert.ok(channels.every(value => results.systemDark ? value < 100 : value > 150), JSON.stringify(sample));
     }
   }
-  t.diagnostic(`Desktop message and file dialog previews: ${scratch}`);
 });

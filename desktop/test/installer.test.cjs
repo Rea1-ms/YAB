@@ -4,8 +4,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
-const { extractionWithProgress, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
+const { execFile, spawn, spawnSync } = require('child_process');
+const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
+const { desktopLocations } = require('../runtime.cjs');
+const newTestDirectory = require('./output.cjs').testDirectories([
+  '*.bmp', '*-pixels.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
+]);
 
 async function nsisCompiler() {
   const cache = path.resolve(__dirname, '../build/cache/electron-builder');
@@ -23,17 +28,121 @@ function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 30000, ...options });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  return result.stdout;
 }
+
+function currentAccountSid() {
+  return execute('whoami.exe', ['/user', '/fo', 'csv', '/nh']).trim().split('"').at(-2);
+}
+
+function denyDirectoryWrites(directory, sid) {
+  // Deny new files and folders on this directory only. Inherited data grants
+  // and files in the rest of the workspace are unaffected.
+  execute('icacls.exe', [directory, '/deny', `*${sid}:(WD,AD)`, '/Q']);
+}
+
+test('fresh installs check directory permissions and machine installs keep data writable for their owner', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('install-data-permissions-');
+  const source = path.join(scratch, 'permissions.nsi');
+  const installer = path.join(scratch, 'permissions.exe');
+  const installRoot = path.join(scratch, 'installation');
+  const sid = currentAccountSid();
+  const env = { ...process.env, YAB_TEST_ORIGINAL_SID: sid, YAB_TEST_INNER_INSTALLER: '1' };
+  await fs.writeFile(source, String.raw`
+Unicode true
+!include LogicLib.nsh
+!define UAC_IsInnerInstance '$inner == "1"'
+!define UAC_SYNCREGISTERS 1
+!macro UAC_AsUser_Call TYPE NAME FLAGS
+  ReadEnvStr $0 "YAB_TEST_ORIGINAL_SID"
+!macroend
+!include "${path.resolve(__dirname, '../installer-pages.nsh')}"
+!include "${path.resolve(__dirname, '../installer-data.nsh')}"
+Name "YAB isolated data permissions"
+OutFile "${installer}"
+InstallDir "${installRoot}"
+RequestExecutionLevel user
+Var inner
+Var installMode
+LangString yabDirectoryNotWritable 1033 "Cannot write to $INSTDIR"
+Function yabInitTheme
+FunctionEnd
+Section
+  ReadEnvStr $inner "YAB_TEST_INNER_INSTALLER"
+  ReadEnvStr $installMode "YAB_TEST_MODE"
+  ReadEnvStr $0 "YAB_TEST_INSTALL_DIR"
+  StrCmp $0 "" +2
+    StrCpy $INSTDIR $0
+  !insertmacro yabRequireWritableInstallDirectory
+  !insertmacro yabPrepareInstallData
+SectionEnd
+`);
+  const owner = path.join(installRoot, '.yab-data-owner');
+  execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  const personal = path.join(scratch, '自定义目录', 'YAB');
+  execute(installer, ['/S'], { env: { ...env, YAB_TEST_MODE: 'CurrentUser', YAB_TEST_INSTALL_DIR: personal } });
+  assert.ok((await fs.stat(personal)).isDirectory());
+  await assert.rejects(fs.access(path.join(personal, '.yab-data-owner')), { code: 'ENOENT' });
+  const protectedParent = path.join(scratch, 'protected parent');
+  await fs.mkdir(protectedParent);
+  denyDirectoryWrites(protectedParent, sid);
+  for (const destination of [protectedParent, path.join(protectedParent, 'YAB')]) {
+    assert.throws(() => execute(installer, ['/S'], { env: { ...env, YAB_TEST_MODE: 'CurrentUser', YAB_TEST_INSTALL_DIR: destination } }),
+      { actual: 2, expected: 0 }, destination);
+  }
+  assert.deepEqual(await fs.readdir(protectedParent), []);
+  const machineEnv = { ...env, YAB_TEST_MODE: 'all' };
+  execute(installer, ['/S'], { env: machineEnv });
+  assert.equal(await fs.readFile(owner, 'utf16le'), sid);
+  for (const name of ['config', 'data']) {
+    const target = path.join(installRoot, name);
+    const access = execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', [
+      '$acl = [System.IO.Directory]::GetAccessControl($env:YAB_TEST_ACL_TARGET)',
+      '$acl.AreAccessRulesProtected',
+      '$acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference.Value) $($_.FileSystemRights)" }',
+    ].join('\n')], { env: { ...env, YAB_TEST_ACL_TARGET: target } });
+    assert.match(access, /^True\r?$/m);
+    assert.ok(access.split(/\r?\n/).some(rule => rule.startsWith(sid + ' ') && rule.includes('Modify')), access);
+    await fs.writeFile(path.join(target, 'retained.txt'), 'keep');
+  }
+  const otherSid = 'S-1-5-21-1-2-3-1234';
+  execute(installer, ['/S'], { env: { ...machineEnv, YAB_TEST_ORIGINAL_SID: otherSid } });
+  assert.equal(await fs.readFile(owner, 'utf16le'), sid);
+  assert.equal(await fs.readFile(path.join(installRoot, 'data/retained.txt'), 'utf8'), 'keep');
+  denyDirectoryWrites(installRoot, sid);
+  await assert.rejects(fs.writeFile(path.join(installRoot, 'program.txt'), 'denied'),
+    error => ['EACCES', 'EPERM'].includes(error.code));
+  const local = path.join(scratch, 'Local');
+  const locations = { installRoot, appData: path.join(scratch, 'Roaming'), localAppData: local,
+    bundled: true, installed: true, env: {} };
+  const ownerPaths = desktopLocations({ ...locations, readSid: () => sid });
+  const otherPaths = desktopLocations({ ...locations, readSid: () => otherSid });
+  assert.equal(ownerPaths.configRoot, path.join(installRoot, 'config'));
+  assert.equal(ownerPaths.userData, path.join(installRoot, 'data'));
+  assert.equal(otherPaths.configRoot, path.join(local, 'YAB/all-users/config'));
+  assert.equal(otherPaths.userData, path.join(local, 'YAB/all-users/data'));
+});
 
 test('compiled uninstall policy preserves data by default and during upgrades', {
   skip: process.platform !== 'win32',
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const output = path.resolve(__dirname, '../../develop_tools/out');
-  await fs.mkdir(output, { recursive: true });
-  const scratch = await fs.mkdtemp(path.join(output, 'uninstall-policy-'));
+  const scratch = await newTestDirectory('uninstall-policy-');
   const installDir = path.join(scratch, 'test-install');
+  const machineDir = path.join(scratch, 'test-machine');
+  const otherDir = path.join(scratch, 'test-other-account');
+  const sid = currentAccountSid();
+  for (const [folder, owner] of [[machineDir, sid], [otherDir, 'S-1-5-21-1-2-3-1234']]) {
+    await fs.mkdir(path.join(folder, 'config'), { recursive: true });
+    await fs.writeFile(path.join(folder, '.yab-data-owner'), owner, 'utf16le');
+    await fs.writeFile(path.join(folder, 'config/retained.txt'), 'keep');
+    denyDirectoryWrites(folder, sid);
+  }
   for (const mode of [0, 1]) {
     const theme = mode === 0 ? 'dark' : 'light';
     const installer = path.join(scratch, `create-test-uninstaller-${theme}.exe`);
@@ -60,6 +169,16 @@ Var testUpdated
 Var testLog
 Var testEmptyBusy
 Var testEmptyAttempts
+Var testInner
+!define UAC_IsInnerInstance '$testInner == 1'
+!define UAC_SYNCREGISTERS 1
+!macro UAC_AsUser_GetGlobalVar OUTPUT
+  StrCpy @{OUTPUT} 0
+!macroend
+!macro UAC_AsUser_Call TYPE NAME FLAGS
+  FileWrite $testLog "as-launching-account$\r$\n"
+  Call @{NAME}
+!macroend
 !macro _isUpdated _a _b _t _f
   StrCmp $testUpdated "1" "@{_t}" "@{_f}"
 !macroend
@@ -99,6 +218,7 @@ Function un.testMultiUserTheme
   !insertmacro MUI_PAGE_FUNCTION_CUSTOM SHOW
 FunctionEnd
 UninstPage custom un.testMultiUserTheme
+!insertmacro yabUninstallDataPage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE English
 !insertmacro MUI_LANGUAGE SimpChinese
@@ -106,7 +226,8 @@ UninstPage custom un.testMultiUserTheme
 !insertmacro customHeader
 Function un.onInit
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
-  StrCpy $installMode "current"
+  ReadEnvStr $installMode "YAB_PREVIEW_MODE"
+  ReadEnvStr $testInner "YAB_PREVIEW_INNER"
   StrCpy $testUpdated "0"
   StrCpy $testEmptyAttempts 0
   ReadEnvStr $testEmptyBusy "YAB_PREVIEW_EMPTY_BUSY"
@@ -146,16 +267,25 @@ SectionEnd
       { name: 'upgrade after uncheck', args: ['--updated', '--uncheck'], state: 0, remove: false },
       { name: 'nonempty or busy folder', args: [], state: 1, remove: false, busy: true },
       { name: 'child directory released on retry', args: [], state: 1, remove: false, transient: true },
+      { name: 'machine keeps data by default', args: [], state: 1, folder: machineDir },
+      { name: 'machine owner clears their data', args: ['--uncheck'], state: 0, remove: true, folder: machineDir },
+      { name: 'other machine user clears only their own data', args: ['--uncheck'], state: 0, remove: true, folder: otherDir },
+      { name: 'machine update keeps data', args: ['--updated', '--uncheck'], state: 0, folder: machineDir },
     ];
     for (const scenario of cases) {
-      execute(uninstaller, ['/S', ...scenario.args, `_?=${installDir}`], {
-        env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0' },
+      const directory = scenario.folder || installDir;
+      execute(uninstaller, ['/S', ...scenario.args, `_?=${directory}`], {
+        env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0',
+          YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'current', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
       });
       const lines = (await fs.readFile(path.join(scratch, 'result.txt'), 'utf8')).trim().split(/\r?\n/);
       assert.equal(lines[0], `state=${scenario.state}`, scenario.name);
-      const appData = process.env.APPDATA;
-      assert.deepEqual(lines.slice(1), scenario.remove ? [path.join(installDir, 'config'),
-        path.join(appData, 'yab-desktop')] : [], scenario.name);
+      assert.deepEqual(lines.slice(1), scenario.remove ? [
+        ...(scenario.folder ? ['as-launching-account'] : []),
+        ...(directory === otherDir ? [] : ['config', 'data'].map(name => path.join(directory, name))),
+        path.join(process.env.LOCALAPPDATA, 'YAB', scenario.folder ? 'all-users' : 'current-user'),
+        path.join(process.env.APPDATA, 'yab-desktop'),
+      ] : [], scenario.name);
       const cleanup = (await fs.readFile(path.join(scratch, 'empty-cleanup.txt'), 'utf8')).trim();
       const children = (await fs.readFile(path.join(scratch, 'child-cleanup.txt'), 'utf8')).trim();
       if (scenario.args.includes('--updated')) {
@@ -164,10 +294,10 @@ SectionEnd
       } else {
         const attempts = cleanup.split(/\r?\n/);
         assert.equal(attempts.length, scenario.busy ? 3 : scenario.transient ? 2 : 1, 'Empty-directory cleanup has bounded retries.');
-        assert.ok(attempts.every(line => line.toLowerCase() === `${installDir}|${process.env.TEMP}`.toLowerCase()),
+        assert.ok(attempts.every(line => line.toLowerCase() === `${directory}|${process.env.TEMP}`.toLowerCase()),
           'Final cleanup runs outside the installation directory.');
         assert.deepEqual(children.split(/\r?\n/).map(line => line.toLowerCase()),
-          attempts.map(() => `${path.join(installDir, 'resources/backend/app')}|${process.env.TEMP}`.toLowerCase()),
+          attempts.map(() => `${path.join(directory, 'resources/backend/app')}|${process.env.TEMP}`.toLowerCase()),
           'Each final retry includes child directories, not just the installation root.');
       }
     }
@@ -182,6 +312,9 @@ SectionEnd
         'Rejected uninstall must not run cleanup callbacks.');
     }
   }
+  for (const folder of [machineDir, otherDir]) {
+    assert.equal(await fs.readFile(path.join(folder, 'config/retained.txt'), 'utf8'), 'keep');
+  }
   t.diagnostic(`Uninstaller previews (no deletion): ${scratch}`);
 });
 
@@ -190,7 +323,7 @@ test('generated uninstall cleanup includes the icon and retries only packaged em
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/uninstall-files-'));
+  const scratch = await newTestDirectory('uninstall-files-');
   const backend = path.join(scratch, 'backend');
   const appOutDir = path.join(scratch, 'application');
   const release = path.join(scratch, 'release');
@@ -306,11 +439,21 @@ test('compiled installer previews use an explicit final path without repeated ap
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const output = path.resolve(__dirname, '../../develop_tools/out');
-  const scratch = await fs.mkdtemp(path.join(output, 'installer-preview-'));
+  const scratch = await newTestDirectory('installer-preview-');
   const existing = path.join(scratch, 'existing-custom-folder');
   await fs.mkdir(existing);
   await fs.writeFile(path.join(existing, 'YAB.exe'), 'fixture, not an executable');
+  const manualPaths = [
+    ['', null], ['folder', null], ['C:', null], ['C:folder', null],
+    ['\\folder', null], ['C:\\', null], ['1:\\folder', null], ['C:/folder', null],
+    ['C:\\foo*bar', null], ['\\\\server', null], ['\\\\server\\', null],
+    ['\\\\\\share', null], ['\\\\server\\\\folder', null],
+    ['C:\\测试 path', 'C:\\测试 path'], ['C:\\folder\\', 'C:\\folder'],
+    ['\\\\server\\share', '\\\\server\\share'], ['\\\\server\\share\\', '\\\\server\\share'],
+    ['\\\\server\\share\\folder', '\\\\server\\share\\folder'],
+    ['\\\\?\\C:\\folder', '\\\\?\\C:\\folder'],
+    ['\\\\?\\UNC\\server\\share\\folder', '\\\\?\\UNC\\server\\share\\folder'],
+  ];
   for (const mode of [0, 1]) {
     const executable = path.join(scratch, mode === 0 ? 'preview-dark.exe' : 'preview-light.exe');
     const source = path.join(scratch, `preview-${mode}.nsi`);
@@ -370,6 +513,17 @@ Function .onInit
 FunctionEnd
 Section
   ; Preview only: no installation, registry changes or removal.
+  ReadEnvStr $R1 "YAB_PREVIEW_CHECK_INPUT"
+  @{if} $R1 == 1
+    FileOpen $2 "$EXEDIR\input-results.txt" w
+    ${manualPaths.map(([input]) => String.raw`
+      StrCpy $INSTDIR "C:\original"
+      StrCpy $0 "${input}"
+      Call yabSetDirectoryFromInput
+      FileWriteUTF16LE $2 "$1|$INSTDIR$\r$\n"`).join('\n')}
+    FileClose $2
+    Return
+  @{endif}
   ; Silent runs exercise normalization; interactive runs preserve exactly the
   ; directory shown by the real page, including manually entered locations.
   @{if} @{Silent}
@@ -382,6 +536,10 @@ Section
 SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+    execute(executable, ['/S'], { env: { ...process.env, YAB_PREVIEW_CHECK_INPUT: '1' } });
+    const inputResults = await fs.readFile(path.join(scratch, 'input-results.txt'), 'utf16le');
+    assert.deepEqual(inputResults.split('\r\n').slice(0, -1),
+      manualPaths.map(([, target]) => target === null ? '0|C:\\original' : `1|${target}`));
     for (const [selected, expected] of [
       [path.join(scratch, 'parent'), path.join(scratch, 'parent/YAB')],
       [path.join(scratch, 'parent/YAB'), path.join(scratch, 'parent/YAB')],
@@ -404,7 +562,7 @@ test('real MUI fonts and sidebar rendering work from 100% through 400%', {
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/installer-dpi-'));
+  const scratch = await newTestDirectory('installer-dpi-');
   const executable = path.join(scratch, 'render-check.exe');
   const source = path.join(scratch, 'render-check.nsi');
   const sizes = [[164, 314], [246, 471], [328, 628], [492, 942], [656, 1256]];
@@ -508,7 +666,7 @@ test('native checkbox notifications paint the new glyph and retain click and key
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/checkbox-render-'));
+  const scratch = await newTestDirectory('checkbox-render-');
   for (const mode of [0, 1]) {
     const executable = path.join(scratch, `checkbox-${mode}.exe`);
     const source = path.join(scratch, `checkbox-${mode}.nsi`);
@@ -639,7 +797,7 @@ test('license paragraphs, branding and elevated resume use the real page callbac
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/license-layout-'));
+  const scratch = await newTestDirectory('license-layout-');
   const executable = path.join(scratch, 'license-check.exe');
   const source = path.join(scratch, 'license-check.nsi');
   await fs.writeFile(source, String.raw`
@@ -747,7 +905,7 @@ test('welcome and license pages survive Back navigation after elevated resume', 
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/installer-navigation-'));
+  const scratch = await newTestDirectory('installer-navigation-');
   const executable = path.join(scratch, 'navigation-check.exe');
   const source = path.join(scratch, 'navigation-check.nsi');
   await fs.writeFile(source, String.raw`
@@ -837,7 +995,7 @@ test('installation status remains visible and updates when the builder suppresse
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/installer-status-'));
+  const scratch = await newTestDirectory('installer-status-');
   const executable = path.join(scratch, 'status-check.exe');
   const source = path.join(scratch, 'status-check.nsi');
   await fs.writeFile(source, String.raw`
@@ -972,6 +1130,91 @@ SectionEnd
     'A newly created real progress page must reset the total and retain its independent label.');
 });
 
+test('the expanded installation log uses the wizard palette', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('installer-log-theme-');
+  const source = path.join(scratch, 'log-theme.nsi');
+  const executable = path.join(scratch, 'log-theme.exe');
+  for (const [theme, contrast] of [[0, 0], [1, 0], [0, 1]]) {
+    await fs.writeFile(source, String.raw`
+Unicode true
+!include MUI2.nsh
+!include LogicLib.nsh
+!define APP_FILENAME "YAB"
+!define isUpdated '1 = 1'
+!macro skipPageIfUpdated
+!macroend
+!macro yabReadThemePreference OUTPUT
+  ClearErrors
+  StrCpy @{OUTPUT} ${theme}
+!macroend
+!macro yabReadHighContrast OUTPUT
+  StrCpy @{OUTPUT} ${contrast}
+!macroend
+!include "${path.resolve(__dirname, '../installer.nsh')}"
+Name "YAB log palette test"
+OutFile "${executable}"
+RequestExecutionLevel user
+ShowInstDetails hide
+!insertmacro customPageAfterChangeDir
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE SimpChinese
+!insertmacro customHeader
+Function .onInit
+  !insertmacro customInit
+  StrCpy $yabSidebarBitmap 0
+FunctionEnd
+Section
+  SetDetailsPrint listonly
+  DetailPrint "YAB installation log preview"
+  SetDetailsView show
+  FindWindow $0 "#32770" "" $HWNDPARENT
+  FindWindow $1 "SysListView32" "" $0
+  System::Call 'user32::IsWindowVisible(p r1) i.r2'
+  SendMessage $1 0x1000 0 0 $3 ; LVM_GETBKCOLOR
+  SendMessage $1 0x1023 0 0 $4 ; LVM_GETTEXTCOLOR
+  SendMessage $1 0x1025 0 0 $5 ; LVM_GETTEXTBKCOLOR
+  System::Call 'user32::GetSysColor(i 5) i.r6' ; COLOR_WINDOW
+  System::Call 'user32::GetSysColor(i 8) i.r7' ; COLOR_WINDOWTEXT
+
+  ; Paint the visible list into a bitmap and sample below the first line.
+  System::Call 'user32::GetClientRect(p r1, @r0)'
+  System::Call '*$0(i, i, i.r8, i.r9)'
+  System::Call 'user32::GetDC(p r1) p.r0'
+  System::Call 'gdi32::CreateCompatibleDC(p r0) p.R0'
+  System::Call 'gdi32::CreateCompatibleBitmap(p r0, i r8, i r9) p.R1'
+  System::Call 'gdi32::SelectObject(p R0, p R1) p.R2'
+  System::Call 'user32::PrintWindow(p r1, p R0, i 1)'
+  IntOp $8 $8 - 4
+  IntOp $9 $9 - 4
+  System::Call 'gdi32::GetPixel(p R0, i r8, i r9) i.R3'
+  System::Call 'gdi32::SelectObject(p R0, p R2)'
+  System::Call 'gdi32::DeleteObject(p R1)'
+  System::Call 'gdi32::DeleteDC(p R0)'
+  System::Call 'user32::ReleaseDC(p r1, p r0)'
+  FileOpen $0 "$EXEDIR\palette.txt" w
+  FileWriteUTF16LE $0 "$2|$3|$4|$5|$6|$7|$R3"
+  FileClose $0
+  SetErrorLevel 0
+  Quit
+SectionEnd
+`.replaceAll('@{', '${'));
+    execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+    execute(executable, []);
+    const [visible, background, text, textBackground, systemBackground, systemText, painted] =
+      (await fs.readFile(path.join(scratch, 'palette.txt'), 'utf16le')).split('|').map(Number);
+    const dark = theme === 0 && contrast === 0;
+    assert.equal(visible, 1, 'The real log list must be expanded before sampling.');
+    assert.equal(background, dark ? 0x202020 : systemBackground);
+    assert.equal(text & 0xFFFFFF, dark ? 0xF0F0F0 : systemText);
+    if (dark) assert.equal(textBackground, background);
+    assert.equal(painted, background, 'The expanded log must paint its configured background.');
+  }
+});
+
 test('the packaged extraction template keeps builder retries and drives the real staged progress', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -990,26 +1233,50 @@ test('the packaged extraction template keeps builder retries and drives the real
   const templateDir = path.join(builderRoot, 'templates/nsis/include');
   const original = (await fs.readFile(path.join(templateDir, 'extractAppPackage.nsh'), 'utf8')).replaceAll('\r\n', '\n');
   const patched = extractionWithProgress(original);
-  assert.equal(patched.replace(/^ +YabInstallUI::Phase[^\n]*\n/gm, ''), original,
-    'Retain all upstream file-copy, retry and cancellation instructions unchanged.');
+  assert.equal(patched.replace(/^ +(YabInstallUI::Phase|!insertmacro yab\w+)[^\n]*\n/gm, ''),
+    original.replace('$(appCannotBeClosed)', '$(yabCopyFailed)$yabCopyDebugHint'),
+    'Keep the original copy, retry, and cancel instructions around the diagnostics.');
   assert.throws(() => extractionWithProgress(original.replace('!insertmacro decompress', '!insertmacro new_decompress')),
     /安装器模板已变化/, 'A builder upgrade must not silently omit progress stages.');
 
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/installer-extraction-'));
+  const scratch = await newTestDirectory('installer-extraction-');
   const includeDir = prepareInstallerProgress(scratch);
   const uninstallerSource = (await fs.readFile(path.join(builderRoot, 'templates/nsis/uninstaller.nsh'), 'utf8'))
     .replaceAll('\r\n', '\n');
   const themedUninstaller = await fs.readFile(path.join(includeDir, 'uninstaller.nsh'), 'utf8');
   for (const entry of await fs.readdir(path.dirname(templateDir), { withFileTypes: true })) {
-    if (entry.isFile() && entry.name !== 'uninstaller.nsh') {
+    if (entry.name === 'assistedInstaller.nsh') {
+      const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
+      const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
+      assert.equal(patched.replace('  !insertmacro yabUninstallDataPage\n', '')
+        .replace('    !ifdef BUILD_UNINSTALLER\n      !insertmacro yabRequireUninstallRegistration\n    !endif\n', ''), original);
+      assert.match(patched, /!insertmacro yabUninstallDataPage\n  !insertmacro MUI_UNPAGE_INSTFILES/);
+    } else if (entry.name === 'multiUser.nsh') {
+      const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
+      const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
+      assert.equal(patched.replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
+    } else if (entry.name === 'installSection.nsh') {
+      const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
+      const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
+      const originalCalls = /^(  !insertmacro uninstallOldVersion HKEY_CURRENT_USER\r?\n  !insertmacro handleUninstallResult HKEY_CURRENT_USER)$/m;
+      const protectedCalls = /^\$\{andIfNot\} \$\{isUpdated\}\r?\n  !insertmacro yabCheckPersonalMigration\r?\n  \$\{if\} \$yabMigratePersonal == 1\r?\n    !insertmacro uninstallOldVersion HKEY_CURRENT_USER\r?\n    !insertmacro handleUninstallResult HKEY_CURRENT_USER\r?\n  \$\{endIf\}$/m;
+      assert.match(patched, protectedCalls);
+      assert.match(patched, /!insertmacro yabRequireWritableInstallDirectory\r?\n!insertmacro uninstallOldVersion SHELL_CONTEXT/);
+      assert.equal(patched.replace(protectedCalls, original.match(originalCalls)[0])
+        .replace(/!insertmacro yabRequireWritableInstallDirectory\r?\n/, ''), original);
+    } else if (entry.isFile() && entry.name !== 'uninstaller.nsh') {
       assert.deepEqual(await fs.readFile(path.join(includeDir, entry.name)),
         await fs.readFile(path.join(path.dirname(templateDir), entry.name)),
         'Retain upstream root templates so their names take precedence over NSIS built-ins.');
     }
   }
-  assert.equal(themedUninstaller, uninstallerWithTheme(uninstallerSource));
-  assert.equal(themedUninstaller.replace('!define YAB_UNINSTALLER_EARLY_THEME\n  Call un.yabInitTheme\n', ''), uninstallerSource,
-    'Early theme initialization must preserve every upstream uninstall check.');
+  const sourceWithProjectDataPolicy = uninstallerSource.replace(/  Var \/GLOBAL isDeleteAppData[^]*?(?=  DeleteRegKey SHELL_CONTEXT)/, '');
+  assert.equal(themedUninstaller, uninstallerWithTheme(sourceWithProjectDataPolicy));
+  assert.equal(themedUninstaller.replace('!define YAB_UNINSTALLER_EARLY_THEME\n  Call un.yabInitTheme\n', ''), sourceWithProjectDataPolicy,
+    'Keep process checks, shortcut cleanup and uninstall registration around the project data policy.');
+  assert.match(themedUninstaller, /!insertmacro customUnInstall\s/);
+  assert.doesNotMatch(themedUninstaller, /RMDir \/r "\$APPDATA|--delete-app-data/,
+    'Only the project hook may remove data in the account that initiated the uninstall.');
   assert.throws(() => uninstallerWithTheme(uninstallerSource.replace('Function un.onInit', 'Function un.changed')),
     /卸载器模板已变化/);
   assert.throws(() => uninstallerWithTheme(uninstallerSource + '\nFunction un.onInit\n'), /卸载器模板已变化/);
@@ -1026,6 +1293,7 @@ Unicode true
 !define APP_FILENAME "YAB"
 !define APP_64 "${archive}"
 !define COMPRESSION_METHOD "7z"
+!define YAB_INSTALL_COPY_DEBUG
 !define RunningX64 '1 = 1'
 !define IsNativeARM64 '0 = 1'
 !define isUpdated '1 = 1'
@@ -1042,7 +1310,6 @@ RequestExecutionLevel user
 !insertmacro customPageAfterChangeDir
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE SimpChinese
-LangString appCannotBeClosed @{LANG_SIMPCHINESE} "Copy failed"
 !insertmacro customHeader
 Function .onInit
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
@@ -1053,7 +1320,19 @@ Section
   InitPluginsDir
   SetOutPath "$EXEDIR\target"
   SetDetailsPrint none
+  @{if} @{Silent}
+    ; Hold the fixture's destination open without sharing to make CopyFiles fail.
+    System::Call 'kernel32::CreateFileW(w "$OUTDIR\payload.txt", i 0xC0000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+    @{if} $0 P= -1
+      SetErrorLevel 1
+      Quit
+    @{endif}
+  @{endif}
   !insertmacro extractEmbeddedAppPackage
+  @{if} @{Silent}
+    SetErrorLevel 0
+    Quit
+  @{endif}
   FindWindow $0 "#32770" "" $HWNDPARENT
   GetDlgItem $1 $0 0x7F10
   GetDlgItem $2 $0 0x7F11
@@ -1072,6 +1351,153 @@ SectionEnd
   const [label, total] = (await fs.readFile(path.join(scratch, 'extraction.txt'), 'utf16le')).split('|');
   assert.ok(Number(total) >= 90 && Number(total) <= 98, label);
   assert.equal(label, `正在保存安装信息…  ${total}%`);
+
+  const debugTemp = path.join(scratch, 'debug-temp');
+  await fs.mkdir(debugTemp);
+  const env = { ...process.env, TEMP: debugTemp, TMP: debugTemp };
+  execute(executable, ['/S', '--debug-install'], { env });
+  const reports = (await fs.readdir(debugTemp)).filter(name => /^YAB.*\.tmp$/i.test(name));
+  assert.equal(reports.length, 1);
+  const report = await fs.readFile(path.join(debugTemp, reports[0]), 'utf16le');
+  assert.equal((report.match(/CopyFiles failed \(attempt \d\)/g) || []).length, 5);
+  assert.ok(report.includes(`Win32 32 | open for replacement | ${path.join(scratch, 'target/payload.txt')}`), report);
+  assert.match(report, /Retry selected\. Attempting direct extraction\./);
+});
+
+test('silent updates select only the originating registered installation', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('installer-update-scope-');
+  const template = prepareInstallerProgress(scratch);
+  const resourceRoot = path.resolve(__dirname, '../build/cache/electron-builder/nsis-resources-3.4.1');
+  const resourceFolder = (await fs.readdir(resourceRoot, { withFileTypes: true }))
+    .find(entry => entry.isDirectory() && entry.name.startsWith('nsis-resources-3.4.1-')).name;
+  const plugins = path.join(resourceRoot, resourceFolder, 'plugins/x86-unicode');
+  const section = await fs.readFile(path.join(template, 'installSection.nsh'), 'utf8');
+  const migration = section.match(/^\$\{if\} \$installMode == "all"\r?\n[^]*?uninstallOldVersion HKEY_CURRENT_USER[^]*?^\$\{endIf\}/m);
+  assert.ok(migration, 'Exercise the generated cross-scope migration condition.');
+  const upstream = await fs.readFile(path.join(installerTemplateRoot(), 'installer.nsi'), 'utf8');
+  const elevate = upstream.match(/^\s*\$\{if\} \$hasPerMachineInstallation ==[^]*?(?=\s*!endif\s*!endif\s*!include "installSection.nsh")/m);
+  assert.ok(elevate, 'Exercise the real silent elevation branch.');
+  const source = path.join(scratch, 'scope.nsi');
+  const executable = path.join(scratch, 'scope.exe');
+  await fs.writeFile(source, String.raw`
+Unicode true
+!include LogicLib.nsh
+!addincludedir "${path.join(template, 'include')}"
+!addplugindir "${plugins}"
+!include StdUtils.nsh
+!define INSTALL_MODE_PER_ALL_USERS_REQUIRED
+!define UAC_HDR__INC
+!include "${path.join(template, 'multiUser.nsh')}"
+Var updated
+Var inner
+Var admin
+Var differentAccount
+Var report
+!define isUpdated '$updated == 1'
+!define UAC_IsInnerInstance '$inner == 1'
+!define UAC_IsAdmin '$admin == 1'
+!define UAC_SYNCREGISTERS 1
+!macro UAC_AsUser_Call type name flags
+  @{if} $differentAccount == 1
+    StrCpy $0 "S-1-0-0"
+  @{else}
+    Call :@{name}
+  @{endif}
+!macroend
+!include "${path.resolve(__dirname, '../installer-pages.nsh')}"
+!include "${path.resolve(__dirname, '../installer-update-scope.nsh')}"
+!include "${path.resolve(__dirname, '../installer-data.nsh')}"
+!macro UAC_RunElevated
+  SetErrorLevel 5
+  Quit
+!macroend
+!macroundef setInstallModePerAllUsers
+!macro setInstallModePerAllUsers
+  StrCpy $INSTDIR $perMachineInstallationFolder
+!macroend
+!macro uninstallOldVersion ROOT
+  FileWriteUTF16LE $report "|@{ROOT}"
+!macroend
+!macro handleUninstallResult ROOT
+!macroend
+Name "YAB update scope test"
+OutFile "${executable}"
+RequestExecutionLevel user
+SilentInstall silent
+LangString yabDirectoryNotWritable 1033 "Cannot write to $INSTDIR"
+Function yabInitTheme
+FunctionEnd
+Function .onInit
+  ReadEnvStr $perUserInstallationFolder YAB_TEST_USER_DIR
+  ReadEnvStr $perMachineInstallationFolder YAB_TEST_MACHINE_DIR
+  ReadEnvStr $inner YAB_TEST_INNER
+  ReadEnvStr $admin YAB_TEST_ADMIN
+  ReadEnvStr $updated YAB_TEST_UPDATED
+  ReadEnvStr $differentAccount YAB_TEST_DIFFERENT_ACCOUNT
+  ; Two registrations normally leave the machine flag enabled.
+  StrCpy $hasPerMachineInstallation 1
+  StrCpy $installMode all
+  StrCpy $INSTDIR $perMachineInstallationFolder
+  !insertmacro yabSelectUpdateScope
+FunctionEnd
+Section
+  @{if} $updated == 1
+    ${elevate[0]}
+    !insertmacro yabRequireWritableInstallDirectory
+  @{endif}
+  ReadEnvStr $0 YAB_TEST_SCOPE_REPORT
+  FileOpen $report $0 w
+  FileWriteUTF16LE $report "$installMode|$hasPerMachineInstallation|$INSTDIR"
+  ${migration[0]}
+  FileClose $report
+SectionEnd
+`.replaceAll('@{', '${'));
+  execute(compiler, ['/V2', source]);
+
+  const personal = path.join(scratch, 'Personal Copy');
+  const machine = path.join(scratch, 'Machine Copy');
+  const protectedDir = path.join(scratch, 'Protected Copy');
+  await Promise.all([personal, machine, protectedDir].map(folder => fs.mkdir(folder)));
+  await fs.writeFile(path.join(protectedDir, 'YAB.exe'), 'previous version');
+  denyDirectoryWrites(protectedDir, currentAccountSid());
+  for (const [name, userDir, machineDir, target, inner, updated, expected, differentAccount = 0, admin = 0] of [
+    ['personal', personal, machine, personal, 0, 1, `CurrentUser|0|${personal}`],
+    ['personal-protected', protectedDir, machine, protectedDir, 0, 1, 2],
+    ['machine', personal, machine, machine, 0, 1, 5],
+    ['machine-protected', personal, protectedDir, protectedDir, 0, 1, 5],
+    ['machine-inner', personal, machine, machine, 1, 1, `all|1|${machine}`, 0, 1],
+    ['machine-inner-denied', personal, protectedDir, protectedDir, 1, 1, 2, 0, 1],
+    ['personal-inner', personal, machine, personal, 1, 1, null],
+    ['old-personal', personal, '', '', 0, 1, `CurrentUser|0|${personal}`],
+    ['old-machine', '', machine, '', 0, 1, `all|1|${machine}`, 0, 1],
+    ['missing-target', personal, machine, '', 0, 1, null],
+    ['unknown-target', personal, machine, scratch, 0, 1, null],
+    ['same-target', personal, personal, personal, 0, 1, null],
+    ['manual-machine-reinstall', personal, machine, '', 0, 0, `all|1|${machine}`],
+    ['manual-migrate', personal, '', '', 0, 0, 'all|1||HKEY_CURRENT_USER'],
+    ['manual-migrate-elevated', personal, '', '', 1, 0, 'all|1||HKEY_CURRENT_USER'],
+    ['manual-other-account', personal, '', '', 1, 0, 'all|1|', 1],
+  ]) {
+    const report = path.join(scratch, `result-${name}.txt`);
+    const args = updated ? ['--updated', '/S', '--force-run'] : ['/S'];
+    if (target) args.push(`/D=${target}`);
+    const result = spawnSync(executable, args, {
+      windowsHide: true, timeout: 10000, env: {
+        ...process.env, YAB_TEST_USER_DIR: userDir, YAB_TEST_MACHINE_DIR: machineDir,
+        YAB_TEST_INNER: String(inner), YAB_TEST_UPDATED: String(updated), YAB_TEST_SCOPE_REPORT: report,
+        YAB_TEST_DIFFERENT_ACCOUNT: String(differentAccount), YAB_TEST_ADMIN: String(admin),
+      },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, typeof expected === 'string' ? 0 : expected ?? 2, name);
+    if (typeof expected !== 'string') await assert.rejects(fs.access(report), { code: 'ENOENT' });
+    else assert.equal(await fs.readFile(report, 'utf16le'), expected, name);
+  }
+  assert.equal(await fs.readFile(path.join(protectedDir, 'YAB.exe'), 'utf8'), 'previous version');
 });
 
 test('uninstall pages keep localized version text and removal status after the shared running check', {
@@ -1079,7 +1505,7 @@ test('uninstall pages keep localized version text and removal status after the s
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/uninstall-status-'));
+  const scratch = await newTestDirectory('uninstall-status-');
   const installer = path.join(scratch, 'create-uninstaller.exe');
   const uninstaller = path.join(scratch, 'status-uninstaller.exe');
   const source = path.join(scratch, 'status.nsi');
@@ -1106,6 +1532,7 @@ OutFile "${installer}"
 RequestExecutionLevel user
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.inspectWelcome
 !insertmacro customUnWelcomePage
+!insertmacro yabUninstallDataPage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE English
 !insertmacro MUI_LANGUAGE SimpChinese
@@ -1186,7 +1613,7 @@ test('native cancel confirmation keeps its result and follows the wizard theme',
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/cancel-dialog-'));
+  const scratch = await newTestDirectory('cancel-dialog-');
   for (const theme of [0, 1]) {
     const source = path.join(scratch, `cancel-${theme}.nsi`);
     const executable = path.join(scratch, `cancel-${theme}.exe`);
@@ -1317,7 +1744,7 @@ test('native installer warnings follow dark, light and high-contrast palettes wi
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/warning-dialog-'));
+  const scratch = await newTestDirectory('warning-dialog-');
   for (const palette of [{ name: 'dark', theme: 0, contrast: 0 }, { name: 'light', theme: 1, contrast: 0 },
     { name: 'high-contrast', theme: 0, contrast: 1 }]) {
     const source = path.join(scratch, `${palette.name}.nsi`);
@@ -1484,7 +1911,7 @@ test('initialization and real install/uninstall worker threads theme their nativ
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/worker-dialog-'));
+  const scratch = await newTestDirectory('worker-dialog-');
   for (const uninstall of [false, true]) for (const palette of [
     { name: 'dark', theme: 0, contrast: 0 }, { name: 'light', theme: 1, contrast: 0 },
     { name: 'high-contrast', theme: 0, contrast: 1 },
@@ -1623,7 +2050,7 @@ test('modern folder browsing follows the system palette and preserves selection 
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/folder-dialog-'));
+  const scratch = await newTestDirectory('folder-dialog-');
   for (const theme of ['system']) {
     const executable = path.join(scratch, `folder-${theme}.exe`);
     const source = path.join(scratch, `folder-${theme}.nsi`);
@@ -1701,7 +2128,7 @@ test('real install-mode navigation clears elevation shields and paints the icon 
   const modePage = path.join(builder, 'templates/nsis/multiUserUi.nsh');
   const messages = [...new Set([...((await fs.readFile(modePage, 'utf8')).matchAll(/\$\((\w+)\)/g))]
     .map(match => match[1]))];
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/shield-navigation-'));
+  const scratch = await newTestDirectory('shield-navigation-');
   const executable = path.join(scratch, 'shield-check.exe');
   const source = path.join(scratch, 'shield-check.nsi');
   await fs.writeFile(source, String.raw`
@@ -1763,7 +2190,7 @@ ${messages.map(name => `LangString ${name} @{LANG_SIMPCHINESE} "${name}"`).join(
 Function .onInit
   ReadEnvStr $testTheme "YAB_PREVIEW_THEME"
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
-  StrCpy $installMode "all"
+  StrCpy $installMode "current"
   StrCpy $hasPerMachineInstallation "0"
   StrCpy $hasPerUserInstallation "0"
   StrCpy $perMachineInstallationFolder ""
@@ -1804,6 +2231,14 @@ Function inspectModeShield
   Call readShield
   FileWrite $report "mode=$1$\r$\n"
   @{if} $testStep == 2
+    ; The last selection must survive Back to the license page and welcome.
+    @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
+    FileWrite $report "returned-all=$0$\r$\n"
+    GetDlgItem $0 $HWNDPARENT 1
+    @{NSD_GetText} $0 $1
+    @{if} $1 == "$(^NextBtn)"
+      FileWrite $report "returned-next$\r$\n"
+    @{endif}
     FileClose $report
     SetErrorLevel 0
     Quit
@@ -1863,8 +2298,8 @@ SectionEnd
     execute(executable, [], { env: { ...process.env, YAB_PREVIEW_THEME: String(theme) } });
     const lines = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf8')).trim().split(/\r?\n/);
     assert.deepEqual(lines.filter(line => !/^(bitmap|dpi|layout|dpi-reset)=/.test(line)), [
-      'welcome=0', 'license=0', 'mode=1', 'current=0', 'all=1',
-      'license=0', 'welcome=0', 'license=0', 'mode=1',
+      'welcome=0', 'license=0', 'mode=0', 'current=0', 'all=1',
+      'license=0', 'welcome=0', 'license=0', 'mode=1', 'returned-all=1', 'returned-next',
     ], 'The real install-mode callback owns the shield only while its page is visible.');
     const layouts = lines.filter(line => line.startsWith('layout=')).map(line => line.slice(7).split(',').map(Number));
     assert.deepEqual(lines.filter(line => line.startsWith('dpi-reset=')), Array(3).fill('dpi-reset=0'),
@@ -1909,12 +2344,86 @@ SectionEnd
 });
 
 
+test('manual reinstall follows the selected scope and fresh directories survive Back', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('reinstall-routing-');
+  const modePage = path.join(prepareInstallerProgress(scratch), 'multiUserUi.nsh');
+  const messages = new Set(Array.from((await fs.readFile(modePage, 'utf8')).matchAll(/\$\((\w+)\)/g), match => match[1]));
+  await fs.writeFile(path.join(scratch, 'messages.nsh'), [...messages].filter(name => !name.startsWith('yab'))
+    .map(name => 'LangString ' + name + ' ${LANG_ENGLISH} "' + name + '"').join('\n'));
+  execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', '/DPREVIEW_DIR=' + scratch, '/DMODE_PAGE=' + modePage,
+    path.join(__dirname, 'install-mode-routing.nsi')]);
+
+  const machine = path.join(scratch, 'registered machine');
+  const personal = path.join(scratch, 'registered personal');
+  const freshMachine = path.join(scratch, 'new-machine/YAB');
+  const freshPersonal = path.join(scratch, 'new-personal/YAB');
+  const chosen = path.join(scratch, 'chosen');
+  const stale = path.join(scratch, 'missing-installation');
+  for (const directory of [machine, personal]) {
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory, 'YAB.exe'), 'installation record fixture');
+  }
+  const scope = (name, action, shield = 0) => `scope|${action}|${shield}|${name}`;
+  const directory = folder => `directory|Install|0|${folder}`;
+  const installed = (name, folder) => `install|${name}|${folder}`;
+  async function preview(name, state, actions, expected) {
+    const settings = { scenario: name, admin: 0, inner: 0, ...state };
+    const config = ['[state]', ...Object.entries(settings).map(([key, value]) => key + '=' + value),
+      '[actions]', ...actions.map((action, index) => (index + 1) + '=' + action)];
+    // GetPrivateProfileStringW requires a BOM to read non-ASCII workspace paths.
+    await fs.writeFile(path.join(scratch, 'routing.ini'), '\uFEFF' + config.join('\r\n'), 'utf16le');
+    execute(path.join(scratch, 'routing.exe'), []);
+    const lines = (await fs.readFile(path.join(scratch, 'result-' + name + '.txt'), 'utf16le')).trim().split(/\r?\n/);
+    // Compare the button text the user sees, without accelerator markers or the stock Next arrow.
+    const visible = lines.map(line => line.replace(/^((?:scope|directory)\|)([^|]+)/, (_, prefix, caption) =>
+      prefix + caption.replaceAll('&', '').replace(/\s*>$/, '')));
+    assert.deepEqual(visible, expected, name);
+  }
+
+  await preview('current', { personal }, ['all', 'current', 'next'], [
+    scope('current', 'Reinstall'), scope('all', 'Next', 1), 'personal-migration-notice',
+    scope('current', 'Reinstall'), installed('CurrentUser', personal),
+  ]);
+  await preview('fresh', { admin: 1 }, [
+    'next', 'clear', 'back', 'next', 'edit-relative', 'back', 'next', 'edit', 'back',
+    'all', 'next', 'back', 'current', 'next', 'next',
+  ], [
+    scope('current', 'Next'), directory(freshPersonal), directory(''), scope('current', 'Next'),
+    directory(''), directory('C:unfinished/'), scope('current', 'Next'), directory('C:unfinished/'),
+    directory(chosen), scope('current', 'Next'), scope('all', 'Next'), directory(freshMachine),
+    scope('all', 'Next'), scope('current', 'Next'), directory(chosen), installed('CurrentUser', chosen),
+  ]);
+  await preview('cancel-elevation', { machine }, ['next', 'current', 'next', 'next'], [
+    scope('all', 'Reinstall', 1), 'elevation-requested', scope('all', 'Reinstall', 1),
+    scope('current', 'Next'), directory(freshPersonal), installed('CurrentUser', freshPersonal),
+  ]);
+  await preview('both', { machine, personal, admin: 1 }, ['all', 'next'], [
+    scope('current', 'Reinstall'), scope('all', 'Reinstall'), installed('all', machine),
+  ]);
+  await preview('elevated', { machine, admin: 1, inner: 1, confirmedFolder: machine }, [], [
+    installed('all', machine),
+  ]);
+  await preview('elevated-record-changed', { machine, admin: 1, inner: 1, confirmedFolder: personal }, ['next'], [
+    directory(machine), installed('all', machine),
+  ]);
+  await preview('override', { machine, admin: 1, directoryOverride: freshMachine }, ['next', 'next'], [
+    scope('all', 'Next'), directory(freshMachine), installed('all', freshMachine),
+  ]);
+  await preview('stale', { machine: stale, admin: 1 }, ['next', 'next'], [
+    scope('all', 'Next'), directory(path.join(stale, 'YAB')), installed('all', path.join(stale, 'YAB')),
+  ]);
+});
+
 test('wizard captions use the packaged icon instead of a system error fallback', {
   skip: process.platform !== 'win32',
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/installer-icons-'));
+  const scratch = await newTestDirectory('installer-icons-');
   for (const mode of [0, 1]) {
     const source = path.join(scratch, `icons-${mode}.nsi`);
     const executable = path.join(scratch, `icons-${mode}.exe`);
@@ -1966,12 +2475,12 @@ SectionEnd
   }
 });
 
-test('per-monitor wizard previews preserve Chinese fonts, artwork and progress on the available displays', {
+test('per-monitor wizard previews and installer manifests', {
   skip: process.platform !== 'win32',
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/per-monitor-'));
+  const scratch = await newTestDirectory('per-monitor-');
   const source = path.join(scratch, 'dpi-preview.nsi');
   const executable = path.join(scratch, 'dpi-preview.exe');
   await fs.writeFile(source, String.raw`
@@ -2026,14 +2535,13 @@ Function noLaunch
 FunctionEnd
 Section
   IfSilent generateUninstaller
-  ; Keep the real progress-page message loop active without installing files.
-  StrCpy $0 0
+  ; The probe advances this page after sampling all displays. Its parent
+  ; terminates this isolated preview if sampling stalls.
   waitForProbe:
     IfFileExists "$EXEDIR\progress-complete.txt" finished
     IfFileExists "$EXEDIR\complete.txt" finished
     Sleep 50
-    IntOp $0 $0 + 1
-    IntCmp $0 600 finished waitForProbe finished
+    Goto waitForProbe
   finished:
     SetErrorLevel 0
     Goto done
@@ -2051,6 +2559,37 @@ SectionEnd
     assert.match((await fs.readFile(filename)).toString('utf8'), /<dpiAwareness[^>]*>PerMonitorV2,System<\/dpiAwareness>/i,
       'The generated installer and uninstaller must both carry the DPI manifest.');
   }
+  await t.test('native wizard preserves Chinese fonts, artwork and progress', t => checkDpiPreview(t, executable));
+});
+
+function sampleDpiPreview(args) {
+  return new Promise((resolve, reject) => {
+    let stage = 'starting PowerShell';
+    let stalled = false;
+    const child = execFile('pwsh', args, { windowsHide: true }, error => {
+      clearTimeout(idle);
+      if (stalled) return reject(new Error('DPI preview stalled for 30 seconds while ' + stage));
+      if (error) return reject(error);
+      resolve();
+    });
+    const idle = setTimeout(() => {
+      stalled = true;
+      child.kill();
+    }, 30000);
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      stage = chunk.trim().split(/\r?\n/).at(-1) || stage;
+      idle.refresh();
+    });
+  });
+}
+
+async function checkDpiPreview(t, executable) {
+  const probe = ['-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'native-dpi-probe.ps1')];
+  const { SkipReason } = JSON.parse(execute('pwsh', [...probe, '-CheckDesktop']));
+  if (SkipReason) return t.skip(SkipReason);
+
+  const scratch = path.dirname(executable);
+  t.diagnostic(`Isolated per-monitor preview: ${scratch}`);
   const preview = spawn(executable, [], { windowsHide: true, stdio: 'ignore' });
   const completed = new Promise((resolve, reject) => {
     preview.once('error', reject);
@@ -2058,7 +2597,7 @@ SectionEnd
   });
   try {
     const report = path.join(scratch, 'displays.json');
-    execute('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'native-dpi-probe.ps1'),
+    await sampleDpiPreview([...probe,
       '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', report]);
     assert.equal(await completed, 0);
     const samples = JSON.parse((await fs.readFile(report, 'utf8')).replace(/^\uFEFF/, ''));
@@ -2104,12 +2643,11 @@ SectionEnd
     const displays = [...new Map(samples.filter(row => row.Page === 'sidebar').map(row => [row.Monitor, row])).values()];
     const dpis = [...new Set(displays.map(row => row.Dpi))];
     t.diagnostic(`${displays.length} active display(s), DPI=${dpis.join(',')}; `
-      + (dpis.length > 1 ? 'physical mixed-DPI moves checked.' : 'mixed-DPI hardware was unavailable; resize and notification checks cover simulation only.'));
-    t.diagnostic(`Isolated per-monitor preview: ${scratch}`);
+      + (dpis.length > 1 ? 'mixed-DPI moves checked.' : 'native layout checked at a single scale; mixed-DPI moves require displays with different scales.'));
   } finally {
     if (preview.exitCode === null) preview.kill();
   }
-});
+}
 
 test('the real builder finish page defaults to opening YAB and honors unchecking', {
   skip: process.platform !== 'win32',
@@ -2124,7 +2662,7 @@ test('the real builder finish page defaults to opening YAB and honors unchecking
   const end = template.indexOf('\n!else', start);
   assert.ok(start >= 0 && end > start, 'Keep the actual builder finish-page block in this preview.');
   const finishPage = template.slice(start, end);
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/finish-launch-'));
+  const scratch = await newTestDirectory('finish-launch-');
   const executable = path.join(scratch, 'finish-preview.exe');
   const source = path.join(scratch, 'finish-preview.nsi');
   await fs.writeFile(source, String.raw`
@@ -2233,7 +2771,7 @@ test('license text keeps its palette and reading position after font and DPI ref
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const scratch = await fs.mkdtemp(path.resolve(__dirname, '../../develop_tools/out/license-palette-'));
+  const scratch = await newTestDirectory('license-palette-');
   const executable = path.join(scratch, 'license-palette.exe');
   const source = path.join(scratch, 'license-palette.nsi');
   await fs.writeFile(source, String.raw`

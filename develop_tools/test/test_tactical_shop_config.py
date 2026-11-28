@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import socket
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -14,6 +13,7 @@ from unittest.mock import Mock, patch
 import uvicorn
 import websockets
 
+from develop_tools.test_output import new_test_directory
 from core.config.config_init import check_and_update_user_config
 from core.config.config_set import ConfigSet
 from core.config.default_config import DEFAULT_CONFIG, STATIC_DEFAULT_CONFIG
@@ -91,9 +91,7 @@ class TacticalShopMigrationTests(unittest.TestCase):
 
 class TacticalShopConfigTests(unittest.TestCase):
     def setUp(self):
-        output = Path(__file__).resolve().parents[2] / 'develop_tools/out'
-        output.mkdir(parents=True, exist_ok=True)
-        self.scratch = Path(tempfile.mkdtemp(prefix='tactical-shop-regression-', dir=output))
+        self.scratch = new_test_directory(self, 'tactical-shop-regression-')
         previous = Path.cwd()
         os.chdir(self.scratch)
         self.addCleanup(os.chdir, previous)
@@ -116,7 +114,7 @@ class TacticalShopConfigTests(unittest.TestCase):
     def test_bootstrap_persists_migration_without_changing_other_settings(self):
         old = self.write_config()
         check_and_update_user_config('account')
-        expected = {**old, 'TacticalChallengeShopList': [1, 1] + [0] * 15}
+        expected = {**old, 'TacticalChallengeShopList': [1, 1] + [0] * 15, 'schemaVersion': 1}
         self.assertEqual(self.read_config(), expected)
         check_and_update_user_config('account')
         self.assertEqual(self.read_config(), expected)
@@ -124,7 +122,7 @@ class TacticalShopConfigTests(unittest.TestCase):
     def test_bootstrap_preserves_unknown_nonempty_list_and_other_settings(self):
         old = self.write_config(flags=[1] + [0] * 13)
         check_and_update_user_config('account')
-        self.assertEqual(self.read_config(), old)
+        self.assertEqual(self.read_config(), {**old, 'schemaVersion': 1})
 
     def test_reading_old_config_also_returns_migrated_selection(self):
         self.write_config()
