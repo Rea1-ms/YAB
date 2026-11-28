@@ -55,7 +55,13 @@ async function main() {
     { encoding: 'utf8', windowsHide: true }).stdout?.trim();
   if (!uvPath || !fs.existsSync(uvPath)) throw new Error('请先安装 uv（环境管理工具），或设置 BAAS_UV 指向其可执行文件');
   const id = new Date().toISOString().replace(/[:.]/g, '-') + '-' + process.pid + '-' + variant;
-  const release = path.join(projectDir, 'release', id);
+  const ciCommit = process.env.YAB_CI_RELEASE_COMMIT;
+  if (ciCommit && (!/^[a-f0-9]{40}$/.test(ciCommit) || dirOnly)) {
+    throw new Error('CI 发行目录需要有效的构建提交和安装包目标');
+  }
+  const release = ciCommit
+    ? path.join(projectDir, 'release', 'ci', ciCommit, variant)
+    : path.join(projectDir, 'release', id);
   process.env.ELECTRON_BUILDER_CACHE ||= path.join(cache, 'electron-builder');
   process.env.ELECTRON_CACHE ||= path.join(cache, 'electron');
   const { backend, application } = await prepareBuildInput('backend', ['--uv', uvPath, '--mode', lite ? 'online' : 'offline',
