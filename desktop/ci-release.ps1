@@ -97,7 +97,12 @@ try {
     if ($matches.Count -gt 1) { throw "找到多份使用 $Tag 的发行，请核对 GitHub 发行列表。" }
     if ($matches.Count -eq 0) {
         $paths = $files.FullName
-        gh release create $Tag @paths --repo "github.com/$repo" --verify-tag --draft --generate-notes
+        $notesFile = Join-Path $PSScriptRoot 'release-notes' "$Tag.md"
+        $notesArgs = @('--generate-notes')
+        if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+            $notesArgs = @('--notes-file', $notesFile)
+        }
+        gh release create $Tag @paths --repo "github.com/$repo" --verify-tag --draft @notesArgs
         if ($LASTEXITCODE -ne 0) { throw "创建或上传 $Tag 发行草稿失败。" }
         return
     }
