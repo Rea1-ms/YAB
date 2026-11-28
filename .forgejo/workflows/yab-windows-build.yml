@@ -13,8 +13,12 @@ jobs:
       - name: 构建三种安装包和压缩包
         run: |
           set -eu
-          # PowerShell 7 的 EncodedCommand 使用 UTF-16LE，避免两端对引号的不同处理。
+          # 远程命令只传短启动器，构建脚本走标准输入，避免 Windows 命令行长度限制。
           command=$(node -e '
+            const loader = "$ErrorActionPreference = \"Stop\"; [Console]::InputEncoding = [Text.Encoding]::UTF8; & ([scriptblock]::Create([Console]::In.ReadToEnd()))";
+            process.stdout.write(Buffer.from(loader, "utf16le").toString("base64"));
+          ')
+          script=$(node -e '
             const commit = process.env.FORGEJO_SHA;
             const tag = process.env.FORGEJO_REF?.match(/^refs\/tags\/(.*)$/)?.[1] ?? "";
             if (!/^[0-9a-f]{40}$/i.test(commit ?? "")) {
@@ -22,8 +26,7 @@ jobs:
             }
             if (tag && !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("发行标签应为 v<主版本>.<次版本>.<修订号>");
             const script = require("node:fs").readFileSync(0, "utf8");
-            const source = script.replace("__BUILD_COMMIT__", commit).replace("__RELEASE_TAG__", tag);
-            process.stdout.write(Buffer.from(source, "utf16le").toString("base64"));
+            process.stdout.write(script.replace("__BUILD_COMMIT__", commit).replace("__RELEASE_TAG__", tag));
           ' <<'POWERSHELL'
           $ErrorActionPreference = 'Stop'
           Write-Output "PowerShell $($PSVersionTable.PSVersion)"
@@ -99,7 +102,7 @@ jobs:
           & .\desktop\ci-release.ps1 -Commit $commit -Tag $tag
           POWERSHELL
           )
-          ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"
+          printf '%s\n' "$script" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"
 
       - name: 上传到发行草稿
         if: startsWith(forgejo.ref, 'refs/tags/v')
