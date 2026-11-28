@@ -86,14 +86,15 @@ if (-not $Upload) {
 
 $files = @(foreach ($variant in $variants.Keys) { Get-VariantAssets $variant })
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw '构建账号的 PATH 找不到 gh。' }
-$env:GH_TOKEN = [Console]::In.ReadLine()
-if (-not $env:GH_TOKEN) { throw '缺少 GitHub 发行上传令牌。' }
+$uploadToken = if ([Console]::IsInputRedirected) { [Console]::In.ReadLine() }
+$previousToken = $env:GH_TOKEN
 
 try {
-    # 列表接口包含令牌可见的草稿，分页查询可区分没有草稿与请求失败。
+    if ($uploadToken) { $env:GH_TOKEN = $uploadToken }
+    # 列表接口包含当前登录可见的草稿，分页查询可区分没有草稿与请求失败。
     $releaseFilter = ".[] | select(.tag_name == `"$Tag`") | {id, draft, html_url}"
     $matches = @(gh api --hostname github.com --paginate "repos/$repo/releases?per_page=100" --jq $releaseFilter)
-    if ($LASTEXITCODE -ne 0) { throw '读取 GitHub 发行列表失败。' }
+    if ($LASTEXITCODE -ne 0) { throw '读取 GitHub 发行列表失败。请查看 gh 的错误，并核对远程构建账户的登录或上传密钥。' }
     if ($matches.Count -gt 1) { throw "找到多份使用 $Tag 的发行，请核对 GitHub 发行列表。" }
     if ($matches.Count -eq 0) {
         $paths = $files.FullName
@@ -138,5 +139,5 @@ try {
     }
     Write-Host "发行草稿：$($release.html_url)"
 } finally {
-    $env:GH_TOKEN = $null
+    $env:GH_TOKEN = $previousToken
 }
