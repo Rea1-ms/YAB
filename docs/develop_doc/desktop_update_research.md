@@ -106,10 +106,10 @@ pnpm -C desktop dist:lite:system
 
 以下为主要源码入口，未修改参考项目。
 
-- D:\Files\Python\YAB\desktop\README.md（桌面发行说明）、D:\Files\Python\YAB\desktop\runtime.cjs（运行准备与配置恢复）、D:\Files\Python\YAB\desktop\main.js（启动与退出）、D:\Files\Python\YAB\desktop\electron-builder.cjs（安装器构建）。
-- D:\Files\Python\StarRailCopilot\module\webui\updater.py（任务等待与更新）、D:\Files\Python\AutoEpicSeven-global-cn-update\deploy\Windows\git.py（源码同步）。
-- D:\Files\Python\Alasio\alasio\deploy\pack\job_update.py（差分校验与中断恢复）、D:\Files\Python\Alasio\alasio\deploy\pack\job_base.py（临时文件替换与索引提交）。
-- D:\ZZZ-OD\src\one_dragon\envs\update_service.py（启动器备份与恢复）、D:\ZZZ-OD\docs\develop\one_dragon\runtime_launcher.md（环境兼容说明）。
-- D:\M9A\interface.json（发行渠道声明）及 [MXU（Maa 新界面）更新源码](https://github.com/MaaXYZ/MXU/blob/main/src/services/updateService.ts)。
+- YAB（蔚蓝档案助手）的 `desktop/README.md`（桌面发行说明）、`desktop/runtime.cjs`（运行准备与配置恢复）、`desktop/main.js`（启动与退出）和 `desktop/electron-builder.cjs`（安装器构建）。
+- StarRailCopilot（星铁助手）的 `module/webui/updater.py`（任务等待与更新）及 AutoEpicSeven（第七史诗助手）的 `deploy/Windows/git.py`（源码同步）。
+- Alasio（自动化框架）的 `alasio/deploy/pack/job_update.py`（差分校验与中断恢复）和 `alasio/deploy/pack/job_base.py`（临时文件替换与索引提交）。
+- ZZZ-OD（绝区零一条龙）的 `src/one_dragon/envs/update_service.py`（启动器备份与恢复）和 `docs/develop/one_dragon/runtime_launcher.md`（环境兼容说明）。
+- M9A（重返未来助手）的 `interface.json`（发行渠道声明）及 [MXU（Maa 新界面）更新源码](https://github.com/MaaXYZ/MXU/blob/main/src/services/updateService.ts)。
 - 每日定时参考固定版本 [MXU v2.10.0-beta.2（Maa 新界面版本）自动检查服务](https://github.com/MistEO/MXU/blob/v2.10.0-beta.2/src/services/autoUpdateCheck.ts)与[启动及定时安排](https://github.com/MistEO/MXU/blob/v2.10.0-beta.2/src/App.tsx)。
 - [electron-updater 6.8.11（本次核对的稳定更新库）安装更新实现](https://unpkg.com/electron-updater@6.8.11/out/NsisUpdater.js)、[退出安装实现](https://unpkg.com/electron-updater@6.8.11/out/BaseUpdater.js)、[默认设置与差分实现](https://unpkg.com/electron-updater@6.8.11/out/AppUpdater.js)。实施时需锁定兼容版本，不能直接依据尚未发布的主分支行为。
