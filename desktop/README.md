@@ -346,7 +346,7 @@ YAB_RELEASE_NOTES（发布说明环境变量）可向清单加入纯文本说明
 uv sync --locked
 pnpm -C webapp install --frozen-lockfile
 pnpm -C desktop install --frozen-lockfile
-pnpm -C webapp run check
+pnpm -C webapp run verify
 pnpm -C desktop test
 ```
 

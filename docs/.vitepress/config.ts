@@ -74,6 +74,7 @@ export default defineConfig({
             items: [
                 {text: '总览', link: '/develop_doc/develop_guide'},
                 {text: '开发环境', link: '/develop_doc/env'},
+                {text: '前端开发规范', link: '/develop_doc/frontend'},
                 {text: '网页与商店维护', link: '/develop_doc/webui_shop_maintenance'},
                 {text: '桌面安装器维护', link: '/develop_doc/desktop_installer'},
                 {text: '离线截图回归', link: '/develop_doc/offline_tests'},
