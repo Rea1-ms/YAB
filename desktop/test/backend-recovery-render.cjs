@@ -70,7 +70,7 @@ async function main() {
   const recovering = recovery.recover({ code: 3221225477, signal: null }, 'isolated backend exit');
   await until('document.querySelector(".run-toggle")?.textContent.trim() === "启动" && document.querySelector(".run-toggle").disabled');
   await until('document.querySelector(\'.side-status [data-tone="error"] .status-label\')?.textContent.trim() === "后端服务断开，重连中…"');
-  assert.equal(await run('document.querySelector(\'.side-status [data-tone="unknown"] .status-label\')?.textContent.trim()'), '后端未连接，文字识别状态未知');
+  assert.equal(await run('document.querySelector(\'.side-status [data-tone="unknown"] .status-label\')?.textContent.trim()'), '后端未连接，OCR状态未知');
   await until('document.querySelector(".log-body")?.textContent.includes("3221225477")');
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   release();

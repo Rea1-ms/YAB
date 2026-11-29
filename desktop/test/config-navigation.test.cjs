@@ -94,7 +94,7 @@ async function checkNavigation() {
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await key('Tab', 9);
     await key('Tab', 9);
-    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "文字识别已就绪"');
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "OCR已就绪"');
     await key('Escape', 27);
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');

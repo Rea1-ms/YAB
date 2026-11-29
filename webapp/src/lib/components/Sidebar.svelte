@@ -30,10 +30,10 @@
     !$connected ? 'unknown' : $meta?.ocr_error ? 'error' : $meta?.ocr_ready ? 'ok' : 'warning',
   );
   const ocrLabels: Record<StatusTone, string> = {
-    ok: '文字识别已就绪',
-    warning: '文字识别初始化中…',
-    error: '文字识别初始化失败',
-    unknown: '后端未连接，文字识别状态未知',
+    ok: 'OCR已就绪',
+    warning: 'OCR初始化中…',
+    error: 'OCR初始化失败',
+    unknown: '后端未连接，OCR状态未知',
   };
 </script>
 
