@@ -10,7 +10,7 @@
 
 ## 网页图标
 
-浏览器标签和网页侧栏共用 `/favicon.ico`（网站图标），对应 `webapp/public/favicon.ico`（静态图标文件），素材来自 `assets/logo.ico`（应用图标）。标签引用在 `webapp/index.html`（网页入口），侧栏引用在 `webapp/src/App.svelte`（主界面）。更新品牌图标时，要一起检查这些位置。
+浏览器标签和网页侧栏共用 `/favicon.ico`（网站图标），对应 `webapp/public/favicon.ico`（静态图标文件），素材来自 `assets/logo.ico`（应用图标）。标签引用在 `webapp/index.html`（网页入口），侧栏引用在 `webapp/src/lib/components/Sidebar.svelte`（侧栏组件）。更新品牌图标时，要一起检查这些位置。
 
 `server/frontend.py`（网页准备入口）会比较源文件与构建首页的修改时间，检查范围包括 `webapp/public`（静态资源目录）。只更新图标也应触发重新构建，不能继续复用旧产物。完整发行包直接使用内置网页，需重新打包才能包含更新后的资源。
 

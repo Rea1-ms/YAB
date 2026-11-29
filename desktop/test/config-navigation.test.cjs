@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { prepareBuildInput } = require('../build-inputs.cjs');
+const { watchConfigWrites } = require('./config-writes.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -18,6 +19,8 @@ async function checkNavigation() {
   let logs = '';
   try {
     await app.whenReady();
+    await fs.cp(path.join(root, 'src', 'descriptions'), path.join(scratch, 'src', 'descriptions'),
+      { recursive: true });
     const url = await new Promise((resolve, reject) => {
       // Reuse the isolated two-profile service; all tasks are simulated.
       backend = spawn(path.join(root, '.venv/Scripts/python.exe'),
@@ -43,7 +46,7 @@ async function checkNavigation() {
       previous?.destroy();
       await window.loadURL(`${url}/${fragment}`);
     }
-    const run = source => window.webContents.executeJavaScript(source);
+    const run = (source, userGesture = false) => window.webContents.executeJavaScript(source, userGesture);
     async function until(source) {
       for (let count = 0; count < 150; count++) {
         if (await run(source)) return;
@@ -53,6 +56,56 @@ async function checkNavigation() {
     }
     async function click(selector) {
       await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    }
+    async function clickDirectory(label) {
+      await run(`[...document.querySelectorAll('.section-directory button')]
+        .find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    }
+    async function setViewport(width, height = 800) {
+      await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',
+        { width, height, deviceScaleFactor: 1, mobile: false });
+      await until(`innerWidth === ${width} && innerHeight === ${height}`);
+    }
+    async function checkFormLayout(width, hasAuxiliary) {
+      await setViewport(width);
+      const orientation = width >= 1280 ? 'vertical' : 'horizontal';
+      const asideWidth = hasAuxiliary && width >= 1440 ? 280 : 0;
+      await until(`document.querySelector('.section-page [role=tablist]')
+        ?.getAttribute('aria-orientation') === '${orientation}'`);
+      await until(`(document.querySelector('.section-page .section-auxiliary')
+        ?.getBoundingClientRect().width ?? 0) === ${asideWidth}`);
+      const layout = await run(`(() => {
+        const page = document.querySelector('.section-page');
+        const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+        const tabs = page.querySelector('[role=tablist]');
+        const grid = page.querySelector('.section-layout').getBoundingClientRect();
+        const form = page.querySelector('[role=tabpanel]:not([hidden])').getBoundingClientRect();
+        const nav = tabs.getBoundingClientRect();
+        const aside = page.querySelector('.section-auxiliary')?.getBoundingClientRect();
+        return {
+          overflow: page.scrollWidth > page.clientWidth,
+          orientation: tabs.getAttribute('aria-orientation'),
+          leftPadding: grid.left - sidebar.right,
+          rightPadding: page.getBoundingClientRect().left + page.clientWidth - grid.right,
+          layoutWidth: page.querySelector('.page-layout').offsetWidth,
+          formWidth: form.width,
+          navWidth: nav.width,
+          navBeforeForm: nav.right <= form.left,
+          navAboveForm: nav.bottom <= form.top,
+          asideWidth: aside?.width ?? 0,
+          asideAfterForm: !aside?.width || form.right <= aside.left
+        };
+      })()`);
+      assert.equal(layout.overflow, false);
+      assert.ok(layout.leftPadding >= 23 && Math.abs(layout.leftPadding - layout.rightPadding) <= 1);
+      assert.ok(layout.layoutWidth <= 1440);
+      assert.equal(layout.orientation, orientation);
+      assert.ok(layout.formWidth >= 600 && layout.formWidth <= 920);
+      if (width >= 1920 && asideWidth) assert.ok(layout.formWidth >= 850);
+      assert.equal(width >= 1280 ? layout.navBeforeForm : layout.navAboveForm, true);
+      if (width >= 1280) assert.equal(layout.navWidth, 180);
+      assert.equal(layout.asideWidth, asideWidth);
+      assert.equal(layout.asideAfterForm, true);
     }
     async function selectProfile(dir) {
       await run(`(() => { const select = document.querySelector('.cfg-block select'); select.value = ${JSON.stringify(dir)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -68,32 +121,402 @@ async function checkNavigation() {
     }
 
     await open();
-    await until('location.hash === "#/account/home" && !!document.querySelector(".big-btn")');
+    await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await open('#/second/home');
-    await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".big-btn")?.textContent.trim() === "停止"');
+    await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
+    window.webContents.debugger.attach('1.3');
+    const key = (key, windowsVirtualKeyCode) => window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown', key, windowsVirtualKeyCode, text: key === 'Enter' ? '\r' : undefined,
+    });
+    const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    });
+    const hover = (x, y) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await until('document.querySelectorAll(".side-indicator[data-tone=ok]").length === 2');
+    const backendDot = await run('document.querySelector(".side-indicator").getBoundingClientRect().toJSON()');
+    await hover(backendDot.x + backendDot.width / 2, backendDot.y + backendDot.height / 2);
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "后端服务已连接"');
+    assert.equal(await run(`(() => {
+      const tip = document.querySelector('.status-tooltip:popover-open').getBoundingClientRect();
+      return tip.top >= ${backendDot.y + backendDot.height} && tip.left >= 0 && tip.right <= innerWidth;
+    })()`), true, 'the status tooltip fits below its dot');
+    await hover(0, 0);
+    await until('!document.querySelector(".status-tooltip:popover-open")');
+    await key('Tab', 9);
+    await key('Tab', 9);
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "OCR已就绪"');
+    await key('Escape', 27);
+    await until('!document.querySelector(".status-tooltip:popover-open")');
+    await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
+    const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
+    const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
+    const logBottom = 'document.querySelector(".log-card").getBoundingClientRect().bottom';
+    assert.equal(await run(`(() => {
+      const layout = document.querySelector('.home-page .page-layout');
+      const contentBottom = layout.getBoundingClientRect().bottom - parseFloat(getComputedStyle(layout).paddingBottom);
+      return Math.abs(contentBottom - ${logBottom}) < 1 && !layout.querySelector('h1');
+    })()`), true, 'the dashboard has no page header and the log fills its remaining height');
+    const { x, y, width, height } = await run(`${assetToggleRect}.toJSON()`);
+    const toggleAtOriginalPoint = `document.elementFromPoint(${x + width / 2}, ${y + height / 2})?.closest('.asset-toggle')`;
+    assert.equal(await run(`(() => {
+      const control = document.querySelector('.run-card').getBoundingClientRect();
+      const assets = document.querySelector('.assets').getBoundingClientRect();
+      return control.bottom <= assets.top && assets.bottom <= ${logTop};
+    })()`), true, 'resources sit between the task controls and the log');
+    const expandedLogTop = await run(logTop);
+    const expandedLogBottom = await run(logBottom);
+    await run(`${toggleAtOriginalPoint}.click()`);
+    await until('!document.querySelector(".assets")');
+    assert.ok(await run(logTop) < expandedLogTop, 'hiding resources returns space to the log');
+    assert.equal(await run(logBottom), expandedLogBottom);
+    assert.equal(await run(`${assetToggleRect}.top`), y, 'the toggle stays in place');
+    await run(`${toggleAtOriginalPoint}.click()`);
+    await until('document.querySelector(".asset-toggle").getAttribute("aria-expanded") === "true" && !!document.querySelector(".assets")');
+    assert.equal(await run(`${assetToggleRect}.top`), y);
     const before = await profileFiles();
     for (const page of ['home', 'schedule', 'config', 'settings', 'advanced']) {
       await click('.global-nav a[href="#/update"]');
-      await until('location.hash === "#/update" && !document.querySelector(".big-btn")');
+      await until('location.hash === "#/update" && !document.querySelector(".run-toggle")');
       assert.equal(await run('document.querySelector(".cfg-block select").value'), 'second');
-      assert.equal(await run('document.querySelector(".cfg-btns button:nth-child(2)").disabled'), false);
+      assert.equal(await run('document.querySelector(".cfg-btns:popover-open")'), null);
+      await click('.cfg-toggle');
+      assert.equal(await run('document.querySelector(".cfg-btns:popover-open button:nth-child(2)").disabled'), false);
+      await click('.cfg-toggle');
+      await until('!document.querySelector(".cfg-btns:popover-open")');
       const selector = `.nav a[href="#/second/${page}"]`;
       await until(`!!document.querySelector(${JSON.stringify(selector)})`);
       await click(selector);
       await until(`location.hash === "#/second/${page}" && !!document.querySelector(".nav a.active")`);
     }
     assert.deepEqual(await profileFiles(), before, 'Navigation must not rewrite profile files');
+    const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
+    assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
+    assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+    await setViewport(1920);
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.advanced-page .page-layout');
+      const row = [...page.querySelectorAll('.adv-row')].find(item => item.querySelector('textarea'));
+      const name = row.querySelector('.k').getBoundingClientRect();
+      const value = row.querySelector('.v').getBoundingClientRect();
+      return page.offsetWidth === 1440 && Math.abs(name.width / (name.width + value.width) - 0.38) < 0.02
+        && row.querySelector('textarea').getBoundingClientRect().width > 650;
+    })()`), true);
+    await setViewport(360, 640);
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.advanced-page');
+      const row = [...page.querySelectorAll('.adv-row')].find(item => item.textContent.includes('create_phase_1_select_item_rule'));
+      const type = row.querySelector('.type');
+      return type.textContent === 'str' && getComputedStyle(type).whiteSpace === 'nowrap'
+        && row.querySelector('.k').getBoundingClientRect().bottom <= row.querySelector('.v').getBoundingClientRect().top
+        && page.scrollWidth <= page.clientWidth;
+    })()`), true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+
+    await motion('no-preference');
+    await click('.global-nav a[href="#/update"]');
+    await until('document.querySelector(".update-page .page-layout")?.getAnimations().some(animation => animation.animationName.endsWith("page-enter"))');
+    await until('!!document.querySelector(".doc-frame") && !!document.querySelector(".version-bar .upstream a")');
+    assert.equal(await run('document.querySelector(".update-page h1").textContent'), '更新与帮助');
+    assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') >= advancedWidth);
+    assert.equal(await run(`(() => {
+      const first = document.querySelector('.help-files button');
+      return first.getAttribute('aria-current') === 'true' && document.querySelector('.doc-frame').title === first.textContent.trim();
+    })()`), true, 'opening Help selects the first document');
+    assert.equal(await run('document.querySelector(".help-languages")'), null);
+    async function selectLanguage(label) {
+      await click('.language-control');
+      await until('!!document.querySelector(".language-menu:popover-open")');
+      await run(`Array.from(document.querySelectorAll('.language-menu [role=menuitemradio]')).find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+      await until('!document.querySelector(".language-menu:popover-open")');
+    }
+    await selectLanguage('日本語');
+    await until('document.querySelector(".update-page h1")?.textContent === "更新とヘルプ"');
+    await selectLanguage('English');
+    await until(`document.querySelector('.doc-frame')?.title === 'Auto clear mainline plot settings'`);
+    await selectLanguage('简体中文');
+    await until('document.querySelector(".update-page h1")?.textContent === "更新与帮助" && document.querySelector(".doc-frame")?.title === document.querySelector(".help-files button")?.textContent.trim()');
+
+    await motion('reduce');
+    await click('.nav a[href="#/second/schedule"]');
+    await until('document.querySelectorAll(".editor-toggle").length > 1');
+    assert.equal(await run('getComputedStyle(document.querySelector(".schedule-page .page-layout")).animationName'), 'none');
+    assert.equal(await run('document.querySelector(".schedule-page .page-layout").offsetWidth'), advancedWidth);
+    await setViewport(1920);
+    await until('document.querySelector("#schedule-daily th.function-name")?.textContent === "函数名" && document.querySelector(".schedule-page [role=tablist]")?.getAttribute("aria-orientation") === "vertical"');
+    assert.equal(await run('document.querySelector(".schedule-page .page-layout").offsetWidth'), 1440);
+    assert.equal(await run('document.querySelector(".schedule-page .section-auxiliary")'), null);
+    assert.ok(await run('document.querySelector("#schedule-daily .table").offsetWidth') >= 1170);
+    assert.ok(await run('Array.from(document.querySelectorAll("#schedule-daily td.function-name")).some(cell => cell.textContent === "restart")'));
+    const dailyTableFits = `(() => {
+      const table = document.querySelector('#schedule-daily .table-wrap');
+      return table.scrollWidth <= table.clientWidth;
+    })()`;
+    await setViewport(1280);
+    assert.equal(await run(dailyTableFits), true, 'the table fits beside the vertical tabs');
+    await setViewport(1180);
+    await until('!document.querySelector("#schedule-daily th.function-name") && document.querySelector(".schedule-page [role=tablist]")?.getAttribute("aria-orientation") === "horizontal"');
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#schedule-daily th"), cell => cell.textContent.trim())'),
+      ['启用', '事件名', '下次执行', '优先级', '间隔（秒）', '']);
+    assert.equal(await run(dailyTableFits), true, 'the desktop schedule table should show all actions');
+    const checkActiveTab = async id => {
+      await until(`document.activeElement?.id === "${id}-tab" && document.getElementById("${id}")?.offsetWidth > 0`);
+      assert.deepEqual(await run(`Array.from(document.querySelectorAll('[role=tab][tabindex="0"]'), tab => [
+        tab.id, tab.getAttribute('aria-selected'),
+        document.getElementById(tab.getAttribute('aria-controls'))?.getAttribute('aria-labelledby'),
+      ])`), [[id + '-tab', 'true', id + '-tab']]);
+    };
+    const openPicker = async selector => {
+      const select = 'document.querySelector(' + JSON.stringify(selector) + ')';
+      const styles = await run(`(() => {
+        const select = ${select};
+        const picker = getComputedStyle(select, '::picker(select)');
+        return { appearance: getComputedStyle(select).appearance, radius: picker.borderRadius,
+          background: picker.backgroundColor, optionHeight: getComputedStyle(select.options[0]).minBlockSize };
+      })()`);
+      assert.deepEqual(styles, { appearance: 'base-select', radius: '8px', background: 'rgb(29, 33, 43)', optionHeight: '34px' });
+      await run(select + '.focus(); ' + select + '.showPicker()', true);
+      await until(select + '.matches(":open")');
+      return select;
+    };
+    await motion('no-preference');
+    await click('.editor-toggle');
+    await until('document.querySelector(".editor-motion")?.getAnimations().length > 0');
+    await click('tbody tr:has(.editor-toggle[aria-expanded=false]) .editor-toggle');
+    await until('document.querySelectorAll(".editor-motion").length === 1');
+    assert.equal(await run('document.querySelector(".editor-toggle[aria-expanded=true]").closest("tr").nextElementSibling.querySelector(".editor-motion")?.id === document.querySelector(".editor-toggle[aria-expanded=true]").getAttribute("aria-controls")'), true);
+    await click('.editor-foot button:last-child');
+    await until('!document.querySelector(".editor-motion")');
+    await motion('reduce');
+    await click('.editor-toggle');
+    await until('!!document.querySelector(".editor-motion")');
+    assert.equal(await run('document.querySelector(".editor-cell").colSpan'), 6);
+    assert.equal(await run('document.querySelector(".editor-motion").getAnimations().length'), 0);
+    await click('.editor-toggle');
+    await until('!document.querySelector(".editor-motion")');
+    await motion('no-preference');
+
+    assert.deepEqual(await run('Array.from(document.querySelectorAll(".schedule-page [role=tab]"), tab => tab.textContent.trim())'), ['每日任务', '主线和活动']);
+    await run('document.querySelector("#schedule-daily-tab").focus()');
+    await checkActiveTab('schedule-daily');
+    await key('ArrowRight', 39);
+    await checkActiveTab('schedule-story');
+    const storyHeads = 'Array.from(document.querySelectorAll("#schedule-story .acc .head"), button => [button.querySelector(".name").textContent.trim(), button.getAttribute("aria-expanded")])';
+    const storyCard = '#schedule-panel-proceedPlot';
+    await until('document.querySelectorAll("#schedule-story .acc").length === 2');
+    assert.equal(await run('document.querySelector("#schedule-daily").offsetWidth'), 0);
+    const defaultStoryHeads = [['活动一键执行', 'true'], ['剧情推进', 'false']];
+    assert.deepEqual(await run(storyHeads), defaultStoryHeads);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#schedule-story .actions button"), button => button.textContent.trim())'),
+      ['推活动剧情', '推活动任务', '推活动挑战']);
+    const storyCardsStack = `(() => {
+      const [first, second] = Array.from(document.querySelectorAll('#schedule-story .acc'),
+        card => card.getBoundingClientRect());
+      return first.left === second.left && first.width === second.width && first.bottom < second.top;
+    })()`;
+    assert.equal(await run(storyCardsStack), true);
+    await checkFormLayout(1440, true);
+    assert.equal(await run(storyCardsStack), true);
+    assert.deepEqual(await run(storyHeads), defaultStoryHeads);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll(".section-directory button"), button => button.textContent.trim())'),
+      ['活动一键执行', '剧情推进']);
+    await until('document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "活动一键执行"');
+    await clickDirectory('剧情推进');
+    await until('document.activeElement?.id === "schedule-panel-proceedPlot" && document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "剧情推进"');
+    assert.deepEqual(await run(storyHeads), [['活动一键执行', 'true'], ['剧情推进', 'true']]);
+    await setViewport(800);
+    await until('!document.querySelector(".section-directory")');
+    assert.equal(await run(storyCardsStack), true);
+    assert.deepEqual(await run(storyHeads), [['活动一键执行', 'true'], ['剧情推进', 'true']]);
+    await run('document.querySelector("#schedule-story-tab").focus()');
+    await key('ArrowLeft', 37);
+    await checkActiveTab('schedule-daily');
+    assert.equal(await run('document.querySelector(".schedule-page .section-header button[type=submit]")'), null);
+
+    await click('.nav a[href="#/second/settings"]');
+    await until('document.querySelector("#profile-settings")?.offsetWidth > 0');
+    await checkFormLayout(1280, true);
+    assert.equal(await run('document.querySelector("#task-settings").offsetWidth'), 0);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#profile-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
+      ['true', 'false', 'false']);
+    await run('document.querySelector("#profile-settings-tab").focus()');
+    await key('ArrowDown', 40);
+    await checkActiveTab('push-settings');
+    await key('End', 35);
+    await checkActiveTab('global-settings');
+    await key('ArrowDown', 40);
+    await checkActiveTab('profile-settings');
+    await key('ArrowUp', 38);
+    await checkActiveTab('global-settings');
+    await key('Home', 36);
+    await checkActiveTab('profile-settings');
+    await click('[aria-controls=task-settings]');
+    await until('document.querySelector("#task-settings")?.offsetWidth > 0');
+    assert.equal(await run('document.querySelector("#profile-settings").offsetWidth'), 0);
+    const taskPanels = await run(`Array.from(document.querySelectorAll('#task-settings .acc'), panel => ({
+      heading: panel.querySelector('.head .name')?.textContent.trim(),
+      fieldsVisible: !!panel.querySelector('.body .form-field')?.offsetWidth,
+      expanded: panel.querySelector('.head').getAttribute('aria-expanded'),
+    }))`);
+    assert.deepEqual(taskPanels, [
+      { heading: '编队选择', fieldsVisible: true, expanded: 'true' },
+      { heading: '推图设置', fieldsVisible: false, expanded: 'false' },
+      { heading: '其他设置', fieldsVisible: false, expanded: 'false' },
+    ]);
+
+    await click('.cfg-toggle');
+    await click('.cfg-btns button:nth-child(2)');
+    await until('document.activeElement?.matches("dialog[open] input")');
+    assert.equal(await run(`(() => {
+      const dialog = document.querySelector('dialog[open]');
+      document.querySelector('.cfg-toggle').focus();
+      return dialog.matches(':modal') && dialog.contains(document.activeElement)
+        && document.getElementById(dialog.getAttribute('aria-labelledby')).textContent.includes('重命名');
+    })()`), true);
+    await key('Escape', 27);
+    await until('!document.querySelector("dialog[open]") && document.activeElement?.matches(".cfg-toggle")');
+    await click('.cfg-toggle');
+    await click('.cfg-btns button:last-child');
+    await until('document.activeElement?.matches("dialog[open] button[type=button]")');
+    await click('dialog[open] button[type=button]');
+    await until('!document.querySelector("dialog[open]") && document.activeElement?.matches(".cfg-toggle")');
+
+    await click('.nav a[href="#/second/config"]');
+    await until('document.querySelector("#config-daily")?.offsetWidth > 0');
+    await until('document.querySelector(".config-page .page-layout").getAnimations().length === 0');
+    for (const width of [1180, 1280, 1440, 1920]) await checkFormLayout(width, true);
+    await setViewport(1920, 480);
+    const coffeeCard = '#config-panel-cafeInvite';
+    await click(coffeeCard + ' .head');
+    await until(`!document.querySelector('${coffeeCard} .body')`);
+    await clickDirectory('1号咖啡厅');
+    await until(`document.activeElement?.id === 'config-panel-cafeInvite-1'`);
+    await until(`(() => {
+      const page = document.querySelector('.config-page');
+      const header = page.querySelector('.section-header').getBoundingClientRect();
+      const target = document.activeElement.getBoundingClientRect();
+      return target.top >= header.bottom && target.bottom < innerHeight
+        && (target.top <= header.bottom + 16 || page.scrollHeight - page.clientHeight - page.scrollTop < 2);
+    })()`);
+    await until('document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "1号咖啡厅"');
+    assert.equal(await run('document.querySelector(".section-directory").getBoundingClientRect().top'),
+      await run('document.querySelector(".config-page .section-header").getBoundingClientRect().bottom'));
+    await run('document.querySelector("#config-daily-tab").focus()');
+    await key('ArrowDown', 40);
+    await until('document.activeElement?.id === "config-shops-tab" && document.querySelector(".section-directory button").textContent.trim() === "商店购买"');
+    await checkFormLayout(1180, true);
+    await key('ArrowLeft', 37);
+    await until('document.activeElement?.id === "config-daily-tab"');
+    await checkFormLayout(1280, true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    assert.equal(await run(`(() => {
+      const field = document.querySelector('#config-daily .short-number-field');
+      const input = field.querySelector('input').getBoundingClientRect();
+      const cafe = document.querySelector('#config-panel-cafeInvite');
+      const rightEdges = ['.switch-field button', 'select.input', 'input[placeholder="学生名，逗号分隔"]']
+        .map(selector => cafe.querySelector(selector).getBoundingClientRect().right);
+      return field.closest('.group').querySelector('h3').textContent === '通用设置'
+        && input.width >= 96 && input.width <= 120
+        && rightEdges.every(right => Math.abs(right - input.right) <= 1)
+        && input.left > field.querySelector('label').getBoundingClientRect().right;
+    })()`), true, 'short numbers align with the trailing switches');
+    const collapsedPanel = '#config-daily .acc:nth-child(2)';
+    assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
+    await click(collapsedPanel + ' .head');
+    await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length > 0`);
+    await click(collapsedPanel + ' .head');
+    await until(`!document.querySelector('${collapsedPanel} .body')`);
+    for (const [id, expected] of [
+      ['config-daily', ['咖啡厅', '日程', '自动制造', '自动清好友白名单']],
+      ['config-shops', ['商店购买', '竞技场商店购买']],
+      ['config-sweep', ['主线清除体力', '扫荡及购买券设置']],
+      ['config-battle', ['竞技场', '总力战', '战术综合测试']],
+    ]) {
+      await click('[aria-controls=' + id + ']');
+      assert.deepEqual(await run('Array.from(document.querySelectorAll(".config-page [role=tabpanel]:not([hidden]) .head .name"), item => item.textContent)'), expected);
+    }
+    assert.equal(await run(`(() => {
+      const input = document.querySelector('#config-battle .form-field input[type=number]');
+      return input ? !!input.labels?.length : !!document.querySelector('#config-daily .form-field select')?.labels?.length;
+    })()`), true);
+    await click('[aria-controls=config-sweep]');
+    for (const width of [1280, 520, 360]) {
+      window.setSize(width, 800);
+      await sleep(50);
+      assert.equal(await run(`(() => {
+        const page = document.querySelector('.config-page');
+        const selects = Array.from(document.querySelectorAll('#config-sweep .add-row select')).slice(0, 3);
+        const bounds = selects.map(select => select.getBoundingClientRect());
+        return bounds.length === 3 && bounds.every(rect => rect.top === bounds[0].top && rect.width >= 48)
+          && page.scrollWidth <= page.clientWidth;
+      })()`), true);
+    }
+    for (const width of [360, 780, 1280]) {
+      window.setSize(width, 800);
+      await sleep(50);
+      assert.equal(await run(`(() => {
+        const sidebar = document.querySelector('.sidebar');
+        const help = sidebar.querySelector('.global-nav a').getBoundingClientRect();
+        const globe = sidebar.querySelector('.language-control').getBoundingClientRect();
+        const brand = sidebar.querySelector('.brand');
+        const status = brand.querySelector('.side-status').getBoundingClientRect();
+        const profile = sidebar.querySelector('.cfg-block').getBoundingClientRect();
+        const brandText = brand.querySelector(${width} <= 620 ? '.logo' : '.brand-copy').getBoundingClientRect();
+        const bounds = sidebar.getBoundingClientRect();
+        return status.width > 0 && status.height > 0 && status.left >= brandText.right
+          && (${width} <= 620 ? status.right <= profile.left : status.bottom <= profile.top)
+          && help.right <= globe.left && help.top === globe.top
+          && globe.right <= bounds.right && bounds.bottom - globe.bottom >= 12
+          && sidebar.scrollWidth <= sidebar.clientWidth;
+      })()`), true, `sidebar status and footer must fit at ${width}px`);
+
+      const language = 'document.querySelector(".language-menu:popover-open")';
+      await click('.language-control');
+      await until(`${language} && getComputedStyle(${language}).opacity === '1'`);
+      assert.equal(await run(`(() => {
+        const button = document.querySelector('.language-control').getBoundingClientRect();
+        const rect = ${language}.getBoundingClientRect();
+        return rect.width >= 120 && rect.left >= 0 && rect.right <= innerWidth
+          && rect.top >= 0 && rect.bottom <= innerHeight && (${width} <= 620 ? rect.top >= button.bottom : rect.bottom <= button.top);
+      })()`), true, `language choices must fit next to the globe at ${width}px`);
+      await key('Escape', 27);
+      await until('!' + language);
+    }
+
+    assert.equal(await run(`(() => {
+      const styles = ['.language-menu', '.cfg-btns'].map(selector => {
+        const popup = document.querySelector(selector);
+        const surface = getComputedStyle(popup);
+        return [surface.backgroundColor, surface.borderRadius, surface.transition,
+          getComputedStyle(popup.querySelector('button')).minBlockSize];
+      });
+      return styles[0].every((value, index) => value === styles[1][index]) && styles[0][2].includes('opacity');
+    })()`), true, 'language and profile actions share the same popup appearance and motion');
+    await run('document.querySelector(".language-control").focus()');
+    await key('Enter', 13);
+    await until('document.activeElement?.matches(".language-menu [aria-checked=true]")');
+    await key('ArrowDown', 40);
+    await until('document.activeElement?.textContent.trim() === "English"');
+    await key('Enter', 13);
+    await until('localStorage.getItem("baas.lang") === "en_US" && document.activeElement?.getAttribute("aria-label") === "UI language"');
+    await key('Enter', 13);
+    await until('document.activeElement?.matches(".language-menu [aria-checked=true]")');
+    await key('ArrowUp', 38);
+    await key('Enter', 13);
+    await until('localStorage.getItem("baas.lang") === "zh_CN"');
 
     // Changing the selector on the global page explicitly selects that profile.
     await click('.global-nav a[href="#/update"]');
     await until('location.hash === "#/update"');
-    await selectProfile('account');
-    await until('location.hash === "#/account/home" && !!document.querySelector(".big-btn")');
+    await openPicker('.cfg-block select');
+    await key('ArrowUp', 38);
+    await key('Enter', 13);
+    window.webContents.debugger.detach();
+    await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await click('.global-nav a[href="#/update"]');
     await until('location.hash === "#/update"');
     assert.equal(await run('document.querySelector(".cfg-block select").value'), 'account');
     await selectProfile('second');
-    await until('location.hash === "#/second/home" && !!document.querySelector(".big-btn")');
+    await until('location.hash === "#/second/home" && !!document.querySelector(".run-toggle")');
 
     await open();
     await until('location.hash === "#/second/home" && document.querySelector(".cfg-block select")?.value === "second"');
@@ -106,6 +529,169 @@ async function checkNavigation() {
     await open();
     await until('location.hash === "#/account/home" && document.querySelector(".cfg-block select")?.value === "account"');
     assert.deepEqual(await profileFiles(), before);
+
+    await click('.nav a[href="#/account/schedule"]');
+    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
+    await click('#schedule-story-tab');
+    await until(`!!document.querySelector('${storyCard} .head:enabled')`);
+    await click(storyCard + ' .head');
+    const chapterInput = storyCard + ' input[type=text]';
+    const startStory = storyCard + ' .actions button';
+    await until(`!!document.querySelector('${chapterInput}:enabled')`);
+    assert.equal(await run('document.querySelector(".schedule-page .section-header button[type=submit]")'), null);
+    const chapterConfig = 'account/config.json';
+    const chapterPath = path.join(scratch, 'config', chapterConfig);
+    window.webContents.debugger.attach('1.3');
+    const waitForWrite = await watchConfigWrites(window.webContents.debugger);
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.focus();
+      input.value = '1';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForWrite('set', params => params.key === 'main_story_regions' && params.value === '1');
+    assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
+
+    const taskRequest = path.join(scratch, 'task-request.json');
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.value = 'reject';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('${startStory}').click();
+    })()`);
+    await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("模拟章节保存失败"))');
+    await until(`document.querySelector('${startStory}')?.matches(':enabled')`);
+    await assert.rejects(fs.access(taskRequest), { code: 'ENOENT' });
+    assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
+
+    // Launch immediately, before the debounce timer can write the latest edit.
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.value = '1,2';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('${startStory}').click();
+    })()`);
+    await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已提交任务"))');
+    assert.deepEqual(JSON.parse(await fs.readFile(taskRequest, 'utf8')),
+      { config: 'account', task: 'main_story', chapters: '1,2' });
+
+    await click('.nav a[href="#/account/settings"]');
+    await until('document.querySelector(".settings-page .page-layout")?.getAnimations().length === 0 && document.querySelector("#adbIP:enabled")');
+    for (const width of [1180, 1280, 1440, 1920]) await checkFormLayout(width, true);
+    const deviceFieldPosition = `(() => {
+      const address = document.querySelector('#adbIP').getBoundingClientRect();
+      const port = document.querySelector('#adbPort').getBoundingClientRect();
+      return { sameRow: address.top === port.top, widthRatio: address.width / port.width };
+    })()`;
+    const deviceFields = await run(deviceFieldPosition);
+    assert.equal(deviceFields.sameRow, true);
+    assert.ok(deviceFields.widthRatio >= 2.9 && deviceFields.widthRatio <= 3.1, JSON.stringify(deviceFields));
+    assert.equal(await run('document.querySelector(".settings-page .section-header button[type=submit]")'), null);
+    await click('#push-settings-tab');
+    await checkFormLayout(1920, true);
+    const directoryLabels = () => run('Array.from(document.querySelectorAll(".section-directory button"), button => button.textContent.trim())');
+    assert.deepEqual(await directoryLabels(), ['推送通知', '通知触发条件', '推送渠道']);
+    await click('#settings-push .head');
+    await until('!document.querySelector("#settings-push .body")');
+    await clickDirectory('推送渠道');
+    await until('document.activeElement?.id === "settings-push-channels" && document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "推送渠道"');
+    await click('#task-settings-tab');
+    assert.deepEqual(await directoryLabels(), ['编队选择', '推图设置', '其他设置']);
+    await clickDirectory('推图设置');
+    await until('document.activeElement?.id === "settings-panel-exploreConfig" && !!document.querySelector("#settings-panel-exploreConfig .body")');
+    await click('#global-settings-tab');
+    assert.deepEqual(await directoryLabels(), ['网页访问', '当前访问地址', '监听地址']);
+    await clickDirectory('监听地址');
+    await until('document.activeElement?.id === "settings-web-listener" && document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "监听地址"');
+    await checkFormLayout(1280, true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await click('.nav a[href="#/account/schedule"]');
+    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
+    await click('#schedule-story-tab');
+    await until(`!!document.querySelector('${storyCard} .head:enabled')`);
+    await click(storyCard + ' .head');
+    await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelectorAll('#schedule-story .actions button:enabled').length === 6`);
+    const after = await profileFiles();
+    assert.deepEqual(JSON.parse(after[chapterConfig]), {
+      ...JSON.parse(before[chapterConfig]),
+      main_story_regions: '1,2',
+    });
+    assert.deepEqual({ ...after, [chapterConfig]: before[chapterConfig] }, before);
+
+    await click('#schedule-daily-tab');
+    const restartRow = 'tr:has(.date-time-trigger[aria-label*="凌晨四点重启"])';
+    const dateTrigger = `${restartRow} .date-time-trigger`;
+    const datePanel = '.date-time-panel:popover-open';
+    const dateLabel = `document.querySelector('${dateTrigger}').getAttribute('aria-label')`;
+    const previousDateLabel = await run(dateLabel);
+    await run(`document.querySelector('${dateTrigger}').focus()`);
+    await key('Enter', 13);
+    await until(`document.activeElement?.matches('${datePanel} .calendar-day')`);
+    const previousDay = await run('document.activeElement.dataset.day');
+    await key('ArrowRight', 39);
+    await until(`document.activeElement?.dataset.day !== '${previousDay}'`);
+    await key('Enter', 13);
+    await openPicker(`${datePanel} .picker-hour`);
+    await key('ArrowDown', 40);
+    await key('Enter', 13);
+    await until(`!!document.querySelector('${datePanel} .picker-hour:not(:open)')`);
+    const nextTick = await run(`(() => {
+      const panel = document.querySelector('${datePanel}');
+      const day = panel.querySelector('.calendar-day.selected').dataset.day;
+      const hour = panel.querySelector('.picker-hour').value;
+      const minute = panel.querySelector('.picker-minute').value;
+      return new Date(day + 'T' + hour + ':' + minute).getTime() / 1000;
+    })()`);
+    await click(`${datePanel} button[type=submit]`);
+    await until(`${dateLabel} !== ${JSON.stringify(previousDateLabel)} && !document.querySelector('${datePanel}')`);
+    const eventPath = path.join(scratch, 'config', 'account', 'event.json');
+    const savedEvents = JSON.parse(await fs.readFile(eventPath, 'utf8'));
+    assert.equal(savedEvents.find(event => event.func_name === 'restart').next_tick, nextTick);
+
+    window.setSize(360, 640);
+    await run(`document.querySelector('${dateTrigger}').scrollIntoView({ block: 'center', inline: 'center' })`);
+    await click(dateTrigger);
+    await until(`document.querySelector('${datePanel}')?.getBoundingClientRect().width > 0`);
+    assert.equal(await run(`(() => {
+      const rect = document.querySelector('${datePanel}').getBoundingClientRect();
+      return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    })()`), true, 'the calendar stays within a narrow viewport');
+    await key('Escape', 27);
+    await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
+    await click('.nav a[href="#/account/settings"]');
+    await until('!!document.querySelector("#adbPort")');
+    assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
+    await setViewport(1440);
+    await until('!!document.querySelector(".device-results.in-sidebar")');
+    const results = '.device-results.in-sidebar';
+    await until(`document.querySelector('${results} [role=status]').textContent.trim() === '尚未刷新设备列表'`);
+    assert.ok(await run('document.querySelector(".device-results.in-sidebar.card")?.offsetWidth > 0'));
+    await click(results + ' .device-refresh');
+    await until(`document.querySelectorAll('${results} li').length === 3`);
+    await run(`(() => {
+      for (const [id, value] of [['adbIP', '192.0.2.20'], ['adbPort', '5556']]) {
+        const field = document.getElementById(id);
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      document.querySelector('.adb-tools button[type=submit]').click();
+    })()`);
+    await until(`document.querySelector('${results} [role=status]').textContent.trim() === '当前设备在线'
+      && Array.from(document.querySelectorAll('.toast')).some(item => item.textContent.includes('设备已连接：192.0.2.20:5556'))`);
+    await click(results + ' li:nth-child(2) button');
+    await until(`document.querySelector('#adbIP').value === '2001:db8::5'
+      && document.querySelector('#adbPort').value === '5555'
+      && document.querySelector('${results} [aria-current=true]').textContent.trim() === '[2001:db8::5]:5555'`);
+    await setViewport(360, 640);
+    await until('document.querySelectorAll(".device-results li").length === 3');
+    await click('.global-nav a[href="#/update"]');
+    await until('!!document.querySelector(".doc-frame")');
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.update-page');
+      const files = document.querySelector('.help-files').getBoundingClientRect();
+      const reader = document.querySelector('.help-reader').getBoundingClientRect();
+      return files.bottom <= reader.top && page.scrollWidth <= page.clientWidth;
+    })()`), true, 'the reader stacks without horizontal overflow in a narrow window');
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

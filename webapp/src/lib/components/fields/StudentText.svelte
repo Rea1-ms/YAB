@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { useAutoSave } from '../../auto-save';
   import { toStringArray } from './shared';
   import { t } from '../../i18n';
 
@@ -10,13 +11,13 @@
   }: {
     options: string[];
     value: unknown;
-    onchange: (v: string[]) => void;
+    onchange: (v: string[]) => Promise<boolean>;
   } = $props();
 
   let draft = $state('');
   let addName = $state('');
   let focused = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const autoSave = useAutoSave();
 
   // 远端值用逗号连接显示（参考旧 GUI）
   const remote = $derived(toStringArray(value).join(','));
@@ -38,33 +39,23 @@
       .filter((x) => x !== '');
   }
 
-  function schedule(): void {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (draft !== remote) onchange(parseDraft(draft));
-    }, 500);
+  function edit(raw: string): void {
+    draft = raw;
+    autoSave.schedule(async () => raw === remote || (await onchange(parseDraft(raw))));
   }
 
   function onBlur(): void {
     focused = false;
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    if (draft !== remote) onchange(parseDraft(draft));
+    void autoSave.flush();
   }
 
-  function addStudent(): void {
+  async function addStudent(): Promise<void> {
     const name = addName.trim();
     if (!name) return;
+    if (!(await autoSave.flush(true))) return;
+    if (addName.trim() === name) addName = '';
     const cur = toStringArray(value);
-    if (cur.includes(name)) {
-      addName = '';
-      return;
-    }
-    onchange([...cur, name]);
-    addName = '';
+    if (!cur.includes(name)) await onchange([...cur, name]);
   }
 </script>
 
@@ -72,8 +63,8 @@
   <input
     class="input"
     placeholder={$t('学生名，逗号分隔')}
-    bind:value={draft}
-    oninput={schedule}
+    value={draft}
+    oninput={(event) => edit(event.currentTarget.value)}
     onfocus={() => (focused = true)}
     onblur={onBlur}
   />
@@ -83,14 +74,14 @@
       placeholder={$t('从列表选择或输入学生名…')}
       list="student-options"
       bind:value={addName}
-      onkeydown={(e) => e.key === 'Enter' && addStudent()}
+      onkeydown={(e) => e.key === 'Enter' && void addStudent()}
     />
     <datalist id="student-options">
       {#each studentOptions as s (s)}
         <option value={s}></option>
       {/each}
     </datalist>
-    <button class="btn" type="button" onclick={addStudent}>{$t('添加')}</button>
+    <button class="btn" type="button" onclick={() => void addStudent()}>{$t('添加')}</button>
   </div>
 </div>
 
@@ -100,8 +91,8 @@
     flex-direction: column;
     gap: 6px;
   }
-  .wrap :global(.input) {
-    max-width: 360px;
+  .wrap > .input {
+    width: 100%;
   }
   .add-row {
     display: flex;
@@ -109,6 +100,11 @@
     align-items: center;
   }
   .add-row .input {
-    max-width: 260px;
+    width: 100%;
+    max-width: 360px;
+    min-width: 0;
+  }
+  .add-row .btn {
+    flex: none;
   }
 </style>

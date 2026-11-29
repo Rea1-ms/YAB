@@ -10,10 +10,10 @@ const GET_CHANNEL = 'yab-startup:get';
 const UPDATE_CHANNEL = 'yab-startup:update';
 
 class StartupProgress extends EventEmitter {
-  constructor() {
+  constructor(version = '') {
     super();
     this.state = { revision: 0, percent: 0, message: '正在启动 YAB…', status: 'running',
-      startedAt: Date.now(), lastOutputAt: null, logText: '', environment: '' };
+      startedAt: Date.now(), lastOutputAt: null, logText: '', environment: '', version };
   }
 
   snapshot() { return { ...this.state }; }

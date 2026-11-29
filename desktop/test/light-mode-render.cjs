@@ -125,6 +125,11 @@ async function main() {
     });
     await motionPreference('no-preference');
     await window.loadURL(url + '?settings=1#/default_config/settings');
+    await waitForPage(window, '!!document.querySelector("[aria-controls=global-settings]")');
+    await window.webContents.executeJavaScript('document.querySelector("[aria-controls=global-settings]").click()');
+    assert.deepEqual(await window.webContents.executeJavaScript('Array.from(document.querySelectorAll("#global-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
+      ['true', 'false']);
+    await window.webContents.executeJavaScript('document.querySelector(".desktop-settings .head").click()');
     const settingsReady = async () => {
       for (let count = 0; count < 100; count++) {
         if (await window.webContents.executeJavaScript('Boolean(document.querySelector("#desktop-close-action") && !document.querySelector("#desktop-close-action").disabled)')) return;
@@ -135,12 +140,17 @@ async function main() {
     await settingsReady();
     assert.deepEqual(await window.webContents.executeJavaScript('Array.from(document.querySelector("#desktop-close-action").options, option => option.textContent)'),
       ['仅关闭窗口', '开启轻量模式', '询问']);
-    for (const action of ['仅关闭窗口', '开启轻量模式', '询问']) {
-      await window.webContents.executeJavaScript(`(() => { const select = document.querySelector('#desktop-close-action'); select.value = ${JSON.stringify(action)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    async function saveCloseAction(action) {
+      await window.webContents.executeJavaScript(`(() => {
+        const select = document.querySelector('#desktop-close-action');
+        select.value = ${JSON.stringify(action)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
       await settingsReady();
       assert.equal(mode.closeAction, action);
       assert.equal(readWindowMode(settingsFile), action);
     }
+    for (const action of ['仅关闭窗口', '开启轻量模式', '询问']) await saveCloseAction(action);
     // Check the real notification: close button at the right and remaining time above.
     await sleep(220);
     const notification = await window.webContents.executeJavaScript(`(() => {
@@ -175,8 +185,7 @@ async function main() {
 
     const notify = async () => {
       const previous = await window.webContents.executeJavaScript('document.querySelectorAll(".toast").length');
-      await window.webContents.executeJavaScript('document.querySelector("#desktop-close-action").dispatchEvent(new Event("change", { bubbles: true }))');
-      await settingsReady();
+      await saveCloseAction(mode.closeAction === '询问' ? '仅关闭窗口' : '询问');
       for (let count = 0; count < 100; count++) {
         if (await window.webContents.executeJavaScript('document.querySelectorAll(".toast").length') === previous + 1) return;
         await sleep(20);
@@ -256,29 +265,30 @@ async function main() {
     assert.equal(await window.webContents.executeJavaScript('window.manualToast.isConnected'), false);
     await pointer({ x: 5, y: 500 });
     await motionPreference('no-preference');
-    for (const width of [1280, 1184, 960]) {
+    for (const width of [1280, 1184, 960, 520]) {
       window.setSize(width, 800);
       await sleep(30);
-      assert.equal(await window.webContents.executeJavaScript(`(() => { const card = document.querySelector('.desktop-settings'); const select = card.querySelector('select'); const a = card.getBoundingClientRect(); const b = select.getBoundingClientRect(); const label = card.querySelector("label").getBoundingClientRect(); return b.width >= 130 && b.width <= 202 && b.left >= label.right + 12 && Math.abs((b.top + b.bottom) / 2 - (label.top + label.bottom) / 2) < 8 && b.right <= a.right && card.scrollWidth <= card.clientWidth && getComputedStyle(card.querySelector("h2")).color === getComputedStyle(document.querySelector(".sec h2")).color; })()`), true);
       assert.equal(await window.webContents.executeJavaScript(`(() => {
-      const web = document.querySelector('.web-settings');
-      const desktop = document.querySelector('.desktop-settings');
-      const script = document.querySelector('.sec');
-      const equalTitles = [web, desktop].every(card => {
-        const title = getComputedStyle(card.querySelector('h2'));
-        const other = getComputedStyle(script.querySelector('h2'));
-        return title.color === other.color && title.fontSize === other.fontSize && title.fontWeight === other.fontWeight;
-      });
-      const fields = ['web-listen-host', 'web-listen-port', 'desktop-close-action'].every(id => {
-        const input = document.getElementById(id).getBoundingClientRect();
-        const label = document.querySelector('label[for="' + id + '"]').getBoundingClientRect();
-        return input.left >= label.right + 12 && Math.abs(input.top - label.top) < 8;
-      });
-      const input = document.querySelector('#web-listen-port').getBoundingClientRect();
-      const save = web.querySelector('button').getBoundingClientRect();
-      return equalTitles && fields && Math.abs(input.top - save.top) < 4 && save.right <= web.getBoundingClientRect().right - 12;
-    })()`), true);
+        const web = document.querySelector('.web-settings');
+        const desktop = document.querySelector('.desktop-settings');
+        const visiblePage = document.querySelector('.settings-page');
+        const equalTitles = [web, desktop].every(card => {
+          const title = getComputedStyle(card.querySelector('.head .name'));
+          return title.color === getComputedStyle(card).color && Number(title.fontWeight) >= 600;
+        });
+        const fields = ['web-listen-host', 'web-listen-port', 'desktop-close-action'].every(id => {
+          const input = document.getElementById(id).getBoundingClientRect();
+          const label = document.querySelector('label[for="' + id + '"]');
+          const bounds = label.getBoundingClientRect();
+          return bounds.bottom <= input.top && input.left === bounds.left
+            && Math.abs(input.right - label.closest('.form-field').getBoundingClientRect().right) <= 1;
+        });
+        return equalTitles && fields && visiblePage.scrollWidth <= visiblePage.clientWidth
+          && web.getBoundingClientRect().bottom < desktop.getBoundingClientRect().top
+          && document.querySelectorAll('.settings-page button[type=submit]').length === 0;
+      })()`), true);
     }
+    if (mode.closeAction !== '询问') await saveCloseAction('询问');
     assert.equal(await window.webContents.executeJavaScript('window.yabDesktop.getCloseAction()'), '询问');
     assert.equal(await window.webContents.executeJavaScript('window.yabDesktop.setCloseAction("询问")'), '询问');
     assert.equal(readWindowMode(settingsFile), '询问');
@@ -297,21 +307,22 @@ async function main() {
       if (await browser.webContents.executeJavaScript('Boolean(document.querySelector("#upd-sha"))')) break;
       await sleep(20);
     }
-    for (const width of [1280, 960]) {
+    for (const width of [1280, 960, 520, 360]) {
       browser.setSize(width, 800);
       await sleep(30);
       assert.equal(await browser.webContents.executeJavaScript(`(() => {
         const page = document.querySelector('.page');
         const titles = Array.from(document.querySelectorAll('.settings-card h2'));
-        const fields = Array.from(document.querySelectorAll('.settings-card .field'));
+        const fields = Array.from(document.querySelectorAll('.settings-card .form-field'));
         return page.scrollWidth <= page.clientWidth && titles.length === 2 && fields.length === 2
           && !document.querySelector('#upd-cdk')
           && !Array.from(document.querySelectorAll('#upd-sha option')).some(option => /mirror/i.test(option.value))
-          && titles.every(title => getComputedStyle(title).color === 'rgb(122, 162, 247)' && getComputedStyle(title).fontSize === '15px')
+          && titles.every(title => getComputedStyle(title).color === getComputedStyle(title.closest('.settings-card')).color && getComputedStyle(title).fontSize === '15px')
           && fields.every(field => {
             const label = field.querySelector('label').getBoundingClientRect();
             const control = field.querySelector('.input').getBoundingClientRect();
-            return control.left >= label.right + 12 && Math.abs(control.top - label.top) < 8;
+            return label.bottom <= control.top && label.left === control.left
+              && Math.abs(control.right - field.getBoundingClientRect().right) <= 1;
           });
       })()`), true);
     }

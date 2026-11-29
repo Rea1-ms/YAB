@@ -1,0 +1,172 @@
+<script lang="ts">
+  import { api } from '../api';
+  import { t, tNow } from '../i18n';
+  import { navigate, pendingNavDir, type GlobalPageId, type PageId } from '../router';
+  import { forgetProfileDraft } from '../settings-drafts.svelte';
+  import { toast } from '../toast';
+  import type { ConfigEntry } from '../types';
+  import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
+  import PopupMenu from './PopupMenu.svelte';
+
+  type ConfigAction = 'add' | 'rename' | 'delete';
+
+  let {
+    scan,
+    dir,
+    page,
+    globalPage,
+    currentName,
+    configError,
+  }: {
+    scan: ConfigEntry[];
+    dir: string;
+    page: PageId;
+    globalPage: GlobalPageId | null;
+    currentName: string;
+    configError?: string;
+  } = $props();
+
+  // —— 新建 / 重命名 / 删除 ——
+  let showAdd = $state(false);
+  let newName = $state('');
+  let showRename = $state(false);
+  let renameValue = $state('');
+  let showDelete = $state(false);
+  const unavailable = $derived(!dir || !!configError);
+  const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
+
+  function openConfigDialog(action: ConfigAction): void {
+    if (action === 'add') {
+      newName = '';
+      showAdd = true;
+    } else if (action === 'rename') {
+      renameValue = currentName;
+      showRename = true;
+    } else {
+      showDelete = true;
+    }
+  }
+
+  function onConfigChange(e: Event): void {
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    if (v && (v !== dir || globalPage)) navigate(v, page);
+  }
+
+  async function doAdd(): Promise<void> {
+    const name = newName.trim();
+    if (!name) {
+      toast('info', tNow()('请输入配置名称'));
+      return;
+    }
+    const r = await api.profiles.create(name);
+    if (r !== undefined) {
+      showAdd = false;
+      newName = '';
+      pendingNavDir.set(name); // 服务端以 name 作为目录名
+    }
+  }
+
+  async function doRename(): Promise<void> {
+    const name = renameValue.trim();
+    if (!name) {
+      toast('info', tNow()('名称不能为空'));
+      return;
+    }
+    const r = await api.profiles.rename(dir, name);
+    if (r !== undefined) showRename = false;
+  }
+
+  async function doDelete(): Promise<void> {
+    const target = dir;
+    const r = await api.profiles.remove(target);
+    if (r !== undefined) {
+      forgetProfileDraft(target);
+      showDelete = false;
+    }
+  }
+</script>
+
+<div class="cfg-block">
+  <select
+    class="input"
+    value={dir}
+    aria-label={$t('当前配置')}
+    onchange={onConfigChange}
+    disabled={scan.length === 0}
+  >
+    {#each scan as c (c.dir)}
+      <option value={c.dir}>{c.name}{c.name !== c.dir ? `（${c.dir}）` : ''}</option>
+    {/each}
+  </select>
+  <PopupMenu
+    label={$t('配置操作')}
+    triggerClass="btn cfg-toggle"
+    panelClass="cfg-btns"
+    items={[
+      { value: 'add', label: $t('新建') },
+      { value: 'rename', label: $t('重命名'), disabled: unavailable },
+      {
+        value: 'delete',
+        label: $t('删除'),
+        disabled: unavailable || defaultProfile,
+        title: defaultProfile ? $t('default_config 不允许删除') : undefined,
+      },
+    ]}
+    onselect={openConfigDialog}
+  >
+    {#snippet trigger()}
+      <Icon name="more" />
+    {/snippet}
+  </PopupMenu>
+</div>
+
+<Modal bind:open={showAdd} title={$t('新建配置')} confirmText="创建" onconfirm={doAdd}>
+  <input
+    class="input"
+    aria-label={$t('配置名称（同时作为目录名）')}
+    placeholder={$t('配置名称（同时作为目录名）')}
+    bind:value={newName}
+  />
+</Modal>
+
+<Modal
+  bind:open={showRename}
+  title={$t('重命名「{0}」').replace('{0}', () => currentName)}
+  confirmText="确定"
+  onconfirm={doRename}
+>
+  <input
+    class="input"
+    aria-label={$t('新的显示名称')}
+    placeholder={$t('新的显示名称')}
+    bind:value={renameValue}
+  />
+</Modal>
+
+<Modal bind:open={showDelete} title={$t('删除配置')} confirmText="删除" danger onconfirm={doDelete}>
+  <p>{$t('确认删除配置「{0}」？该操作不可恢复。').replace('{0}', () => currentName)}</p>
+</Modal>
+
+<style>
+  .cfg-block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .cfg-block select {
+    min-width: 0;
+  }
+  .cfg-block :global(.cfg-toggle) {
+    display: grid;
+    height: 100%;
+    min-width: 34px;
+    place-items: center;
+    padding: 0 6px;
+  }
+  @media (max-width: 620px) {
+    .cfg-block {
+      grid-column: 2 / -1;
+    }
+  }
+</style>

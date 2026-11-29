@@ -59,7 +59,11 @@ function fieldKey(field: PanelField): string {
 }
 
 /** switch / 数组类字段的直接保存 */
-export async function saveFieldValue(dir: string, field: PanelField, value: unknown): Promise<boolean> {
+export async function saveFieldValue(
+  dir: string,
+  field: PanelField,
+  value: unknown,
+): Promise<boolean> {
   return setConfigValue(dir, fieldKey(field), value);
 }
 
@@ -68,11 +72,19 @@ export async function saveFieldValue(dir: string, field: PanelField, value: unkn
  * 否则保持与现值相同类型（现值是字符串就存字符串）。
  * raw 非法或超过 max 时提示/截断。
  */
-export async function saveNumberValue(dir: string, field: PanelField, raw: string, current: unknown): Promise<boolean> {
+export async function saveNumberValue(
+  dir: string,
+  field: PanelField,
+  raw: string,
+  current: unknown,
+): Promise<boolean> {
   const text = raw.trim();
   const n = Number(text);
   if (text === '' || Number.isNaN(n)) {
-    toast('error', tNow()('{0}：请输入有效数字').replace('{0}', () => tNow()(field.label)));
+    toast(
+      'error',
+      tNow()('{0}：请输入有效数字').replace('{0}', () => tNow()(field.label)),
+    );
     return false;
   }
   let v = n;
@@ -83,7 +95,11 @@ export async function saveNumberValue(dir: string, field: PanelField, raw: strin
 }
 
 /** select 字段保存：coerce='int' 时转 int，否则 value 原样保存 */
-export async function saveSelectValue(dir: string, field: PanelField, raw: string): Promise<boolean> {
+export async function saveSelectValue(
+  dir: string,
+  field: PanelField,
+  raw: string,
+): Promise<boolean> {
   const v = field.coerce === 'int' ? Math.trunc(Number(raw)) : raw;
   return setConfigValue(dir, fieldKey(field), v);
 }

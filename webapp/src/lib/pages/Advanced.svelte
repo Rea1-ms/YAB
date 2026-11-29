@@ -2,6 +2,7 @@
   import { getDirStores, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
+  import PageLayout from '../components/PageLayout.svelte';
   import Switch from '../components/Switch.svelte';
   import TextField from '../components/TextField.svelte';
 
@@ -18,9 +19,7 @@
     Object.entries($argsStore ?? {}).filter(([key]) => key !== 'bannerVisibility'),
   );
   const entries = $derived(
-    configurableEntries.filter(([k]) =>
-      k.toLowerCase().includes(filter.trim().toLowerCase()),
-    ),
+    configurableEntries.filter(([k]) => k.toLowerCase().includes(filter.trim().toLowerCase())),
   );
 
   function kindOf(v: unknown): string {
@@ -45,19 +44,24 @@
     try {
       parsed = JSON.parse(raw);
     } catch {
-      toast('error', tNow()('{0}：JSON 解析失败').replace('{0}', () => k));
+      toast(
+        'error',
+        tNow()('{0}：JSON 解析失败').replace('{0}', () => k),
+      );
       return;
     }
     if (await setConfigValue(dir, k, parsed)) {
-      const { [k]: _drop, ...rest } = jsonDrafts;
-      jsonDrafts = rest;
+      delete jsonDrafts[k];
     }
   }
 
   async function saveNum(k: string, raw: string): Promise<void> {
     const n = Number(raw);
     if (Number.isNaN(n)) {
-      toast('error', tNow()('{0}：不是有效数字').replace('{0}', () => k));
+      toast(
+        'error',
+        tNow()('{0}：不是有效数字').replace('{0}', () => k),
+      );
       return;
     }
     await setConfigValue(dir, k, n);
@@ -66,68 +70,67 @@
   async function saveBool(k: string, v: boolean): Promise<void> {
     await setConfigValue(dir, k, v);
   }
-
-  async function saveStr(k: string, raw: string): Promise<void> {
-    await setConfigValue(dir, k, raw);
-  }
 </script>
 
-<div class="page">
-  <div class="adv-hint">{$t('修改高级配置可能影响脚本运行')}</div>
+<PageLayout title="高级" className="advanced-page">
+  <div class="advanced-content">
+    <div class="adv-hint">{$t('修改高级配置可能影响脚本运行')}</div>
 
-  <div class="adv-tools">
-    <input class="input" placeholder={$t('按键名过滤…')} bind:value={filter} />
-    <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
-  </div>
+    <div class="adv-tools">
+      <input
+        class="input"
+        aria-label={$t('搜索键名')}
+        placeholder={$t('搜索键名…')}
+        bind:value={filter}
+      />
+      <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
+    </div>
 
-  <div class="card adv-list">
-    {#each entries as [k, v] (k)}
-      <div class="adv-row">
-        <div class="k mono">
-          {k}
-          <span class="type">{kindOf(v)}</span>
-        </div>
-        <div class="v">
-          {#if kindOf(v) === 'bool'}
-            <Switch checked={v === true} onchange={(b) => saveBool(k, b)} />
-          {:else if kindOf(v) === 'num'}
-            <input
-              class="input"
-              type="number"
-              value={Number(v)}
-              onchange={(e) => saveNum(k, e.currentTarget.value)}
-            />
-          {:else if kindOf(v) === 'str'}
-            <TextField value={v} onSave={(raw) => saveStr(k, raw)} />
-          {:else}
-            <div class="v-with-btn">
-              <textarea
+    <div class="card adv-list">
+      {#each entries as [k, v] (k)}
+        <div class="adv-row">
+          <div class="k mono">
+            {k}
+            <span class="type">{kindOf(v)}</span>
+          </div>
+          <div class="v">
+            {#if kindOf(v) === 'bool'}
+              <Switch label={k} checked={v === true} onchange={(b) => saveBool(k, b)} />
+            {:else if kindOf(v) === 'num'}
+              <input
                 class="input"
-                rows="3"
-                value={jsonDraft(k, v)}
-                oninput={(e) => onJsonInput(k, e.currentTarget.value)}
-              ></textarea>
-              <button class="btn" type="button" onclick={() => applyJson(k)}>{$t('应用')}</button>
-            </div>
-          {/if}
+                type="number"
+                value={Number(v)}
+                onchange={(e) => saveNum(k, e.currentTarget.value)}
+              />
+            {:else if kindOf(v) === 'str'}
+              <TextField value={v} onSave={(raw) => setConfigValue(dir, k, raw)} />
+            {:else}
+              <div class="v-with-btn">
+                <textarea
+                  class="input"
+                  rows="3"
+                  value={jsonDraft(k, v)}
+                  oninput={(e) => onJsonInput(k, e.currentTarget.value)}></textarea>
+                <button class="btn" type="button" onclick={() => applyJson(k)}>{$t('应用')}</button>
+              </div>
+            {/if}
+          </div>
         </div>
-      </div>
-    {/each}
-    {#if entries.length === 0}
-      <div class="empty dim">{$t('无匹配配置项')}</div>
-    {/if}
+      {/each}
+      {#if entries.length === 0}
+        <div class="empty dim">{$t('无匹配配置项')}</div>
+      {/if}
+    </div>
   </div>
-</div>
+</PageLayout>
 
 <style>
-  .page {
-    flex: 1;
-    min-width: 0;
+  .advanced-content {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    overflow: auto;
+    gap: var(--page-card-gap);
   }
   .adv-hint {
     color: var(--l2);
@@ -145,7 +148,8 @@
     flex: none;
   }
   .adv-tools .input {
-    width: 280px;
+    width: min(280px, 70%);
+    min-width: 0;
   }
   .adv-list {
     display: flex;
@@ -162,7 +166,8 @@
     border-bottom: none;
   }
   .adv-row .k {
-    width: 260px;
+    width: 38%;
+    max-width: none;
     flex: none;
     font-size: 12.5px;
     padding-top: 6px;
@@ -170,6 +175,9 @@
   }
   .type {
     margin-left: 8px;
+    display: inline-block;
+    flex: none;
+    white-space: nowrap;
     color: var(--faint);
     font-size: 10px;
     border: 1px solid var(--border);
@@ -185,19 +193,32 @@
     gap: 6px;
   }
   .adv-row .v :global(.input) {
-    max-width: 480px;
+    width: 100%;
+    max-width: none;
   }
   .v-with-btn {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: flex-start;
-    max-width: 580px;
+    max-width: none;
   }
   .v-with-btn textarea {
-    flex: 1;
+    flex: 1 1 120px;
+    min-width: 0;
   }
   .empty {
     text-align: center;
     padding: 24px;
+  }
+  @container (max-width: 440px) {
+    .adv-row {
+      flex-direction: column;
+      gap: 8px;
+    }
+    .adv-row .k,
+    .adv-row .v {
+      width: 100%;
+    }
   }
 </style>

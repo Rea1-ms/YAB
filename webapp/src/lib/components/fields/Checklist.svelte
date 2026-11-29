@@ -15,11 +15,9 @@
   const selected = $derived(new Set(toStringArray(value)));
 
   function toggle(item: string): void {
-    const next = new Set(selected);
-    if (next.has(item)) next.delete(item);
-    else next.add(item);
+    const checked = !selected.has(item);
     // 按选项顺序输出，保持稳定
-    onchange(options.filter((o) => next.has(o)));
+    onchange(options.filter((option) => (option === item ? checked : selected.has(option))));
   }
 </script>
 

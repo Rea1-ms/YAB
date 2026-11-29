@@ -1,136 +1,308 @@
 <script lang="ts">
-  /** 主页资产条：挂载时每 2s 轮询 Assets:<dir>.get（卸载自动停止） */
+  import { api } from '../api';
+  import apIcon from '../assets/resources/currency_icon_ap.webp';
+  import creditIcon from '../assets/resources/currency_icon_gold.webp';
+  import pyroxeneIcon from '../assets/resources/currency_icon_gem.webp';
+  import arenaIcon from '../assets/resources/item_icon_arenacoin.webp';
+  import bountyIcon from '../assets/resources/item_icon_chasercoin.webp';
+  import pieceIcon from '../assets/resources/item_icon_craftitem_0.webp';
+  import keystoneIcon from '../assets/resources/item_icon_craftitem_1.webp';
+  import passIcon from '../assets/resources/item_icon_pass.webp';
+  import { locale, t } from '../i18n';
+  import { collapse } from '../motion';
   import { getDirStores } from '../stores';
-  import { ws } from '../ws';
-  import { t } from '../i18n';
   import type { AssetCount, AssetsData } from '../types';
 
-  let { dir }: { dir: string } = $props();
-  // dir 由外层 {#key dir} 保证变化时重挂载；复用目录 store 读取 server 判断 JP
+  let { dir, id, visible }: { dir: string; id: string; visible: boolean } = $props();
+  // 由外层按配置目录重新挂载。
   // svelte-ignore state_referenced_locally
   const { args } = getDirStores(dir);
 
   let data = $state<AssetsData | null>(null);
-  let now = $state(Math.floor(Date.now() / 1000));
-
-  async function refresh(): Promise<void> {
-    try {
-      data = await ws.rpc<AssetsData>(`Assets:${dir}`, 'get', {});
-    } catch {
-      // 断线时静默保留上次数据，重连后下轮恢复
-    }
-  }
+  let now = $state(Date.now() / 1000);
+  const isJp = $derived(String($args?.server ?? '').includes('日服'));
+  const language = $derived($locale.replace('_', '-'));
+  const numberFormat = $derived(new Intl.NumberFormat(language));
+  const compactFormat = $derived(
+    new Intl.NumberFormat(language, { notation: 'compact', maximumFractionDigits: 2 }),
+  );
+  const ageFormat = $derived(new Intl.RelativeTimeFormat(language));
+  const minutesPerUnit = { minute: 1, hour: 60, day: 1440 };
+  const shortAgeFormats = $derived.by(() => {
+    const unitFormat = (unit: keyof typeof minutesPerUnit) =>
+      new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'narrow' });
+    return { minute: unitFormat('minute'), hour: unitFormat('hour'), day: unitFormat('day') };
+  });
+  const timestampFormat = $derived(
+    new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
+  );
 
   $effect(() => {
+    if (!visible) return;
+    const profile = dir;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function refresh(): Promise<void> {
+      now = Date.now() / 1000;
+      try {
+        const latest = await api.assets.get(profile);
+        if (active) data = latest;
+      } catch {
+        // 断线时保留上次读数，重连后继续刷新。
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 2000);
+      }
+    }
+
     void refresh();
-    const timer = setInterval(() => {
-      now = Math.floor(Date.now() / 1000);
-      void refresh();
-    }, 2000);
-    return () => clearInterval(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   });
 
-  // 日服配置额外显示 _pass（Meta 无 server 信息，读 config.server）
-  const isJp = $derived(String($args?.server ?? '').includes('日服'));
-
-  function countOf(a: AssetCount | null | undefined): number | null {
-    const c = a?.count;
-    return typeof c === 'number' && Number.isFinite(c) ? c : null;
+  function knownCount(value?: number | null): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
   }
 
-  function countText(a: AssetCount | null | undefined): string {
-    const c = countOf(a);
-    return c === null || c <= 0 ? $t('未知') : String(c);
+  function age(time: number) {
+    const minutes = Math.max(0, Math.floor((now - time) / 60));
+    const unit = minutes < 60 ? 'minute' : minutes < 1440 ? 'hour' : 'day';
+    const elapsed = Math.floor(minutes / minutesPerUnit[unit]);
+    const relative = minutes === 0 ? $t('刚刚') : ageFormat.format(-elapsed, unit);
+    const date = new Date(time * 1000);
+
+    return {
+      short: minutes === 0 ? relative : shortAgeFormats[unit].format(elapsed),
+      relative,
+      title: relative + ' · ' + timestampFormat.format(date),
+      datetime: date.toISOString(),
+    };
   }
-
-  function maxText(a: AssetCount | null | undefined): string {
-    const m = a?.max;
-    return typeof m === 'number' && m > 0 ? String(m) : $t('未知');
-  }
-
-  const apText = $derived((countOf(data?.ap) ?? -1) <= 0 ? $t('未知') : `${countText(data?.ap)}/${maxText(data?.ap)}`);
-
-  function timeText(a: AssetCount | null | undefined): string {
-    const t0 = a?.time;
-    if (typeof t0 !== 'number' || t0 <= 0) return '-';
-    const mins = Math.max(0, Math.floor((now - t0) / 60));
-    return $t('{0}分钟前').replace('{0}', () => String(mins));
-  }
-
-  function keystoneText(v: number | null | undefined): string {
-    return typeof v === 'number' && v > 0 ? String(v) : $t('未知');
-  }
-
-  const passLevel = $derived(data?._pass?.level);
 
   interface Cell {
     label: string;
-    value: string;
-    time?: string;
-    title?: string;
+    icon: string;
+    amount?: number;
+    limit?: number;
+    time?: number;
+    prefix?: string;
+  }
+
+  function counter(label: string, icon: string, asset?: AssetCount | null): Cell {
+    return { label, icon, amount: knownCount(asset?.count), time: asset?.time };
   }
 
   const cells = $derived.by<Cell[]>(() => {
-    const d = data;
+    const limit = knownCount(data?.ap?.max);
     const list: Cell[] = [
-      { label: $t('体力'), value: apText, time: timeText(d?.ap) },
-      { label: $t('信用点'), value: countText(d?.creditpoints), time: timeText(d?.creditpoints) },
-      { label: $t('青辉石'), value: countText(d?.pyroxene), time: timeText(d?.pyroxene) },
-      { label: $t('竞技币'), value: countText(d?.tactical_challenge_coin), time: timeText(d?.tactical_challenge_coin) },
-      { label: $t('悬赏币'), value: countText(d?.bounty_coin), time: timeText(d?.bounty_coin) },
-      { label: $t('制造石'), value: keystoneText(d?.Keystone), title: 'Keystone' },
-      { label: $t('制造石碎片'), value: keystoneText(d?.['Keystone-Piece']), title: 'Keystone-Piece' },
+      { ...counter('体力', apIcon, data?.ap), limit: limit || undefined },
+      counter('信用点', creditIcon, data?.creditpoints),
+      counter('青辉石', pyroxeneIcon, data?.pyroxene),
+      counter('竞技币', arenaIcon, data?.tactical_challenge_coin),
+      counter('悬赏币', bountyIcon, data?.bounty_coin),
+      { label: '制造石', icon: keystoneIcon, amount: knownCount(data?.Keystone) },
+      { label: '制造石碎片', icon: pieceIcon, amount: knownCount(data?.['Keystone-Piece']) },
     ];
     if (isJp) {
       list.push({
         label: 'Pass',
-        value: typeof passLevel === 'number' && passLevel > 0 ? `Lv.${passLevel}` : $t('未知'),
+        icon: passIcon,
+        amount: knownCount(data?._pass?.level),
+        prefix: 'Lv.',
       });
     }
     return list;
   });
 </script>
 
-<div class="bar card">
-  {#each cells as c (c.label)}
-    <div class="cell" title={c.title}>
-      <span class="lab">{c.label}</span>
-      <span class="val">{c.value}</span>
-      {#if c.time}
-        <span class="time">{c.time}</span>
-      {/if}
-    </div>
-  {/each}
-</div>
+{#if visible}
+  <section class="assets card" {id} aria-label={$t('资源')} inert={!visible} transition:collapse>
+    <dl class="asset-list" class:with-pass={isJp}>
+      {#each cells as { label, icon, amount, limit, time, prefix = '' } (label)}
+        {@const heading = $t(label)}
+        {@const fullValue = amount === undefined ? undefined : prefix + numberFormat.format(amount)}
+        {@const compactValue =
+          amount !== undefined && amount >= 1_000_000
+            ? prefix + compactFormat.format(amount)
+            : undefined}
+        {@const updated =
+          amount !== undefined && time && time > 0 && time <= 8.64e12 ? age(time) : undefined}
+        <div class="asset">
+          <dt>
+            <span class="asset-label" title={heading}>
+              <img src={icon} alt="" width="16" height="16" />
+              <span>{heading}</span>
+            </span>
+            {#if updated}
+              <time
+                class="asset-age"
+                datetime={updated.datetime}
+                aria-label={updated.relative}
+                title={updated.title}
+              >
+                {updated.short}
+              </time>
+            {/if}
+          </dt>
+          <dd
+            class:unknown={fullValue === undefined}
+            class:has-compact={compactValue !== undefined}
+            title={fullValue === undefined
+              ? $t('未知')
+              : fullValue + (limit === undefined ? '' : ' / ' + numberFormat.format(limit))}
+          >
+            {#if fullValue !== undefined}
+              <span
+                class="amount"
+                class:over-cap={amount !== undefined && limit !== undefined && amount > limit}
+              >
+                <span class="full-value">{fullValue}</span>
+                {#if compactValue}
+                  <span class="compact-value" aria-hidden="true">{compactValue}</span>
+                {/if}
+              </span>
+              {#if limit !== undefined}
+                <span class="limit">/ {numberFormat.format(limit)}</span>
+              {/if}
+            {:else}
+              <span aria-hidden="true">—</span>
+              <span class="accessible-text">{$t('未知')}</span>
+            {/if}
+          </dd>
+        </div>
+      {/each}
+    </dl>
+  </section>
+{/if}
 
 <style>
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 26px;
-    padding: 10px 18px;
-    align-items: center;
+  .assets {
     flex: none;
+    margin-block-end: var(--page-card-gap);
   }
-  .cell {
+  .asset-list {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 1px;
+    overflow: clip;
+    margin: 0;
+  }
+  .asset {
+    container: asset / inline-size;
+    grid-column: span 2;
+    min-width: 0;
+    padding: 8px clamp(6px, 1cqw, 12px);
+    box-shadow:
+      -1px 0 var(--border),
+      0 -1px var(--border);
+  }
+  .asset-list:not(.with-pass) .asset:nth-child(n + 4),
+  .asset-list.with-pass .asset:nth-child(n + 7) {
+    grid-column: span 3;
+  }
+  @container (min-width: 425px) {
+    .asset-list {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+    .asset,
+    .asset-list:not(.with-pass) .asset:nth-child(4),
+    .asset-list.with-pass .asset:nth-child(n + 7) {
+      grid-column: span 3;
+    }
+    .asset-list:not(.with-pass) .asset:nth-child(n + 5) {
+      grid-column: span 4;
+    }
+  }
+  @container (min-width: 790px) {
+    .asset-list:not(.with-pass) {
+      grid-template-columns: 1fr 1.3fr repeat(4, 1fr) 1.1fr;
+    }
+    .asset-list:not(.with-pass) .asset:nth-child(n) {
+      grid-column: auto;
+    }
+  }
+  @container (min-width: 880px) {
+    .asset-list.with-pass {
+      grid-template-columns: 1fr 1.3fr repeat(4, 1fr) 1.1fr 1fr;
+    }
+    .asset-list.with-pass .asset:nth-child(n) {
+      grid-column: auto;
+    }
+  }
+
+  dt,
+  .asset-label,
+  dd {
     display: flex;
-    align-items: baseline;
-    gap: 7px;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
   }
-  .lab {
+  dt {
+    justify-content: space-between;
     color: var(--muted);
     font-size: 12px;
+    line-height: 16px;
+  }
+  .asset-label img,
+  .asset-age {
     flex: none;
   }
-  .val {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-size: 13.5px;
-    font-weight: 600;
+  .asset-label img {
+    object-fit: contain;
   }
-  .time {
-    color: var(--faint);
-    font-size: 11px;
+  .asset-label span,
+  .amount {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .asset-age {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  dd {
+    align-items: baseline;
+    margin: 3px 0 0;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .over-cap {
+    color: var(--l2);
+  }
+  .limit,
+  .unknown {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .compact-value {
+    display: none;
+  }
+  .accessible-text {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  @container asset (width < 108px) {
+    .has-compact .full-value {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .compact-value {
+      display: inline;
+    }
   }
 </style>

@@ -204,7 +204,8 @@ class WorkerTests(ScratchTest):
         register_topics(hub, self.service)
         self.service.desktop_update('prepare')
         for topic, function in (('ConfigScan', 'add'), ('ConfigScan', 'delete'), ('ConfigScan', 'rename'),
-                                ('ConfigArg', 'set'), ('ConfigArg', 'set_sweep'), ('ConfigArg', 'push_test'),
+                                ('ConfigArg', 'set'), ('ConfigArg', 'set_fields'),
+                                ('ConfigArg', 'set_sweep'), ('ConfigArg', 'push_test'),
                                 ('EventConfig', 'set_event'), ('EventConfig', 'enable_all'),
                                 ('EventConfig', 'refresh_all'), ('Meta', 'update_save'), ('Meta', 'webui_save')):
             with self.subTest(topic=topic, function=function), self.assertRaisesRegex(RuntimeError, '桌面更新'):

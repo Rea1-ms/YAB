@@ -1,0 +1,94 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { t } from '../i18n';
+
+  let {
+    title,
+    className = '',
+    wide = false,
+    maxWidth = 1440,
+    fill = false,
+    viewport = $bindable<HTMLDivElement>(),
+    navigation,
+    children,
+  }: {
+    title?: string;
+    className?: string;
+    wide?: boolean;
+    maxWidth?: number;
+    fill?: boolean;
+    viewport?: HTMLDivElement;
+    navigation?: Snippet;
+    children: Snippet;
+  } = $props();
+</script>
+
+<div class="page-viewport {className}" bind:this={viewport}>
+  <div
+    class="page-layout"
+    class:wide
+    class:fill
+    class:with-title={!!title}
+    style:--page-max-width={maxWidth + 'px'}
+  >
+    {#if title}
+      <header class="section-header">
+        <h1>{$t(title)}</h1>
+        {@render navigation?.()}
+      </header>
+    {/if}
+    {@render children()}
+  </div>
+</div>
+
+<style>
+  .page-viewport {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .page-layout {
+    --page-title-height: calc(var(--page-padding) + 40px);
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    width: min(100%, var(--page-max-width));
+    margin-inline: auto;
+    padding: var(--page-padding);
+  }
+  .page-layout.with-title {
+    padding-block-start: 0;
+  }
+  .page-layout.wide {
+    width: 100%;
+  }
+  .page-layout.fill {
+    height: 100%;
+  }
+  .section-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg);
+    padding: var(--page-padding) 0 12px;
+  }
+  .section-header h1 {
+    margin: 0;
+    font-size: 23px;
+    font-weight: 650;
+    line-height: 28px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .page-layout {
+      animation: page-enter 180ms cubic-bezier(0.2, 0.65, 0.3, 1);
+    }
+  }
+  @keyframes page-enter {
+    from {
+      opacity: 0.55;
+      transform: translateY(4px);
+    }
+  }
+</style>

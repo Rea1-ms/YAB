@@ -5,11 +5,15 @@
     checked,
     disabled = false,
     label = '开关',
+    id,
+    descriptionId,
     onchange,
   }: {
     checked: boolean;
     disabled?: boolean;
     label?: string;
+    id?: string;
+    descriptionId?: string;
     onchange: (v: boolean) => void;
   } = $props();
 </script>
@@ -18,8 +22,10 @@
   class="switch"
   class:on={checked}
   {disabled}
+  {id}
   type="button"
   role="switch"
+  aria-describedby={descriptionId}
   aria-checked={checked}
   aria-label={$t(label)}
   onclick={() => onchange(!checked)}
@@ -61,6 +67,12 @@
   .switch.on .knob {
     left: 20px;
     background: #fff;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch,
+    .knob {
+      transition: none;
+    }
   }
   .switch:disabled {
     opacity: 0.5;

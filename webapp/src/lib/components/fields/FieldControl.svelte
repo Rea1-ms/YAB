@@ -24,12 +24,22 @@
     toPlainStrings,
   } from './shared';
 
-  let { dir, field, args }: { dir: string; field: PanelField; args: ConfigArgs } = $props();
+  let {
+    dir,
+    field,
+    args,
+    id,
+    descriptionId,
+  }: {
+    dir: string;
+    field: PanelField;
+    args: ConfigArgs;
+    id?: string;
+    descriptionId?: string;
+  } = $props();
 
   // __ 开头的字段（actions）无配置键
-  const value = $derived(
-    field.key && !field.key.startsWith('__') ? args[field.key] : undefined,
-  );
+  const value = $derived(field.key && !field.key.startsWith('__') ? args[field.key] : undefined);
 
   const shopRows = $derived<ShopRow[]>((field.options ?? []).filter(isShopRow));
 
@@ -47,16 +57,30 @@
 </script>
 
 {#if field.type === 'switch'}
-  <Switch checked={value === true} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  <Switch
+    {id}
+    {descriptionId}
+    label={field.label}
+    checked={value === true}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
+  />
 {:else if field.type === 'text'}
-  <TextField {value} onSave={(raw) => void saveFieldValue(dir, field, raw)} />
+  <TextField {id} {descriptionId} {value} onSave={(raw) => saveFieldValue(dir, field, raw)} />
 {:else if field.type === 'number'}
-  <NumberField {value} max={field.max} onSave={(raw) => void saveNumberValue(dir, field, raw, value)} />
+  <NumberField
+    {id}
+    {descriptionId}
+    {value}
+    max={field.max}
+    onSave={(raw) => saveNumberValue(dir, field, raw, value)}
+  />
 {:else if field.type === 'select'}
   <select
     class="input"
+    {id}
+    aria-describedby={descriptionId}
     value={value == null ? '' : String(value)}
-    onchange={(e) => void saveSelectValue(dir, field, (e.currentTarget as HTMLSelectElement).value)}
+    onchange={(e) => void saveSelectValue(dir, field, e.currentTarget.value)}
   >
     <option value="" disabled>{$t('请选择')}</option>
     {#each toOptionPairs(field.options as OptionItem[] | undefined) as [v, label] (v)}
@@ -64,13 +88,25 @@
     {/each}
   </select>
 {:else if field.type === 'checklist'}
-  <Checklist options={toPlainStrings(field.options)} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  <Checklist
+    options={toPlainStrings(field.options)}
+    {value}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
+  />
 {:else if field.type === 'shop_checklist'}
   <ShopChecklist rows={shopRows} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
 {:else if field.type === 'ordered_checklist'}
-  <OrderedChecklist options={toPlainStrings(field.options)} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  <OrderedChecklist
+    options={toPlainStrings(field.options)}
+    {value}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
+  />
 {:else if field.type === 'student_text'}
-  <StudentText options={toPlainStrings(field.options)} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  <StudentText
+    options={toPlainStrings(field.options)}
+    {value}
+    onchange={(v) => saveFieldValue(dir, field, v)}
+  />
 {:else if field.type === 'slots_select'}
   <SlotsSelect
     options={toPlainStrings(field.options)}

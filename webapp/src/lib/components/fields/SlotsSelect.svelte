@@ -27,7 +27,11 @@
   {#each slots as slot, i (i)}
     <label class="slot">
       <span class="idx">#{i + 1}</span>
-      <select class="input" value={String(slot ?? '')} onchange={(e) => pick(i, (e.currentTarget as HTMLSelectElement).value)}>
+      <select
+        class="input"
+        value={String(slot ?? '')}
+        onchange={(e) => pick(i, (e.currentTarget as HTMLSelectElement).value)}
+      >
         {#each options as opt (opt)}
           <option value={opt}>{$t(opt)}</option>
         {/each}
@@ -47,6 +51,7 @@
   }
   .slot {
     display: inline-flex;
+    max-width: 100%;
     align-items: center;
     gap: 6px;
     font-size: 13px;

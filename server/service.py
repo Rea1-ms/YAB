@@ -311,13 +311,19 @@ class BaasService:
         return send_channel(channel, 'YAB 通知测试', '收到这条消息，说明推送渠道配置成功。')
 
     def config_set(self, config, params):
-        from core.config.config_set import ConfigSet
         if params['key'] == 'name':
             return self.config_rename(config, params['value'])
+        self.config_set_fields(config, {'values': {params['key']: params['value']}})
+
+    def config_set_fields(self, config, params):
+        from core.config.config_set import ConfigSet
+        values = params.get('values')
+        if not isinstance(values, dict) or not values or 'name' in values:
+            raise ValueError('无效的配置修改')
         self._usable_profile(config)
-        ConfigSet(config).set(params['key'], params['value'])
+        ConfigSet(config).set_fields(values)
         self.hub.push_full(f'ConfigArg:{config}')
-        if params['key'] == 'server':
+        if 'server' in values:
             self.hub.push_full(f'Panels:{config}')
 
     def config_add(self, name):

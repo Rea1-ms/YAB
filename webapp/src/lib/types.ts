@@ -157,7 +157,7 @@ export interface PanelGroup {
 export interface Panel {
   id: string;
   name: string;
-  page: 'config' | 'settings';
+  page: 'config' | 'settings' | 'schedule';
   tip?: string;
   groups: PanelGroup[];
 }
@@ -214,6 +214,17 @@ export interface ShaTestResult {
 export interface HelpLangEntry {
   lang: string;
   files: string[];
+}
+
+interface Listener {
+  host: string;
+  port: number;
+}
+
+export interface WebSettings {
+  saved: Listener;
+  active: Listener | null;
+  port_override: boolean;
 }
 
 export type ServerMsg = ServerData | RpcReply | ServerError;

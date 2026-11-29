@@ -91,7 +91,7 @@ CI 建议先构建前端再跑 smoke。冒烟模式不申请单实例锁，可�
 ## 行为说明
 
 - **单实例**：`app.requestSingleInstanceLock`，二次启动聚焦已有窗口。
-- **窗口**：1280×800（最小 960×640），深色背景；就绪前显示内置启动页。
+- **窗口**：1180×760（最小 960×640），深色背景；就绪前显示内置启动页。
   页面内导航到外部域名会用系统浏览器打开（`will-navigate` / `setWindowOpenHandler`）。
 - **启动过程**：独立启动页显示当前步骤、总体进度、已用时间和实时日志，可关闭自动滚动查看前面的输出。
   总体进度按实际步骤估算，下载或安装期间不会按计时器虚增；只有后端、识别服务就绪且主界面加载完成才算成功。
@@ -326,8 +326,9 @@ YAB_RELEASE_NOTES（发布说明环境变量）可向清单加入纯文本说明
 将合并后的 `master`（主分支）同步到 Forgejo（构建服务），工作流会构建完整包、内置工具轻量包和系统工具轻量包。
 同一提交的产物保存在构建机的 `desktop/release/ci/<提交>/`，重跑时校验并复用已完成的包。
 
-首次接入时，用远程构建账户确认 `gh --version`（检查发布工具版本），
-并在 Forgejo 仓库的操作密钥中添加 `YAB_GITHUB_RELEASE_TOKEN`（发行上传令牌）。令牌只需对目标仓库有 Contents（仓库内容）的读写权限。
+用远程构建账户执行 `gh auth status --hostname github.com`（检查发布工具登录状态），确认该登录可操作目标仓库的发行。
+也可以在 Forgejo 仓库的操作密钥中配置 `YAB_GITHUB_RELEASE_TOKEN`（发行上传令牌），上传时会优先使用它。
+这种令牌只需对目标仓库有 Contents（仓库内容）的读写权限。
 
 发版时，从已合并的提交创建 `v<版本>`（版本标签），先推到 GitHub（代码托管平台），再推到 Forgejo。
 工作流核对标签和三种更新清单，用 `gh`（发布工具）创建草稿并上传 12 个文件。
@@ -345,7 +346,7 @@ YAB_RELEASE_NOTES（发布说明环境变量）可向清单加入纯文本说明
 uv sync --locked
 pnpm -C webapp install --frozen-lockfile
 pnpm -C desktop install --frozen-lockfile
-pnpm -C webapp run check
+pnpm -C webapp run verify
 pnpm -C desktop test
 ```
 

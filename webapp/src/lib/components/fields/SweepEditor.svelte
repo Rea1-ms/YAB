@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { useAutoSave } from '../../auto-save';
   import { t } from '../../i18n';
   import type { StudentStages } from '../../types';
 
@@ -26,7 +27,7 @@
 
   let draft = $state('');
   let focused = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const autoSave = useAutoSave();
 
   // 自由文本草稿：未编辑时跟随远端
   $effect(() => {
@@ -37,9 +38,8 @@
   });
 
   // —— 添加行 ——
-  // normal 来自面板 schema，挂载后不变，仅取初始值
-  // svelte-ignore state_referenced_locally
   const REGIONS = Array.from({ length: 30 }, (_, i) => String(i + 1));
+  // normal 来自面板 schema，挂载后不变，仅取初始值
   // svelte-ignore state_referenced_locally
   const STAGES = Array.from({ length: normal ? 5 : 3 }, (_, i) => String(i + 1));
   // svelte-ignore state_referenced_locally
@@ -65,25 +65,22 @@
     if (await saveTokens(next)) draft = next.join(',');
   }
 
-  function scheduleText(): void {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(commitText, 500);
+  function editText(raw: string): void {
+    draft = raw;
+    autoSave.schedule(() => commitText(raw));
   }
 
-  async function commitText(): Promise<void> {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    if (draft === remote) return;
-    const cleaned = draft
+  async function commitText(raw: string): Promise<boolean> {
+    if (raw === remote) return true;
+    const cleaned = raw
       .replace(/，/g, ',')
       .split(',')
       .map((x) => x.replace(/\s+/g, ''))
       .filter((x) => x !== '')
       .join(',');
     const ok = await onSave(cleaned);
-    if (!ok) draft = remote; // 失败回退到远端值
+    if (!ok && draft === raw) draft = remote;
+    return ok;
   }
 
   async function addStudentStages(): Promise<void> {
@@ -99,7 +96,7 @@
 
   function onBlurText(): void {
     focused = false;
-    void commitText();
+    void autoSave.flush();
   }
 </script>
 
@@ -108,7 +105,9 @@
     {#each tokens as token, i (token + i)}
       <span class="chip static">
         {token}
-        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>×</button>
+        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>
+          ×
+        </button>
       </span>
     {/each}
     {#if tokens.length === 0}
@@ -117,20 +116,25 @@
   </div>
 
   <div class="add-row">
-    <select class="input" bind:value={addRegion}>
+    <select class="input" aria-label={$t('区域')} bind:value={addRegion}>
       {#each REGIONS as r (r)}<option value={r}>{r}</option>{/each}
     </select>
     <span class="dim">-</span>
-    <select class="input" bind:value={addStage}>
+    <select class="input" aria-label={$t('关卡')} bind:value={addStage}>
       {#each STAGES as s (s)}<option value={s}>{s}</option>{/each}
     </select>
     <span class="dim">-</span>
-    <select class="input" bind:value={addTimes}>
+    <select class="input" aria-label={$t('次数')} bind:value={addTimes}>
       {#each TIMES as t (t)}<option value={t}>{t}</option>{/each}
     </select>
     <button class="btn" type="button" onclick={() => void addEntry()}>{$t('添加')}</button>
     {#if studentStages.length > 0}
-      <select class="input" bind:value={addStudent} onchange={() => void addStudentStages()}>
+      <select
+        class="input student"
+        aria-label={$t('按学生添加…')}
+        bind:value={addStudent}
+        onchange={() => void addStudentStages()}
+      >
         <option value="" disabled>{$t('按学生添加…')}</option>
         {#each studentStages as s (s.student)}
           <option value={s.student}>{$t(s.student)}</option>
@@ -142,8 +146,8 @@
   <input
     class="input text"
     placeholder={$t('自由编辑，格式 关卡-次数，如 1-1-1,1-2-3')}
-    bind:value={draft}
-    oninput={scheduleText}
+    value={draft}
+    oninput={(event) => editText(event.currentTarget.value)}
     onfocus={() => (focused = true)}
     onblur={onBlurText}
   />
@@ -185,10 +189,14 @@
     flex-wrap: wrap;
   }
   .add-row .input {
-    width: auto;
+    min-width: 48px;
+    min-height: 30px;
     padding: 4px 8px;
   }
+  .add-row .student {
+    min-width: 0;
+  }
   .text {
-    max-width: 420px;
+    width: 100%;
   }
 </style>

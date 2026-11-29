@@ -18,7 +18,8 @@ async function until(window, predicate) {
   throw new Error('启动界面等待超时：' + predicate);
 }
 app.whenReady().then(async () => {
-  const progress = new StartupProgress();
+  const version = '1.2.3-fixture';
+  const progress = new StartupProgress(version);
   const window = new BrowserWindow({ show: false, width: 1280, height: 800,
     webPreferences: { preload: path.resolve(__dirname, '../preload.js'), sandbox: true, contextIsolation: true,
       nodeIntegration: false, backgroundThrottling: false, offscreen: true } });
@@ -47,12 +48,14 @@ app.whenReady().then(async () => {
       const log = document.getElementById('logs').getBoundingClientRect();
       return { width: innerWidth, body: document.body.scrollWidth, bottom: document.body.scrollHeight, height: innerHeight,
         logHeight: log.height, percent: document.getElementById('percent').textContent,
-        bar: document.getElementById('progress').value, environment: document.getElementById('environment').textContent };
+        bar: document.getElementById('progress').value, environment: document.getElementById('environment').textContent,
+        version: document.getElementById('version').textContent };
     })()`);
     assert.ok(layout.body <= layout.width && layout.bottom <= layout.height, JSON.stringify(layout));
     assert.ok(layout.logHeight > 120);
     assert.equal(layout.percent, '50%');
     assert.equal(layout.bar, 50);
+    assert.equal(layout.version, version);
     assert.ok(layout.environment.includes('.venv'));
     await fs.writeFile(path.join(app.getPath('userData'), `startup-${width}.png`), (await window.webContents.capturePage()).toPNG());
   }

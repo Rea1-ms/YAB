@@ -1,21 +1,29 @@
 <script lang="ts">
-  import { callRpc, getDirStores, meta, setConfigValue } from '../stores';
+  import { readable } from 'svelte/store';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { api } from '../api';
+  import { connected, getDirStores, meta, setConfigValue } from '../stores';
   import { toast } from '../toast';
+  import { getProfileDraft } from '../settings-drafts.svelte';
   import { t, tNow } from '../i18n';
+  import AccordionCard from '../components/AccordionCard.svelte';
+  import SectionPage from '../components/SectionPage.svelte';
   import Switch from '../components/Switch.svelte';
   import TextField from '../components/TextField.svelte';
-  import PanelAccordion from '../components/fields/PanelAccordion.svelte';
-  import WebServerSettings from '../components/WebServerSettings.svelte';
-  import DesktopSettings from '../components/DesktopSettings.svelte';
-  import PushSettings from '../components/PushSettings.svelte';
+  import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
+  import WebServerSettings, { webSettingsEntry } from '../components/WebServerSettings.svelte';
+  import DesktopSettings, { desktopSettingsEntry } from '../components/DesktopSettings.svelte';
+  import PushSettings, { pushSettingsEntry } from '../components/PushSettings.svelte';
   import type { Meta } from '../types';
 
-  let { dir }: { dir: string } = $props();
-  // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
-  // svelte-ignore state_referenced_locally
-  const { args: argsStore, panels: panelsStore } = getDirStores(dir);
+  let { dir, configError }: { dir: string; configError?: string } = $props();
+  const empty = readable(null);
+  const profileStores = $derived(configError ? null : getDirStores(dir));
+  const argsStore = $derived(profileStores?.args ?? empty);
+  const panelsStore = $derived(profileStores?.panels ?? empty);
 
-  type OptKey = 'then_options' | 'screenshot_methods' | 'control_methods' | 'servers' | 'multi_emulator_names';
+  type OptKey =
+    'then_options' | 'screenshot_methods' | 'control_methods' | 'servers' | 'multi_emulator_names';
 
   interface FieldDef {
     key: string;
@@ -33,7 +41,26 @@
     hint?: string;
   }
 
+  const deviceAddress: FieldDef = {
+    key: 'adbIP',
+    label: '设备地址或序列号',
+    kind: 'text',
+    hint: '网络设备填写地址；已连接的真机也可以填写序列号，并将端口留空。',
+  };
+  const devicePort: FieldDef = {
+    key: 'adbPort',
+    label: '设备端口',
+    kind: 'text',
+    placeholder: '5555',
+  };
+
   const SECTIONS: Section[] = [
+    {
+      title: '游戏服务器与设备',
+      adb: true,
+      hint: '游戏服务器决定使用哪个版本的游戏，与设备类型无关。可以连接真机、模拟器或 redroid（容器安卓设备）。',
+      fields: [{ key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' }],
+    },
     {
       title: '脚本相关',
       fields: [
@@ -57,16 +84,6 @@
       ],
     },
     {
-      title: '游戏服务器与设备',
-      adb: true,
-      hint: '游戏服务器决定使用哪个版本的游戏，与设备类型无关。可以连接真机、模拟器或 redroid（容器安卓设备）。',
-      fields: [
-        { key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' },
-        { key: 'adbIP', label: '设备地址或序列号', kind: 'text', hint: '网络设备填写地址；已连接的真机也可以填写序列号，并将端口留空。' },
-        { key: 'adbPort', label: '设备端口', kind: 'text', placeholder: '通常为 5555，以设备实际配置为准' },
-      ],
-    },
-    {
       title: '模拟器启动设置',
       hint: '这部分只用于自动打开本机模拟器。使用真机或 redroid（容器安卓设备）时保持关闭，无需填写模拟器路径。',
       fields: [
@@ -79,14 +96,24 @@
           kind: 'text',
           placeholder: '例如 D:\\MuMu\\shell\\MuMuPlayer.exe',
         },
-        { key: 'multiEmulatorName', label: '多开模拟器类型', kind: 'select', optKey: 'multi_emulator_names' },
+        {
+          key: 'multiEmulatorName',
+          label: '多开模拟器类型',
+          kind: 'select',
+          optKey: 'multi_emulator_names',
+        },
         { key: 'emulatorMultiInstanceNumber', label: '多开编号', kind: 'text' },
       ],
     },
   ];
 
-  function save(key: string, value: unknown): void {
-    void setConfigValue(dir, key, value);
+  const formId = $props.id();
+  // svelte-ignore state_referenced_locally
+  const profileDraft = getProfileDraft(dir);
+  const args = $derived($argsStore ?? {});
+
+  function updateField(key: string, value: unknown): Promise<boolean> {
+    return setConfigValue(dir, key, value);
   }
 
   /** 拉取下拉选项：multi_emulator_names 用中文显示名，其余原样 */
@@ -99,19 +126,36 @@
   // —— adb 地址检测 ——
   let searching = $state(false);
   let connecting = $state(false);
-  let adbResults: string[] | null = $state(null);
+  let searchFailed = $state(false);
+  let adbResults = $state<string[] | null>(null);
+  const wideDevices = new MediaQuery('(min-width: 1440px)');
+  const currentSerial = $derived.by(() => {
+    const host = String(args.adbIP ?? '').trim();
+    const port = String(args.adbPort ?? '').trim();
+    if (!host || !port) return host || port;
+    const unbracketed = host.replace(/^\[|\]$/g, '');
+    return unbracketed.includes(':') ? `[${unbracketed}]:${port}` : `${unbracketed}:${port}`;
+  });
+  const currentDeviceOnline = $derived.by(
+    () => $connected && (adbResults?.includes(currentSerial) ?? false),
+  );
+  const deviceStatus = $derived.by(() => {
+    if (!$connected) return '后端未连接';
+    if (connecting) return '连接中…';
+    if (searching) return '刷新中…';
+    if (searchFailed) return '无法刷新设备列表';
+    if (!adbResults) return '尚未刷新设备列表';
+    if (currentDeviceOnline) return '当前设备在线';
+    if (!adbResults.length) return '未发现在线设备';
+    return '当前设备不在在线列表中';
+  });
 
   async function searchAdb(): Promise<void> {
     searching = true;
     try {
-      const r = await callRpc<unknown>('Meta', 'autosearch_adb', {});
-      if (r !== undefined) {
-        const list = Array.isArray(r) ? r : r == null ? [] : [r];
-        adbResults = list.map((x) => String(x));
-        if (adbResults.length === 0) {
-          toast('info', tNow()('暂未发现已连接设备。网络设备可以填写地址和端口后，点击“连接设备”。'));
-        }
-      }
+      const devices = await api.devices.list();
+      searchFailed = devices === undefined;
+      adbResults = devices ?? null;
     } finally {
       searching = false;
     }
@@ -119,23 +163,32 @@
 
   async function pickAdb(addr: string): Promise<void> {
     const match = addr.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/);
-    const host = match ? match[1] ?? match[2] : addr;
+    const host = match ? (match[1] ?? match[2]) : addr;
     const port = match?.[3] ?? '';
-    if (!await setConfigValue(dir, 'adbIP', host)) return;
-    if (!await setConfigValue(dir, 'adbPort', port)) return;
-    toast('success', tNow()('已选择设备：{0}').replace('{0}', () => addr));
-    adbResults = null;
+    if ((await api.config.save(dir, { adbIP: host, adbPort: port })) === undefined) return;
+    toast(
+      'success',
+      tNow()('已选择设备：{0}').replace('{0}', () => addr),
+    );
   }
 
-  async function connectAdb(): Promise<void> {
+  async function connectAdb(
+    event: SubmitEvent & { currentTarget: HTMLFormElement },
+  ): Promise<void> {
+    event.preventDefault();
+    if (searching || connecting) return;
+    const address = new FormData(event.currentTarget);
     connecting = true;
     try {
-      const result = await callRpc<{ serial: string }>('Meta', 'connect_adb', {
-        host: String($argsStore?.adbIP ?? ''),
-        port: String($argsStore?.adbPort ?? ''),
-      });
+      const result = await api.devices.connect(
+        String(address.get('adbIP') ?? ''),
+        String(address.get('adbPort') ?? ''),
+      );
       if (result) {
-        toast('success', tNow()('设备已连接：{0}').replace('{0}', () => result.serial));
+        toast(
+          'success',
+          tNow()('设备已连接：{0}').replace('{0}', () => result.serial),
+        );
         await searchAdb();
       }
     } finally {
@@ -144,117 +197,296 @@
   }
 
   // 结构化设置面板（page == 'settings'）
-  const settingsPanels = $derived(($panelsStore?.panels ?? []).filter((p) => p.page === 'settings'));
+  const settingsPanels = $derived(
+    ($panelsStore?.panels ?? []).filter((p) => p.page === 'settings'),
+  );
+  const anchorPrefix = 'settings-panel-';
+  const hasDesktopSettings = !!window.yabDesktop?.getCloseAction;
+  const globalDirectory = hasDesktopSettings
+    ? [webSettingsEntry, desktopSettingsEntry]
+    : [webSettingsEntry];
+  const sections = $derived([
+    { id: 'profile-settings', label: '设备与运行' },
+    {
+      id: 'push-settings',
+      label: pushSettingsEntry.label,
+      directory: configError ? undefined : [pushSettingsEntry],
+    },
+    {
+      id: 'task-settings',
+      label: '任务与功能',
+      directory: configError ? undefined : panelDirectory(settingsPanels, anchorPrefix),
+    },
+    { id: 'global-settings', label: '应用全局设置', directory: globalDirectory },
+  ] as const);
 </script>
 
-<div class="page">
-  <div class="cards">
-    <WebServerSettings />
-    <DesktopSettings />
-    {#each SECTIONS as sec (sec.title)}
-      <div class="card sec settings-card">
-        <h2>{$t(sec.title)}</h2>
-        {#if sec.hint}
-          <p class="hint">{$t(sec.hint)}</p>
+<SectionPage
+  title="设置"
+  className="settings-page"
+  {sections}
+  label="设置分类"
+  responsive
+  openOnDirectorySelect
+  auxiliaryFor={(section) => section.id === 'profile-settings' && !configError}
+>
+  {#snippet auxiliary()}
+    {@render deviceResults(true)}
+  {/snippet}
+  {#snippet children(section, expanded)}
+    {#if section.id === 'global-settings'}
+      <WebServerSettings
+        bind:open={
+          () => expanded.get(webSettingsEntry.id) ?? webSettingsEntry.defaultOpen,
+          (open) => expanded.set(webSettingsEntry.id, open)
+        }
+      />
+      {#if hasDesktopSettings}
+        <DesktopSettings
+          bind:open={
+            () => expanded.get(desktopSettingsEntry.id) ?? desktopSettingsEntry.defaultOpen,
+            (open) => expanded.set(desktopSettingsEntry.id, open)
+          }
+        />
+      {/if}
+    {:else if configError}
+      <p class="config-error" role="alert">{configError}</p>
+    {:else}
+      <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
+        {#if section.id === 'profile-settings'}
+          {@render deviceCards()}
+        {:else if section.id === 'push-settings'}
+          <PushSettings
+            {dir}
+            {args}
+            editor={profileDraft.push}
+            bind:open={
+              () => expanded.get(pushSettingsEntry.id) ?? pushSettingsEntry.defaultOpen,
+              (open) => expanded.set(pushSettingsEntry.id, open)
+            }
+          />
+        {:else}
+          <PanelList {dir} {args} panels={settingsPanels} {expanded} {anchorPrefix} />
         {/if}
-        {#each sec.fields as f (f.key)}
-          <div class="field">
-            <label for={f.key}>{$t(f.label)}</label>
-            <div class="ctl">
-              {#if f.kind === 'switch'}
-                <Switch checked={Boolean($argsStore?.[f.key])} onchange={(v) => save(f.key, v)} />
-              {:else if f.kind === 'select'}
-                <select
-                  id={f.key}
-                  class="input"
-                  value={String($argsStore?.[f.key] ?? '')}
-                  onchange={(e) => save(f.key, (e.currentTarget as HTMLSelectElement).value)}
-                >
-                  <option value="" disabled>{$t('请选择')}</option>
-                  {#each optEntries(f, $meta) as [v, label] (v)}
-                    <option value={v}>{$t(label)}</option>
-                  {/each}
-                </select>
-              {:else}
-                <TextField value={$argsStore?.[f.key]} onSave={(raw) => save(f.key, raw)} placeholder={f.placeholder ? $t(f.placeholder) : undefined} />
-              {/if}
-              {#if f.hint}
-                <div class="hint">{$t(f.hint)}</div>
-              {/if}
+      </fieldset>
+    {/if}
+  {/snippet}
+</SectionPage>
+
+{#snippet deviceCards()}
+  {#each SECTIONS as sec, index (sec.title)}
+    <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
+      {#each sec.fields as f (f.key)}
+        {@render deviceField(f)}
+      {/each}
+      {#if sec.adb}
+        <form onsubmit={connectAdb}>
+          <div class="device-address-layout">
+            <div class="device-address">
+              {@render deviceField(deviceAddress)}
+              {@render deviceField(devicePort)}
             </div>
           </div>
-        {/each}
-        {#if sec.adb}
           <div class="adb-tools">
-            <button class="btn" type="button" disabled={connecting || searching} onclick={connectAdb}>
+            <button class="btn primary" type="submit" disabled={connecting || searching}>
               {connecting ? $t('连接中…') : $t('连接设备')}
             </button>
-            <button class="btn" type="button" disabled={searching || connecting} onclick={searchAdb}>
-              {searching ? $t('刷新中…') : $t('刷新设备列表')}
-            </button>
-            {#if adbResults}
-              {#each adbResults as addr (addr)}
-                <button class="chip" type="button" title={$t('点击选择设备')} onclick={() => pickAdb(addr)}>
-                  {addr}
-                </button>
-              {/each}
+            {#if !wideDevices.current}
+              {@render refreshButton('btn')}
             {/if}
           </div>
+        </form>
+        {#if !wideDevices.current}
+          {@render deviceResults(false)}
         {/if}
-      </div>
-    {/each}
-    <PushSettings {dir} />
-  </div>
+      {/if}
+    </AccordionCard>
+  {/each}
+{/snippet}
 
-  {#if settingsPanels.length > 0}
-    <div class="panel-section">
-      <h2 class="panel-head">{$t('任务与功能设置')}</h2>
-      <div class="panel-list">
-        {#each settingsPanels as p (p.id)}
-          <PanelAccordion {dir} panel={p} args={$argsStore ?? {}} />
-        {/each}
+{#snippet refreshButton(className: string)}
+  <button
+    class={className}
+    type="button"
+    disabled={searching || connecting || !$connected || !$argsStore}
+    onclick={searchAdb}
+  >
+    {searching ? $t('刷新中…') : $t('刷新设备列表')}
+  </button>
+{/snippet}
+
+{#snippet deviceResults(inSidebar: boolean)}
+  <aside
+    class="device-results"
+    class:card={inSidebar}
+    class:in-sidebar={inSidebar}
+    aria-label={$t('已发现设备')}
+  >
+    {#if inSidebar}
+      <div class="device-results-header">
+        <h2>{$t('已发现设备')}</h2>
+        {@render refreshButton('mini device-refresh')}
       </div>
-    </div>
-  {/if}
-</div>
+    {/if}
+    <p role="status" class:online={currentDeviceOnline} class:empty={!adbResults?.length}>
+      {#if inSidebar || adbResults || searching || connecting || searchFailed}
+        {$t(deviceStatus)}
+      {/if}
+    </p>
+    {#if $connected && adbResults?.length}
+      <ul>
+        {#each adbResults as addr (addr)}
+          <li>
+            <button
+              class="btn"
+              type="button"
+              title={$t('点击选择设备')}
+              aria-current={currentSerial === addr ? 'true' : undefined}
+              disabled={searching || connecting || !$argsStore}
+              onclick={() => pickAdb(addr)}
+            >
+              {addr}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </aside>
+{/snippet}
+
+{#snippet deviceField(field: FieldDef)}
+  {@const descriptionId = field.hint ? formId + '-' + field.key + '-help' : undefined}
+  <div class="form-field" class:switch-field={field.kind === 'switch'}>
+    <label class="form-field-label" for={field.key}>{$t(field.label)}</label>
+    {#if field.kind === 'switch'}
+      <Switch
+        id={field.key}
+        label={field.label}
+        checked={Boolean(args[field.key])}
+        onchange={(value) => void updateField(field.key, value)}
+      />
+    {:else}
+      <div class="form-field-control">
+        {#if field.kind === 'select'}
+          <select
+            id={field.key}
+            class="input"
+            aria-describedby={descriptionId}
+            value={String(args[field.key] ?? '')}
+            onchange={(event) => void updateField(field.key, event.currentTarget.value)}
+          >
+            <option value="" disabled>{$t('请选择')}</option>
+            {#each optEntries(field, $meta) as [value, label] (value)}
+              <option {value}>{$t(label)}</option>
+            {/each}
+          </select>
+        {:else}
+          <TextField
+            id={field.key}
+            name={field.key}
+            {descriptionId}
+            value={args[field.key]}
+            onSave={(value) => updateField(field.key, value)}
+            placeholder={field.placeholder ? $t(field.placeholder) : undefined}
+          />
+        {/if}
+        {#if field.hint}<p id={descriptionId} class="hint">{$t(field.hint)}</p>{/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
-  .page {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 16px;
-    overflow: auto;
+  .device-address-layout {
+    container-type: inline-size;
   }
-  .cards {
+  .device-address {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
-    gap: 12px;
+    grid-template-columns: minmax(0, 3fr) minmax(96px, 1fr);
     align-items: start;
+    gap: 0 12px;
+  }
+  @container (max-width: 320px) {
+    .device-address {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .adb-tools {
     display: flex;
-    gap: 10px;
-    align-items: center;
+    gap: 8px;
     flex-wrap: wrap;
-    margin-top: 6px;
+    margin-top: 8px;
   }
-  .panel-section {
-    margin-top: 16px;
+  .section-cards :global(.form-field:is(.switch-field, .short-number-field)) {
+    max-inline-size: 620px;
+  }
+  .device-results {
+    min-width: 0;
+  }
+  .device-results.in-sidebar {
+    padding: 14px;
+  }
+  .device-results-header {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
   }
-  .panel-head {
+  .device-results h2 {
     margin: 0;
-    font-size: 15px;
-    color: var(--accent);
-    font-weight: 600;
+    font-size: 14px;
   }
-  .panel-list {
+  .device-refresh {
+    min-height: 28px;
+  }
+  .device-results p {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .device-results p:empty {
+    margin: 0;
+  }
+  .device-results p.online {
+    color: var(--ok);
+  }
+  .device-results.in-sidebar p.empty {
+    min-height: 64px;
+    display: grid;
+    align-content: center;
+    padding: 10px;
+    text-align: center;
+    border: 1px dashed var(--border);
+    border-radius: 7px;
+  }
+  .device-results ul {
     display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .device-results li {
+    min-width: 0;
+  }
+  .device-results .btn {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .device-results .btn[aria-current='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .device-results.in-sidebar ul {
     flex-direction: column;
-    gap: 10px;
+  }
+  .device-results.in-sidebar .btn {
+    width: 100%;
+  }
+  .config-error {
+    overflow-wrap: anywhere;
   }
 </style>

@@ -110,7 +110,6 @@ jobs:
           GH_TOKEN: ${{ secrets.YAB_GITHUB_RELEASE_TOKEN }}
         run: |
           set -eu
-          : "${GH_TOKEN:?请在 Forgejo 配置 YAB_GITHUB_RELEASE_TOKEN}"
           command=$(node -e '
             const commit = process.env.FORGEJO_SHA;
             const ref = process.env.FORGEJO_REF;
@@ -121,5 +120,5 @@ jobs:
             const script = `& "C:/Build/YAB/desktop/ci-release.ps1" -Commit "${commit}" -Tag "${tag}" -Upload`;
             process.stdout.write(Buffer.from(script, "utf16le").toString("base64"));
           ')
-          # 令牌只通过加密连接的标准输入传给上传脚本。
-          printf '%s\n' "$GH_TOKEN" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"
+          # 配置了操作密钥时通过标准输入传递，否则使用构建账户的 gh 登录。
+          printf '%s\n' "${GH_TOKEN:-}" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"

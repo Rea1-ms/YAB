@@ -39,8 +39,24 @@
       <span class="chip static">
         <span class="idx">{i + 1}</span>
         {$t(item)}
-        <button class="op" type="button" title={$t('上移')} disabled={i === 0} onclick={() => move(i, -1)}>↑</button>
-        <button class="op" type="button" title={$t('下移')} disabled={i === current.length - 1} onclick={() => move(i, 1)}>↓</button>
+        <button
+          class="op"
+          type="button"
+          title={$t('上移')}
+          disabled={i === 0}
+          onclick={() => move(i, -1)}
+        >
+          ↑
+        </button>
+        <button
+          class="op"
+          type="button"
+          title={$t('下移')}
+          disabled={i === current.length - 1}
+          onclick={() => move(i, 1)}
+        >
+          ↓
+        </button>
         <button class="op" type="button" title={$t('移除')} onclick={() => remove(i)}>×</button>
       </span>
     {/each}
@@ -52,7 +68,9 @@
     <div class="add-row">
       <span class="dim">{$t('可添加：')}</span>
       {#each remaining as item (item)}
-        <button class="chip" type="button" title={$t('点击添加')} onclick={() => add(item)}>+ {$t(item)}</button>
+        <button class="chip" type="button" title={$t('点击添加')} onclick={() => add(item)}>
+          + {$t(item)}
+        </button>
       {/each}
     </div>
   {/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
-  /** 面板手风琴卡片：标题可展开收起，内部按组渲染字段 */
+  /** 按组渲染配置字段，可选展开与收起交互。 */
+  import AccordionCard from '../AccordionCard.svelte';
   import FieldControl from './FieldControl.svelte';
   import { t } from '../../i18n';
   import type { ConfigArgs, Panel } from '../../types';
@@ -8,131 +9,77 @@
     dir,
     panel,
     args,
-    defaultOpen = false,
+    collapsible = true,
+    open = $bindable(false),
+    anchorId,
   }: {
     dir: string;
     panel: Panel;
     args: ConfigArgs;
-    defaultOpen?: boolean;
+    collapsible?: boolean;
+    open?: boolean;
+    anchorId?: string;
   } = $props();
 
-  // defaultOpen 仅取初始值（首个面板展开），后续由用户点击控制
-  // svelte-ignore state_referenced_locally
-  let open = $state(defaultOpen);
+  const id = $props.id();
 </script>
 
-<div class="acc card">
-  <button class="head" type="button" onclick={() => (open = !open)} aria-expanded={open}>
-    <span class="arrow">{open ? '▾' : '▸'}</span>
-    <span class="name">{$t(panel.name)}</span>
-    {#if panel.tip}
-      <span class="tip">{$t(panel.tip)}</span>
-    {/if}
-  </button>
-  {#if open}
-    <div class="body">
-      {#each panel.groups as g, gi (gi)}
-        <div class="group">
-          {#if g.title}
-            <div class="gtitle">{$t(g.title)}</div>
-          {/if}
-          {#each g.fields as f, fi (fi)}
-            <div class="field">
-              <div class="flabel">{$t(f.label)}</div>
-              <div class="ctl">
-                <FieldControl {dir} field={f} {args} />
-                {#if f.help}
-                  <div class="help">{$t(f.help)}</div>
-                {/if}
-              </div>
-            </div>
-          {/each}
+{#snippet fields()}
+  {#each panel.groups as g, gi (gi)}
+    <div class="group">
+      {#if g.title}
+        <h3 class="gtitle" id={anchorId ? anchorId + '-' + gi : undefined} tabindex="-1">
+          {$t(g.title)}
+        </h3>
+      {/if}
+      {#each g.fields as f, fi (fi)}
+        {@const fieldId = ['switch', 'text', 'number', 'select'].includes(f.type)
+          ? id + '-' + gi + '-' + fi
+          : undefined}
+        {@const descriptionId = fieldId && f.help ? fieldId + '-help' : undefined}
+        <div
+          class="form-field"
+          class:switch-field={f.type === 'switch'}
+          class:short-number-field={f.type === 'number'}
+        >
+          <div class="field-heading">
+            {#if fieldId}
+              <label class="form-field-label" for={fieldId}>{$t(f.label)}</label>
+            {:else}
+              <div class="form-field-label">{$t(f.label)}</div>
+            {/if}
+            {#if f.help}<div class="hint" id={descriptionId}>{$t(f.help)}</div>{/if}
+          </div>
+          <div class="form-field-control">
+            <FieldControl {dir} field={f} {args} id={fieldId} {descriptionId} />
+          </div>
         </div>
       {/each}
     </div>
-  {/if}
-</div>
+  {/each}
+{/snippet}
+
+<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {anchorId} bind:open>
+  {@render fields()}
+</AccordionCard>
 
 <style>
-  .acc {
-    overflow: hidden;
-  }
-  .head {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
-    background: none;
-    border: none;
-    cursor: pointer;
-    color: var(--text);
-    font-family: inherit;
-    font-size: 14px;
-    text-align: left;
-  }
-  .head:hover .name {
-    color: var(--accent);
-  }
-  .arrow {
-    color: var(--muted);
-    font-size: 12px;
-    flex: none;
-    width: 14px;
-  }
-  .name {
-    font-weight: 600;
-    flex: none;
-  }
-  .tip {
-    color: var(--faint);
-    font-size: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .body {
-    padding: 4px 16px 14px;
-    border-top: 1px solid var(--border);
+  .field-heading {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .group + .group {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px dashed var(--border);
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
   }
   .gtitle {
-    color: var(--muted);
-    font-size: 12.5px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 650;
     margin: 6px 0 2px;
-  }
-  .field {
-    display: flex;
-    gap: 14px;
-    padding: 7px 0;
-    align-items: flex-start;
-  }
-  .flabel {
-    width: 150px;
-    flex: none;
-    color: var(--muted);
-    font-size: 13px;
-    padding-top: 6px;
-    text-align: right;
-  }
-  .ctl {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .ctl :global(.input) {
-    max-width: 420px;
-    width: 100%;
-  }
-  .help {
-    color: var(--faint);
-    font-size: 12px;
-    line-height: 1.5;
+    scroll-margin-block-start: calc(var(--page-title-height, 0px) + 12px);
   }
 </style>

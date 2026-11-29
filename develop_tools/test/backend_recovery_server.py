@@ -16,6 +16,7 @@ from starlette.routing import Mount
 
 from core.config.default_config import DEFAULT_CONFIG
 from server.app import SPAStaticFiles, create_app
+from server.service import BaasService
 
 
 def main():
@@ -37,9 +38,32 @@ def main():
         service._set_state(config, running=True, button='停止', current='模拟任务', waiting=[])
         service.hub.log(config, 1, '模拟任务已启动')
 
+    def run_task(_service, config, task):
+        data = json.loads((scratch / f'config/{config}/config.json').read_text(encoding='utf-8'))
+        output = {'config': config, 'task': task, 'chapters': data['main_story_regions']}
+        (scratch / 'task-request.json').write_text(json.dumps(output), encoding='utf-8')
+
+    config_set = BaasService.config_set
+
+    def set_with_failure(service, config, params):
+        if params['key'] == 'main_story_regions' and params['value'] == 'reject':
+            raise ValueError('模拟章节保存失败')
+        return config_set(service, config, params)
+
+    devices = ['192.0.2.20:5556', '[2001:db8::5]:5555', 'usb-test']
+
+    def connect_device(params):
+        if (params['host'], params['port']) == ('192.0.2.20', '5556'):
+            return {'serial': devices[0]}
+        raise ValueError('模拟设备无法连接')
+
     with socket.socket() as listener, \
             patch('main.Main', return_value=SimpleNamespace(ready=True)), \
-            patch('server.service.BaasService.start', start):
+            patch('server.service.BaasService.start', start), \
+            patch('server.service.BaasService.run_task', run_task), \
+            patch('server.service.BaasService.config_set', set_with_failure), \
+            patch('server.app._autosearch_adb', return_value=devices), \
+            patch('server.app._connect_adb', connect_device):
         listener.bind(('127.0.0.1', int(sys.argv[2])))
         listener.listen()
         port = listener.getsockname()[1]

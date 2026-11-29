@@ -144,20 +144,27 @@ async function main() {
   assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), false);
   assert.equal(await run('document.querySelector("#update-schedule-time") === null'), true);
   await run('document.querySelector("#update-schedule-enabled").click()');
-  await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.value === "08:00"');
+  await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.textContent.trim() === "08:00"');
   assert.deepEqual(controller.snapshot().schedule, { enabled: true, time: '08:00' });
+  await run('document.querySelector("#update-schedule-time").click()');
+  await until('document.querySelector(".date-time-panel:popover-open .picker-hour")?.value === "08"');
   await run(`(() => {
-    const input = document.querySelector('#update-schedule-time');
-    input.value = '09:45'; input.dispatchEvent(new Event('change', { bubbles: true }));
+    const panel = document.querySelector('.date-time-panel:popover-open');
+    for (const [selector, value] of [['.picker-hour', '09'], ['.picker-minute', '45']]) {
+      const select = panel.querySelector(selector);
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    panel.querySelector('button[type=submit]').click();
   })()`);
-  await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.value === "09:45"');
+  await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.textContent.trim() === "09:45"');
   assert.deepEqual(controller.snapshot().schedule, { enabled: true, time: '09:45' });
   const setSchedule = controller.setSchedule.bind(controller);
   controller.setSchedule = async () => { throw new Error('private-fixture-value'); };
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('document.querySelector(".desktop-update .schedule-error")?.textContent === "更新检查设置保存失败，请重试"');
   assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), true);
-  assert.equal(await run('document.querySelector("#update-schedule-time")?.value'), '09:45');
+  assert.equal(await run('document.querySelector("#update-schedule-time")?.textContent.trim()'), '09:45');
   controller.setSchedule = setSchedule;
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('!document.querySelector("#update-schedule-enabled").disabled && !document.querySelector("#update-schedule-time")');

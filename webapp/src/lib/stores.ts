@@ -1,7 +1,6 @@
 import { get, writable, type Writable } from 'svelte/store';
 import { ws } from './ws';
-import { toast } from './toast';
-import { tNow } from './i18n';
+import { api } from './api';
 import { desktopBackend } from './backend';
 import type {
   ConfigArgs,
@@ -39,7 +38,9 @@ function applyData(prev: unknown, msg: ServerData): unknown {
 }
 
 ws.bindPassive('Meta', (msg) => meta.update((prev) => applyData(prev, msg) as Meta));
-ws.bindPassive('ConfigScan', (msg) => configScan.update((prev) => applyData(prev, msg) as ConfigEntry[]));
+ws.bindPassive('ConfigScan', (msg) =>
+  configScan.update((prev) => applyData(prev, msg) as ConfigEntry[]),
+);
 ws.onConnection((up) => connected.set(up));
 
 /** 每个配置目录的五个动态 topic store */
@@ -65,12 +66,15 @@ desktopBackend.subscribe((backend) => {
 
 function mergeLogs(previous: LogEntry[], incoming: LogEntry[]): LogEntry[] {
   const seen = new Set<string>();
-  return [...previous, ...incoming].sort((a, b) => a.t - b.t).filter((entry) => {
-    const key = JSON.stringify([entry.t, entry.l, entry.m]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(-LOG_MAX);
+  return [...previous, ...incoming]
+    .sort((a, b) => a.t - b.t)
+    .filter((entry) => {
+      const key = JSON.stringify([entry.t, entry.l, entry.m]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(-LOG_MAX);
 }
 
 function subDir(dir: string, s: DirStores): void {
@@ -81,8 +85,9 @@ function subDir(dir: string, s: DirStores): void {
       ws.subscribe(logKey, (msg) => {
         if (msg.o === 'full') {
           const incoming = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [];
-          s.log.update((previous) => failedGeneration
-            ? mergeLogs(previous, incoming) : incoming.slice(-LOG_MAX));
+          s.log.update((previous) =>
+            failedGeneration ? mergeLogs(previous, incoming) : incoming.slice(-LOG_MAX),
+          );
         } else if (msg.o === 'add') {
           s.log.update((cur) => {
             const add = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [msg.v as LogEntry];
@@ -141,27 +146,13 @@ export function setActiveDir(dir: string | null): void {
   }
 }
 
-/** RPC 封装：失败弹 toast 并返回 undefined（错误消息按词典尝试翻译，缺失回退原文） */
-export async function callRpc<T = unknown>(
-  topic: string,
-  fn: string,
-  args: Record<string, unknown> = {},
-  timeoutMs?: number,
-): Promise<T | undefined> {
-  try {
-    return await ws.rpc<T>(topic, fn, args, timeoutMs);
-  } catch (err) {
-    toast('error', tNow()(err instanceof Error ? err.message : String(err)));
-    return undefined;
-  }
-}
-
 /** 写入单个配置项：本地乐观更新 + set RPC（失败回滚，服务端随后推送 full） */
 export async function setConfigValue(dir: string, key: string, value: unknown): Promise<boolean> {
-  const s = getDirStores(dir);
+  // 控件卸载时可能完成自动保存，写入无需重新订阅旧配置。
+  const s = dirStores.get(dir) ?? getDirStores(dir);
   const prev = get(s.args);
   s.args.set({ ...(prev ?? {}), [key]: value });
-  const r = await callRpc(`ConfigArg:${dir}`, 'set', { key, value });
+  const r = await api.config.set(dir, key, value);
   if (r === undefined) {
     s.args.set(prev ?? {});
     return false;
@@ -171,18 +162,19 @@ export async function setConfigValue(dir: string, key: string, value: unknown): 
 
 /** 保存扫荡设置：走 set_sweep RPC，由服务端校验并同步 unfinished 键（失败 toast） */
 export async function setSweep(dir: string, key: string, value: string): Promise<boolean> {
-  const r = await callRpc(`ConfigArg:${dir}`, 'set_sweep', { key, value });
+  const r = await api.config.setSweep(dir, key, value);
   return r !== undefined;
 }
 
 /** 切换单个事件启用状态：乐观更新 + set_event RPC（失败回滚） */
-export async function setEventEnabled(dir: string, funcName: string, enabled: boolean): Promise<void> {
+export async function setEventEnabled(
+  dir: string,
+  funcName: string,
+  enabled: boolean,
+): Promise<void> {
   const s = getDirStores(dir);
   const prev = get(s.events);
   if (prev) s.events.set(prev.map((e) => (e.func_name === funcName ? { ...e, enabled } : e)));
-  const r = await callRpc(`EventConfig:${dir}`, 'set_event', {
-    func_name: funcName,
-    patch: { enabled },
-  });
+  const r = await api.schedule.set(dir, funcName, { enabled });
   if (r === undefined && prev) s.events.set(prev);
 }
