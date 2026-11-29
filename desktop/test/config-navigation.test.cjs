@@ -192,6 +192,25 @@ async function checkNavigation() {
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
     assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+    await setViewport(1920);
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.advanced-page .page-layout');
+      const row = [...page.querySelectorAll('.adv-row')].find(item => item.querySelector('textarea'));
+      const name = row.querySelector('.k').getBoundingClientRect();
+      const value = row.querySelector('.v').getBoundingClientRect();
+      return page.offsetWidth === 1440 && Math.abs(name.width / (name.width + value.width) - 0.38) < 0.02
+        && row.querySelector('textarea').getBoundingClientRect().width > 650;
+    })()`), true);
+    await setViewport(360, 640);
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.advanced-page');
+      const row = [...page.querySelectorAll('.adv-row')].find(item => item.textContent.includes('create_phase_1_select_item_rule'));
+      const type = row.querySelector('.type');
+      return type.textContent === 'str' && getComputedStyle(type).whiteSpace === 'nowrap'
+        && row.querySelector('.k').getBoundingClientRect().bottom <= row.querySelector('.v').getBoundingClientRect().top
+        && page.scrollWidth <= page.clientWidth;
+    })()`), true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
 
     await motion('no-preference');
     await click('.global-nav a[href="#/update"]');

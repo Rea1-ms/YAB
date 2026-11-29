@@ -166,7 +166,8 @@
     border-bottom: none;
   }
   .adv-row .k {
-    width: min(35%, 260px);
+    width: 38%;
+    max-width: none;
     flex: none;
     font-size: 12.5px;
     padding-top: 6px;
@@ -174,6 +175,9 @@
   }
   .type {
     margin-left: 8px;
+    display: inline-block;
+    flex: none;
+    white-space: nowrap;
     color: var(--faint);
     font-size: 10px;
     border: 1px solid var(--border);
@@ -189,14 +193,15 @@
     gap: 6px;
   }
   .adv-row .v :global(.input) {
-    max-width: 480px;
+    width: 100%;
+    max-width: none;
   }
   .v-with-btn {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     align-items: flex-start;
-    max-width: 580px;
+    max-width: none;
   }
   .v-with-btn textarea {
     flex: 1 1 120px;
