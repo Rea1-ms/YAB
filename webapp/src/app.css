@@ -6,6 +6,14 @@
   --panel2: #1d212b;
   --border: #262b36;
   --accent: #7aa2f7;
+  --menu-radius: 8px;
+  --menu-padding: 4px;
+  --menu-background: var(--panel2);
+  --menu-item-radius: 5px;
+  --menu-item-padding: 6px 9px;
+  --menu-item-height: 34px;
+  --menu-item-highlight: var(--panel);
+  --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
   --text: #e6e6e6;
   --muted: #8a93a5;
   --faint: #5b6478;
@@ -36,6 +44,7 @@ body {
 
 #app {
   height: 100vh;
+  height: 100dvh;
 }
 
 ::-webkit-scrollbar {
@@ -64,6 +73,12 @@ body {
   outline: none;
   font-family: inherit;
 }
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .input:focus {
   border-color: var(--accent);
 }
@@ -77,7 +92,101 @@ textarea.input {
   line-height: 1.5;
 }
 select.input {
+  min-width: 0;
+  max-width: 100%;
   cursor: pointer;
+}
+select.input:disabled {
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select.input,
+  select.input::picker(select) {
+    appearance: base-select;
+  }
+  select.input {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  select.input::picker-icon {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin: 0 2px 3px auto;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    color: var(--muted);
+    transform: rotate(45deg);
+  }
+  select.input:open::picker-icon {
+    color: var(--accent);
+    transform: translateY(3px) rotate(225deg);
+  }
+  select.input::picker(select) {
+    margin-block: 5px;
+    max-block-size: min(320px, 55dvh);
+    max-inline-size: calc(100vw - 16px);
+    padding: var(--menu-padding);
+    border: 1px solid var(--border);
+    border-radius: var(--menu-radius);
+    background: var(--menu-background);
+    color: var(--text);
+    box-shadow: var(--menu-shadow);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  select.input option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-block-size: var(--menu-item-height);
+    padding: var(--menu-item-padding);
+    border-radius: var(--menu-item-radius);
+    cursor: pointer;
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+  select.input option:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  select.input option:checked {
+    color: var(--accent);
+  }
+  select.input option:hover:not(:disabled),
+  select.input option:focus-visible,
+  select.input option:checked {
+    background: var(--menu-item-highlight);
+  }
+  select.input option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    select.input::picker-icon {
+      transition:
+        color 140ms ease,
+        transform 140ms ease;
+    }
+    select.input::picker(select) {
+      opacity: 0;
+      transition:
+        opacity 140ms ease,
+        display 140ms allow-discrete,
+        overlay 140ms allow-discrete;
+    }
+    select.input:open::picker(select) {
+      opacity: 1;
+    }
+    @starting-style {
+      select.input:open::picker(select) {
+        opacity: 0;
+      }
+    }
+  }
 }
 
 /* —— 按钮 —— */
@@ -98,9 +207,8 @@ select.input {
   padding: 6px 14px;
   font-size: 13px;
 }
-.btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+.btn:hover:not(:disabled):not(.primary, .danger) {
+  border-color: var(--muted);
 }
 .mini {
   padding: 3px 10px;
@@ -108,8 +216,8 @@ select.input {
   color: var(--muted);
 }
 .mini:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--text);
+  border-color: var(--muted);
 }
 .btn:disabled,
 .mini:disabled {
@@ -152,43 +260,18 @@ select.input {
 
 /* —— 设置卡片与字段 —— */
 .settings-card {
-  padding: 16px 18px;
+  padding: clamp(14px, 2vw, 20px);
   min-width: 0;
 }
 .settings-card h2 {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: 15px;
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--text);
+  font-weight: 700;
 }
-.settings-card .field {
-  display: flex;
-  gap: 14px;
-  padding: 7px 0;
-  align-items: flex-start;
-}
-.settings-card .field > label {
-  width: 150px;
-  flex: none;
+.settings-card .hint,
+.form-field .hint {
   color: var(--muted);
-  font-size: 13px;
-  padding-top: 6px;
-  text-align: right;
-}
-.settings-card .ctl {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.settings-card .ctl .input {
-  width: 100%;
-  min-width: 0;
-  max-width: var(--settings-control-width, 360px);
-}
-.settings-card .hint {
-  color: var(--faint);
   font-size: 12px;
   line-height: 1.5;
   margin: 0;
@@ -196,6 +279,66 @@ select.input {
 }
 .settings-card > .hint {
   margin-bottom: 10px;
+}
+.form-field {
+  display: grid;
+  gap: 6px;
+  padding-block: 8px;
+  min-width: 0;
+}
+.form-field-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.form-field-control {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.form-field-control > .input {
+  width: 100%;
+  min-height: 34px;
+}
+.form-field.switch-field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.switch-field .form-field-control {
+  width: auto;
+  flex: none;
+}
+
+/* —— 分类内容 —— */
+.section-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  border: 0;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+}
+.section-cards[hidden] {
+  display: none;
+}
+
+.chevron {
+  display: inline-flex;
+  flex: none;
+  transition: transform 180ms ease;
+}
+.chevron.open {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
 }
 
 /* —— 状态点 —— */

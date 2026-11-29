@@ -1,6 +1,7 @@
 <script lang="ts">
   /** 全局页：更新设置（setup.toml）与帮助文档 */
-  import { callRpc, connected } from '../stores';
+  import { api } from '../api';
+  import { connected } from '../stores';
   import { toast } from '../toast';
   import { LOCALES, t, tNow } from '../i18n';
   import { styleHelpDocument } from '../help-document';
@@ -22,7 +23,7 @@
   ];
 
   async function load(): Promise<void> {
-    const r = await callRpc<UpdateInfo>('Meta', 'update_get', {});
+    const r = await api.update.get();
     if (r) {
       info = r;
       repo = r.repo_url_http ?? '';
@@ -32,12 +33,8 @@
 
   const editable = $derived(info?.has_setup_toml === true);
 
-  async function applySave(patch: Record<string, unknown>): Promise<UpdateInfo | null> {
-    return (await callRpc<UpdateInfo>('Meta', 'update_save', { patch })) ?? null;
-  }
-
   async function saveRepo(url: string): Promise<void> {
-    const r = await applySave({ repo_url_http: url });
+    const r = await api.update.save({ repo_url_http: url });
     if (r) {
       info = r;
       repo = r.repo_url_http ?? '';
@@ -46,7 +43,7 @@
 
   async function saveShaMethod(): Promise<void> {
     if (!info || shaMethod === (info.get_remote_sha_method ?? '')) return;
-    const r = await applySave({ get_remote_sha_method: shaMethod });
+    const r = await api.update.save({ get_remote_sha_method: shaMethod });
     if (r) {
       info = r;
       shaMethod = r.get_remote_sha_method ?? '';
@@ -58,7 +55,7 @@
     testingSha = true;
     shaResult = null;
     try {
-      shaResult = (await callRpc<ShaTestResult>('Meta', 'sha_test', { repo_url_http: repo })) ?? null;
+      shaResult = (await api.update.testSha(repo)) ?? null;
     } finally {
       testingSha = false;
     }
@@ -71,7 +68,7 @@
   let helpHtml = $state('');
 
   async function loadHelp(): Promise<void> {
-    const r = await callRpc<HelpLangEntry[]>('Meta', 'help_list', {});
+    const r = await api.help.list();
     if (r) {
       helpList = r;
       helpLang = r.some((x) => x.lang === 'zh_CN') ? 'zh_CN' : (r[0]?.lang ?? '');
@@ -86,7 +83,7 @@
   }
 
   async function openHelp(name: string): Promise<void> {
-    const r = await callRpc<{ html: string }>('Meta', 'help_content', { lang: helpLang, name });
+    const r = await api.help.open(helpLang, name);
     if (r) {
       helpName = name;
       helpHtml = r.html;
@@ -107,73 +104,80 @@
   {#if window.yabDesktop?.getUpdateState}
     <DesktopUpdate />
   {:else}
-  <div class="card sec settings-card">
-    <h2>{$t('更新设置')}</h2>
-    <div class="ver">
-      {$t('当前版本：')}<b class="mono">{info?.current_version ?? '…'}</b>
-      {#if info && !editable}
-        <span class="warn">{$t('开发环境，更新设置不可用')}</span>
-      {/if}
-    </div>
-
-    <div class="field">
-      <label for="upd-repo">{$t('Git 更新仓库')}</label>
-      <div class="ctl">
-        <select
-          id="upd-repo"
-          class="input"
-          value={repo}
-          disabled={!editable}
-          onchange={(e) => void saveRepo((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="" disabled>{$t('请选择')}</option>
-          {#each REPOS as [url, label] (url)}
-            <option value={url}>{$t(label)}</option>
-          {/each}
-        </select>
-        <div class="row">
-          <button class="btn" type="button" disabled={!editable || testingSha} onclick={() => void testSha()}>
-            {testingSha ? $t('测试中…') : $t('测试仓库连接')}
-          </button>
-        </div>
-        {#if shaResult}
-          {@const sr = shaResult}
-          {#if sr.ok && sr.sha}
-            <div class="result ok">
-              {$t('连接正常：SHA {0}…（耗时 {1} 秒）')
-                .replace('{0}', () => sr.sha!.slice(0, 12))
-                .replace('{1}', () => String(sr.elapsed ?? '?'))}
-            </div>
-          {:else}
-            <div class="result err">{$t('连接失败：{0}').replace('{0}', () => sr.error ?? sr.sha ?? tNow()('未知错误'))}</div>
-          {/if}
+    <div class="card sec settings-card">
+      <h2>{$t('更新设置')}</h2>
+      <div class="ver">
+        {$t('当前版本：')}<b class="mono">{info?.current_version ?? '…'}</b>
+        {#if info && !editable}
+          <span class="warn">{$t('开发环境，更新设置不可用')}</span>
         {/if}
       </div>
-    </div>
 
-    <div class="field">
-      <label for="upd-sha">{$t('SHA获取方式')}</label>
-      <div class="ctl">
-        <select
-          id="upd-sha"
-          class="input"
-          value={shaMethod}
-          disabled={!editable}
-          onchange={(e) => {
-            shaMethod = e.currentTarget.value;
-            void saveShaMethod();
-          }}
-        >
-          <option value="">{$t('自动选择')}</option>
-          <option value="github">{$t('GitHub 主仓库')}</option>
-          <option value="gitee">{$t('Gitee 国内镜像')}</option>
-          <option value="gitcode">{$t('GitCode 国内镜像')}</option>
-          <option value="tencent_c_coding">{$t('腾讯工蜂 国内镜像')}</option>
-        </select>
-        <div class="help">{$t('取远端最新提交 SHA 的方式，保存后用于检查更新')}</div>
+      <div class="form-field">
+        <label class="form-field-label" for="upd-repo">{$t('Git 更新仓库')}</label>
+        <div class="form-field-control">
+          <select
+            id="upd-repo"
+            class="input"
+            value={repo}
+            disabled={!editable}
+            onchange={(e) => void saveRepo((e.currentTarget as HTMLSelectElement).value)}
+          >
+            <option value="" disabled>{$t('请选择')}</option>
+            {#each REPOS as [url, label] (url)}
+              <option value={url}>{$t(label)}</option>
+            {/each}
+          </select>
+          <div class="row">
+            <button
+              class="btn"
+              type="button"
+              disabled={!editable || testingSha}
+              onclick={() => void testSha()}
+            >
+              {testingSha ? $t('测试中…') : $t('测试仓库连接')}
+            </button>
+          </div>
+          {#if shaResult}
+            {@const sr = shaResult}
+            {#if sr.ok && sr.sha}
+              <div class="result ok">
+                {$t('连接正常：SHA {0}…（耗时 {1} 秒）')
+                  .replace('{0}', () => sr.sha!.slice(0, 12))
+                  .replace('{1}', () => String(sr.elapsed ?? '?'))}
+              </div>
+            {:else}
+              <div class="result err">
+                {$t('连接失败：{0}').replace('{0}', () => sr.error ?? sr.sha ?? tNow()('未知错误'))}
+              </div>
+            {/if}
+          {/if}
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label class="form-field-label" for="upd-sha">{$t('SHA获取方式')}</label>
+        <div class="form-field-control">
+          <select
+            id="upd-sha"
+            class="input"
+            value={shaMethod}
+            disabled={!editable}
+            onchange={(e) => {
+              shaMethod = e.currentTarget.value;
+              void saveShaMethod();
+            }}
+          >
+            <option value="">{$t('自动选择')}</option>
+            <option value="github">{$t('GitHub 主仓库')}</option>
+            <option value="gitee">{$t('Gitee 国内镜像')}</option>
+            <option value="gitcode">{$t('GitCode 国内镜像')}</option>
+            <option value="tencent_c_coding">{$t('腾讯工蜂 国内镜像')}</option>
+          </select>
+          <div class="help">{$t('取远端最新提交 SHA 的方式，保存后用于检查更新')}</div>
+        </div>
       </div>
     </div>
-  </div>
   {/if}
   <div class="card sec settings-card">
     <h2>{$t('帮助文档')}</h2>
@@ -182,7 +186,12 @@
     {:else}
       <div class="tabs">
         {#each helpList as entry (entry.lang)}
-          <button class="tab" type="button" class:active={helpLang === entry.lang} onclick={() => (helpLang = entry.lang)}>
+          <button
+            class="tab"
+            type="button"
+            class:active={helpLang === entry.lang}
+            onclick={() => (helpLang = entry.lang)}
+          >
             {langLabel(entry.lang)}
           </button>
         {/each}
@@ -190,15 +199,24 @@
       <div class="help-body">
         <div class="files">
           {#each langEntry?.files ?? [] as f (f)}
-            <button class="file" type="button" class:active={helpName === f} onclick={() => void openHelp(f)}>
+            <button
+              class="file"
+              type="button"
+              class:active={helpName === f}
+              onclick={() => void openHelp(f)}
+            >
               {f.replace(/\.html$/, '')}
             </button>
           {/each}
         </div>
         <div class="doc">
           {#if helpHtml}
-            <iframe title={helpName || $t('帮助文档')} class="doc-frame"
-              sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc={styledHtml}></iframe>
+            <iframe
+              title={helpName || $t('帮助文档')}
+              class="doc-frame"
+              sandbox="allow-popups allow-popups-to-escape-sandbox"
+              srcdoc={styledHtml}
+            ></iframe>
           {:else}
             <div class="dim doc-empty">{$t('从左侧选择文档查看')}</div>
           {/if}
@@ -209,8 +227,12 @@
   {#if info?.upstream}
     <footer class="upstream">
       {$t('原始仓库：')}
-      <a href={`${info.upstream.repository}/commit/${info.upstream.commit}`}
-        target="_blank" rel="noopener noreferrer" title={info.upstream.commit}>
+      <a
+        href={`${info.upstream.repository}/commit/${info.upstream.commit}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={info.upstream.commit}
+      >
         <span class="mono">{info.upstream.version} · {info.upstream.commit.slice(0, 8)}</span>
       </a>
     </footer>
@@ -227,7 +249,9 @@
     padding: 16px;
     overflow: auto;
   }
-  .settings-card { --settings-control-width: 420px; }
+  .form-field {
+    max-inline-size: 420px;
+  }
   .ver {
     font-size: 13px;
     margin-bottom: 12px;
@@ -293,6 +317,7 @@
   }
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 10px;
   }
@@ -366,5 +391,15 @@
   }
   .doc-empty {
     margin: auto;
+    padding: 12px;
+  }
+  @media (max-width: 620px) {
+    .help-body {
+      flex-direction: column;
+    }
+    .files {
+      width: 100%;
+      max-height: 180px;
+    }
   }
 </style>

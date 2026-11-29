@@ -59,11 +59,19 @@ async function main() {
     await run(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); element.value = ${JSON.stringify(value)}; element.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); })()`);
     await sleep(20);
   }
-  async function saved() {
-    return JSON.parse(await fs.readFile(path.join(scratch, 'config/account/config.json'), 'utf8')).push_onepush;
+  async function savedProfile() {
+    return JSON.parse(await fs.readFile(path.join(scratch, 'config/account/config.json'), 'utf8'));
   }
+  async function saved() {
+    return (await savedProfile()).push_onepush;
+  }
+  const saveSelector = '.settings-page .section-header button[type="submit"]';
+  const save = () => run('document.querySelector(' + JSON.stringify(saveSelector) + ').click()');
+  const saveDisabled = 'document.querySelector(' + JSON.stringify(saveSelector) + ').disabled';
+  const section = id => run('document.querySelector("[aria-controls=' + id + ']").click()');
 
   await window.loadURL(`${url}/#/account/settings`);
+  await section('push-settings');
   await waitFor('Array.from(document.querySelector("#push-provider-0")?.options ?? []).some(option => option.value === "system")');
   assert.equal(await run('document.querySelector("#push-0-token").value'), 'offline-ui-token');
   assert.equal(await run('document.querySelector("#push-proxy-0").value'), 'http://127.0.0.1:1080');
@@ -75,17 +83,73 @@ async function main() {
   await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("推送成功"))');
   assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'deliveries.json'), 'utf8')).length, 1);
   assert.equal((await saved()).length, 1, 'testing a draft must not save it');
-  await click('保存推送设置');
-  await waitFor('document.querySelector(".push-actions .primary").disabled');
-  assert.equal((await saved()).length, 2);
+  const oldPort = (await savedProfile()).adbPort;
+  await section('profile-settings');
+  await input('#adbPort', '6550');
+  assert.equal((await savedProfile()).adbPort, oldPort, 'editing a field keeps the saved profile intact');
+  await section('global-settings');
+  await waitFor('document.querySelector("#web-listen-port").matches(":enabled")');
+  assert.equal(await run(saveDisabled), true, 'profile edits do not belong to the global section');
+  await input('#web-listen-port', '24467');
 
-  // Invalid JSON stays in the form and never overwrites saved channels.
-  await run('(() => { const input = document.querySelectorAll(".push-channel textarea")[1]; input.value = "{"; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
-  await click('保存推送设置');
+  await run('location.hash = "#/account/home"');
+  await waitFor('!document.querySelector(".settings-page")');
+  assert.equal((await saved()).length, 1, 'leaving settings does not save the draft');
+  assert.equal((await savedProfile()).adbPort, oldPort);
+  await run('history.back()');
+  await waitFor('document.querySelector("#adbPort")?.value === "6550"');
+  await section('push-settings');
+  assert.equal(await run('document.querySelector("#push-1-webhook")?.value'), 'https://notify.invalid/offline-hook');
+  await section('global-settings');
+  await waitFor('document.querySelector("#web-listen-port").matches(":enabled")');
+  assert.equal(await run('document.querySelector("#web-listen-port").value'), '24467');
+  await save();
+  await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("设置已保存"))');
+  assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'config/webui.json'), 'utf8')).port, 24467);
+  assert.equal((await savedProfile()).adbPort, oldPort);
+  assert.equal(await run('getComputedStyle(document.querySelector(".address a")).textDecorationLine'), 'none');
+  await run('navigator.clipboard.writeText = async text => { window.copiedAddress = text; }; document.querySelector(".address .copy").click()');
+  await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已复制地址"))');
+  assert.equal(await run('window.copiedAddress'), url);
+  await section('profile-settings');
+  assert.equal(await run('document.querySelector("#adbPort").value'), '6550');
+  await save();
+  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
   assert.equal((await saved()).length, 2);
-  await run('(() => { const input = document.querySelectorAll(".push-channel textarea")[1]; input.value = "{}"; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
-  await click('保存推送设置');
-  await waitFor('document.querySelector(".push-actions .primary").disabled');
+  assert.equal(String((await savedProfile()).adbPort), '6550');
+
+  // Invalid JSON leaves the whole profile unchanged, including other edited fields.
+  await section('push-settings');
+  window.webContents.debugger.attach('1.3');
+  const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value }],
+  });
+  const channel = 'document.querySelectorAll(".push-channel")[1]';
+  const extra = channel + '.querySelector(".extra-content")';
+  const toggleExtra = () => run(channel + '.querySelector(".extra-toggle").click()');
+  await motion('no-preference');
+  await toggleExtra();
+  await waitFor(extra + '?.getAnimations().length > 0');
+  await waitFor(extra + '?.getAnimations().length === 0');
+  await toggleExtra();
+  await waitFor(extra + '?.getAnimations().length > 0');
+  await waitFor('!' + extra);
+  await motion('reduce');
+  await toggleExtra();
+  await waitFor('!!' + extra);
+  assert.equal(await run(extra + '.getAnimations().length'), 0);
+  window.webContents.debugger.detach();
+  await input('.push-channel .extra-content textarea', '{');
+  await section('profile-settings');
+  await input('#adbPort', '6551');
+  await save();
+  await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("有效的 JSON"))');
+  assert.equal((await saved()).length, 2);
+  assert.equal(String((await savedProfile()).adbPort), '6550');
+  await section('push-settings');
+  await input('.push-channel .extra-content textarea', '{}');
+  await save();
+  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
 
   // Native notifications have no credential or proxy controls. Test a disabled
   // draft with the task triggers still off, and preserve it across a reload.
@@ -102,25 +166,31 @@ async function main() {
   assert.equal(deliveries[1].method, 'system');
   assert.equal(deliveries[1].app_id, 'YAB');
   assert.equal((await saved()).length, 2, 'testing a system draft must not save it');
-  await click('保存推送设置');
-  await waitFor('document.querySelector(".push-actions .primary").disabled');
+  await save();
+  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
   assert.deepEqual((await saved())[2], { provider: 'system', enabled: false, params: {}, proxy: '' });
   await window.webContents.reload();
   await waitFor('document.querySelector("#push-provider-2")?.value === "system"');
   assert.equal(await run('document.querySelectorAll(".push-channel")[2].querySelector(".channel-head [role=switch]").getAttribute("aria-checked")'), 'false');
 
+  await section('push-settings');
   const measurements = [];
-  for (const width of [1440, 900]) {
+  for (const width of [1440, 900, 520, 360]) {
     window.setSize(width, 1000);
     await sleep(100);
     const measured = await run(`(() => {
       const card = document.querySelector('.push-settings');
       const rect = card.getBoundingClientRect();
       const controls = [...card.querySelectorAll('input, select, textarea')].filter(item => item.getBoundingClientRect().width);
+      const page = document.querySelector('.settings-page');
+      const nav = document.querySelector('.settings-page [role=tablist]');
       return { width: innerWidth, cardWidth: rect.width, overflow: card.scrollWidth - card.clientWidth,
+        pageOverflow: page.scrollWidth - page.clientWidth,
+        sectionVisible: rect.width > 0 && nav.scrollWidth <= nav.clientWidth,
         controlsContained: controls.every(item => { const bounds = item.getBoundingClientRect(); return bounds.left >= rect.left && bounds.right <= rect.right + 1; }) };
     })()`);
-    assert.ok(measured.overflow <= 1, JSON.stringify(measured));
+    assert.ok(measured.overflow <= 1 && measured.pageOverflow <= 1, JSON.stringify(measured));
+    assert.ok(measured.sectionVisible && measured.cardWidth <= 800, JSON.stringify(measured));
     assert.ok(measured.controlsContained, JSON.stringify(measured));
     measurements.push(measured);
   }
@@ -128,8 +198,8 @@ async function main() {
   await click('移除渠道');
   await click('移除渠道');
   await click('移除渠道');
-  await click('保存推送设置');
-  await waitFor('document.querySelector(".push-actions .primary").disabled');
+  await save();
+  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
   assert.deepEqual(await saved(), []);
   await window.webContents.reload();
   await waitFor('document.querySelector(".push-settings .empty")?.textContent.includes("尚未配置推送渠道")');

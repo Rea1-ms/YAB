@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { callRpc, connected, getDirStores, meta } from '../stores';
+  import { api } from '../api';
+  import { connected, getDirStores, meta } from '../stores';
   import { desktopBackend } from '../backend';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
@@ -16,8 +17,9 @@
 
   const running = $derived($stateStore?.running ?? false);
   const unavailable = $derived(!$connected || !$meta?.ocr_ready || $desktopBackend.recovering);
-  const displayedLog = $derived([...$logStore, ...$desktopBackend.logs]
-    .sort((a, b) => a.t - b.t).slice(-500));
+  const displayedLog = $derived(
+    [...$logStore, ...$desktopBackend.logs].sort((a, b) => a.t - b.t).slice(-500),
+  );
   // State.button 为后端下发的中文（'启动'/'停止'），仅翻译显示
   const buttonLabel = $derived(
     $stateStore?.button ? $t($stateStore.button) : running ? $t('停止') : $t('启动'),
@@ -28,8 +30,8 @@
 
   function toggleRun(): void {
     if (unavailable) return;
-    if (running) void callRpc(`State:${dir}`, 'stop', {});
-    else void callRpc(`State:${dir}`, 'start', {});
+    if (running) void api.tasks.stop(dir);
+    else void api.tasks.start(dir);
   }
 
   async function runTask(): Promise<void> {
@@ -39,9 +41,12 @@
       toast('info', tNow()('请输入任务名'));
       return;
     }
-    const r = await callRpc(`State:${dir}`, 'run_task', { task });
+    const r = await api.tasks.run(dir, task);
     if (r !== undefined) {
-      toast('success', tNow()('已提交任务：{0}').replace('{0}', () => tNow()(task)));
+      toast(
+        'success',
+        tNow()('已提交任务：{0}').replace('{0}', () => tNow()(task)),
+      );
     }
   }
 
@@ -73,7 +78,7 @@
 <div class="page">
   <AssetBar {dir} />
   <div class="card run-card">
-    <button class="big-btn" class:running={running} type="button" onclick={toggleRun} disabled={unavailable}>
+    <button class="big-btn" class:running type="button" onclick={toggleRun} disabled={unavailable}>
       {buttonLabel}
     </button>
     <div class="run-meta">
@@ -82,7 +87,12 @@
         {$t('等待队列：')}
         {#if waiting.length}
           {#each waiting as w, i (i)}
-            <button class="chip" type="button" title={$t('点击填入运行任务')} onclick={() => (taskInput = w)}>
+            <button
+              class="chip"
+              type="button"
+              title={$t('点击填入运行任务')}
+              onclick={() => (taskInput = w)}
+            >
               {$t(w)}
             </button>
           {/each}
@@ -97,13 +107,17 @@
           bind:value={taskInput}
           onkeydown={(e) => e.key === 'Enter' && runTask()}
         />
-        <button class="btn" type="button" onclick={runTask} disabled={unavailable}>{$t('运行任务')}</button>
+        <button class="btn" type="button" onclick={runTask} disabled={unavailable}>
+          {$t('运行任务')}
+        </button>
       </div>
     </div>
   </div>
 
   <div class="card log-card">
-    <div class="log-head">{$t('运行日志')} <span class="dim">{displayedLog.length} {$t('条')}</span></div>
+    <div class="log-head">
+      {$t('运行日志')} <span class="dim">{displayedLog.length} {$t('条')}</span>
+    </div>
     <div class="log-body" bind:this={logEl} onscroll={onScroll}>
       {#each displayedLog as e, i (i)}
         <div class="log-line {lvlClass(e.l)}">

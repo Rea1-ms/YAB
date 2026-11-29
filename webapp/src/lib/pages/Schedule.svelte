@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { callRpc, getDirStores, meta, setEventEnabled } from '../stores';
+  import { api } from '../api';
+  import { getDirStores, meta, setEventEnabled } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import Switch from '../components/Switch.svelte';
+  import Icon from '../components/Icon.svelte';
+  import { collapse } from '../motion';
   import type { EventItem, Hms } from '../types';
 
   let { dir }: { dir: string } = $props();
@@ -20,7 +23,7 @@
   let expanded = $state<string | null>(null);
   let drafts = $state<Record<string, EventDraft>>({});
 
-  const draft = $derived(expanded ? drafts[expanded] : undefined);
+  const scheduleId = $props.id();
   const eventNames = $derived($meta?.event_names ?? {});
 
   function makeDraft(it: EventItem): EventDraft {
@@ -53,27 +56,33 @@
     return Number.isFinite(n) ? Math.max(0, n) : 0;
   }
 
-  async function saveDraft(): Promise<void> {
-    if (!expanded || !draft) return;
-    const fn = expanded;
-    const r = await callRpc(`EventConfig:${dir}`, 'set_event', {
-      func_name: fn,
-      patch: {
-        daily_reset: draft.daily_reset.map((t) => [toInt(t[0]), toInt(t[1]), toInt(t[2])] as Hms),
-        disabled_time_range: draft.disabled_time_range.map(
-          (rg) =>
-            [
-              [toInt(rg[0][0]), toInt(rg[0][1]), toInt(rg[0][2])],
-              [toInt(rg[1][0]), toInt(rg[1][1]), toInt(rg[1][2])],
-            ] as [Hms, Hms],
-        ),
-        pre_task: [...draft.pre_task],
-        post_task: [...draft.post_task],
-      },
+  function closeEditor(fn: string): void {
+    if (expanded !== fn) return;
+    const editor = document.getElementById(scheduleId + '-editor-' + fn);
+    if (editor?.contains(document.activeElement))
+      document.getElementById(scheduleId + '-toggle-' + fn)?.focus();
+    expanded = null;
+  }
+
+  async function saveDraft(fn: string, draft: EventDraft): Promise<void> {
+    const r = await api.schedule.set(dir, fn, {
+      daily_reset: draft.daily_reset.map((t) => [toInt(t[0]), toInt(t[1]), toInt(t[2])] as Hms),
+      disabled_time_range: draft.disabled_time_range.map(
+        (rg) =>
+          [
+            [toInt(rg[0][0]), toInt(rg[0][1]), toInt(rg[0][2])],
+            [toInt(rg[1][0]), toInt(rg[1][1]), toInt(rg[1][2])],
+          ] as [Hms, Hms],
+      ),
+      pre_task: [...draft.pre_task],
+      post_task: [...draft.post_task],
     });
     if (r !== undefined) {
-      toast('success', tNow()('已保存「{0}」').replace('{0}', () => fn));
-      expanded = null;
+      toast(
+        'success',
+        tNow()('已保存「{0}」').replace('{0}', () => fn),
+      );
+      if (drafts[fn] === draft) closeEditor(fn);
     }
   }
 
@@ -84,11 +93,11 @@
   }
 
   function enableAll(enabled: boolean): void {
-    void callRpc(`EventConfig:${dir}`, 'enable_all', { enabled });
+    void api.schedule.enableAll(dir, enabled);
   }
 
   function refreshAll(): void {
-    void callRpc(`EventConfig:${dir}`, 'refresh_all', {});
+    void api.schedule.refreshAll(dir);
   }
 
   function pad(n: number): string {
@@ -107,10 +116,7 @@
       toast('error', tNow()('时间格式无效'));
       return;
     }
-    await callRpc(`EventConfig:${dir}`, 'set_event', {
-      func_name: it.func_name,
-      patch: { next_tick: Math.floor(t0 / 1000) },
-    });
+    await api.schedule.set(dir, it.func_name, { next_tick: Math.floor(t0 / 1000) });
   }
 </script>
 
@@ -119,7 +125,9 @@
     <button class="btn" type="button" onclick={() => enableAll(true)}>{$t('全部启用')}</button>
     <button class="btn" type="button" onclick={() => enableAll(false)}>{$t('全部禁用')}</button>
     <button class="btn" type="button" onclick={refreshAll}>{$t('刷新执行时间')}</button>
-    <span class="dim">{$t('共 {0} 个事件').replace('{0}', () => String($eventStore?.length ?? 0))}</span>
+    <span class="dim">
+      {$t('共 {0} 个事件').replace('{0}', () => String($eventStore?.length ?? 0))}
+    </span>
   </div>
 
   <div class="card table-wrap">
@@ -137,8 +145,17 @@
       </thead>
       <tbody>
         {#each $eventStore ?? [] as it (it.func_name)}
+          {@const draft = drafts[it.func_name]}
+          {@const isOpen = expanded === it.func_name}
+          {@const toggleId = scheduleId + '-toggle-' + it.func_name}
+          {@const editorId = scheduleId + '-editor-' + it.func_name}
           <tr>
-            <td><Switch checked={it.enabled} onchange={(v) => setEventEnabled(dir, it.func_name, v)} /></td>
+            <td>
+              <Switch
+                checked={it.enabled}
+                onchange={(v) => setEventEnabled(dir, it.func_name, v)}
+              />
+            </td>
             <td>{$t(it.event_name || it.func_name)}</td>
             <td class="mono fn">{it.func_name}</td>
             <td>
@@ -152,81 +169,199 @@
             <td>{it.priority}</td>
             <td>{it.interval}</td>
             <td>
-              <button class="mini" type="button" onclick={() => toggleRow(it.func_name, it)}>
-                {expanded === it.func_name ? $t('收起') : $t('展开编辑')}
+              <button
+                id={toggleId}
+                class="mini editor-toggle"
+                type="button"
+                aria-expanded={isOpen}
+                aria-controls={isOpen ? editorId : undefined}
+                onclick={() => toggleRow(it.func_name, it)}
+              >
+                <span class="chevron" class:open={isOpen}><Icon name="chevron" size={13} /></span>
+                {isOpen ? $t('收起') : $t('展开编辑')}
               </button>
             </td>
           </tr>
-          {#if expanded === it.func_name && draft}
+          {#if isOpen && draft}
             <tr>
               <td colspan="7" class="editor-cell">
-                <div class="editor">
-                  <div>
-                    <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
-                    {#each draft.daily_reset as tm, i (i)}
-                      <div class="hms-row">
-                        <input class="input" type="number" min="0" max="23" value={tm[0]} oninput={(e) => (tm[0] = toInt(e.currentTarget.value))} /> {$t('时')}
-                        <input class="input" type="number" min="0" max="59" value={tm[1]} oninput={(e) => (tm[1] = toInt(e.currentTarget.value))} /> {$t('分')}
-                        <input class="input" type="number" min="0" max="59" value={tm[2]} oninput={(e) => (tm[2] = toInt(e.currentTarget.value))} /> {$t('秒')}
-                        <button class="mini" type="button" onclick={() => draft.daily_reset.splice(i, 1)}>{$t('删除')}</button>
-                      </div>
-                    {/each}
-                    <button class="mini" type="button" onclick={() => draft.daily_reset.push([0, 0, 0])}>
-                      {$t('添加时间点')}
-                    </button>
-                  </div>
-
-                  <div>
-                    <div class="sec-title">{$t('禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）')}</div>
-                    {#each draft.disabled_time_range as rg, i (i)}
-                      <div class="range-row">
-                        <input class="input" type="number" min="0" max="23" value={rg[0][0]} oninput={(e) => (rg[0][0] = toInt(e.currentTarget.value))} /> {$t('时')}
-                        <input class="input" type="number" min="0" max="59" value={rg[0][1]} oninput={(e) => (rg[0][1] = toInt(e.currentTarget.value))} /> {$t('分')}
-                        <input class="input" type="number" min="0" max="59" value={rg[0][2]} oninput={(e) => (rg[0][2] = toInt(e.currentTarget.value))} /> {$t('秒')}
-                        <span class="dim">—</span>
-                        <input class="input" type="number" min="0" max="23" value={rg[1][0]} oninput={(e) => (rg[1][0] = toInt(e.currentTarget.value))} /> {$t('时')}
-                        <input class="input" type="number" min="0" max="59" value={rg[1][1]} oninput={(e) => (rg[1][1] = toInt(e.currentTarget.value))} /> {$t('分')}
-                        <input class="input" type="number" min="0" max="59" value={rg[1][2]} oninput={(e) => (rg[1][2] = toInt(e.currentTarget.value))} /> {$t('秒')}
-                        <button class="mini" type="button" onclick={() => draft.disabled_time_range.splice(i, 1)}>{$t('删除')}</button>
-                      </div>
-                    {/each}
-                    <button class="mini" type="button" onclick={() => draft.disabled_time_range.push([[0, 0, 0], [0, 0, 0]])}>
-                      {$t('添加时段')}
-                    </button>
-                  </div>
-
-                  <div class="task-cols">
-                    <div class="task-col">
-                      <div class="sec-title">{$t('前置任务 pre_task')}</div>
-                      {#each Object.entries(eventNames) as [fn, name] (fn)}
-                        <label class="check">
+                <div id={editorId} class="editor-motion" transition:collapse>
+                  <div class="editor">
+                    <div>
+                      <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
+                      {#each draft.daily_reset as tm, i (i)}
+                        <div class="hms-row">
                           <input
-                            type="checkbox"
-                            checked={draft.pre_task.includes(fn)}
-                            onchange={(e) => toggleIn(draft.pre_task, fn, e.currentTarget.checked)}
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="23"
+                            value={tm[0]}
+                            oninput={(e) => (tm[0] = toInt(e.currentTarget.value))}
                           />
-                          {$t(name || fn)} <span class="mono fnname">{fn}</span>
-                        </label>
-                      {/each}
-                    </div>
-                    <div class="task-col">
-                      <div class="sec-title">{$t('后续任务 post_task')}</div>
-                      {#each Object.entries(eventNames) as [fn, name] (fn)}
-                        <label class="check">
+                          {$t('时')}
                           <input
-                            type="checkbox"
-                            checked={draft.post_task.includes(fn)}
-                            onchange={(e) => toggleIn(draft.post_task, fn, e.currentTarget.checked)}
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={tm[1]}
+                            oninput={(e) => (tm[1] = toInt(e.currentTarget.value))}
                           />
-                          {$t(name || fn)} <span class="mono fnname">{fn}</span>
-                        </label>
+                          {$t('分')}
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={tm[2]}
+                            oninput={(e) => (tm[2] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('秒')}
+                          <button
+                            class="mini"
+                            type="button"
+                            onclick={() => draft.daily_reset.splice(i, 1)}
+                          >
+                            {$t('删除')}
+                          </button>
+                        </div>
                       {/each}
+                      <button
+                        class="mini"
+                        type="button"
+                        onclick={() => draft.daily_reset.push([0, 0, 0])}
+                      >
+                        {$t('添加时间点')}
+                      </button>
                     </div>
-                  </div>
 
-                  <div class="editor-foot">
-                    <button class="btn primary" type="button" onclick={saveDraft}>{$t('保存')}</button>
-                    <button class="btn" type="button" onclick={() => (expanded = null)}>{$t('取消')}</button>
+                    <div>
+                      <div class="sec-title">
+                        {$t('禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）')}
+                      </div>
+                      {#each draft.disabled_time_range as rg, i (i)}
+                        <div class="range-row">
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="23"
+                            value={rg[0][0]}
+                            oninput={(e) => (rg[0][0] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('时')}
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={rg[0][1]}
+                            oninput={(e) => (rg[0][1] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('分')}
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={rg[0][2]}
+                            oninput={(e) => (rg[0][2] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('秒')}
+                          <span class="dim">—</span>
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="23"
+                            value={rg[1][0]}
+                            oninput={(e) => (rg[1][0] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('时')}
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={rg[1][1]}
+                            oninput={(e) => (rg[1][1] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('分')}
+                          <input
+                            class="input"
+                            type="number"
+                            min="0"
+                            max="59"
+                            value={rg[1][2]}
+                            oninput={(e) => (rg[1][2] = toInt(e.currentTarget.value))}
+                          />
+                          {$t('秒')}
+                          <button
+                            class="mini"
+                            type="button"
+                            onclick={() => draft.disabled_time_range.splice(i, 1)}
+                          >
+                            {$t('删除')}
+                          </button>
+                        </div>
+                      {/each}
+                      <button
+                        class="mini"
+                        type="button"
+                        onclick={() =>
+                          draft.disabled_time_range.push([
+                            [0, 0, 0],
+                            [0, 0, 0],
+                          ])}
+                      >
+                        {$t('添加时段')}
+                      </button>
+                    </div>
+
+                    <div class="task-cols">
+                      <div class="task-col">
+                        <div class="sec-title">{$t('前置任务 pre_task')}</div>
+                        {#each Object.entries(eventNames) as [fn, name] (fn)}
+                          <label class="check">
+                            <input
+                              type="checkbox"
+                              checked={draft.pre_task.includes(fn)}
+                              onchange={(e) =>
+                                toggleIn(draft.pre_task, fn, e.currentTarget.checked)}
+                            />
+                            {$t(name || fn)} <span class="mono fnname">{fn}</span>
+                          </label>
+                        {/each}
+                      </div>
+                      <div class="task-col">
+                        <div class="sec-title">{$t('后续任务 post_task')}</div>
+                        {#each Object.entries(eventNames) as [fn, name] (fn)}
+                          <label class="check">
+                            <input
+                              type="checkbox"
+                              checked={draft.post_task.includes(fn)}
+                              onchange={(e) =>
+                                toggleIn(draft.post_task, fn, e.currentTarget.checked)}
+                            />
+                            {$t(name || fn)} <span class="mono fnname">{fn}</span>
+                          </label>
+                        {/each}
+                      </div>
+                    </div>
+
+                    <div class="editor-foot">
+                      <button
+                        class="btn primary"
+                        type="button"
+                        onclick={() => saveDraft(it.func_name, draft)}
+                      >
+                        {$t('保存')}
+                      </button>
+                      <button class="btn" type="button" onclick={() => closeEditor(it.func_name)}>
+                        {$t('取消')}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </td>
@@ -269,11 +404,20 @@
   .dt {
     width: 210px;
   }
+  .editor-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
   .editor-cell {
-    background: var(--panel2);
+    padding: 0;
+    border-bottom: 0;
   }
   .editor {
-    padding: 6px 4px;
+    background: var(--panel2);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -299,14 +443,18 @@
     padding: 4px 6px;
   }
   .task-cols {
-    display: flex;
-    gap: 40px;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
   }
   .task-col {
     max-height: 220px;
     overflow: auto;
-    min-width: 280px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel);
   }
   .check {
     display: flex;

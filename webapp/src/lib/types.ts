@@ -216,6 +216,17 @@ export interface HelpLangEntry {
   files: string[];
 }
 
+interface Listener {
+  host: string;
+  port: number;
+}
+
+export interface WebSettings {
+  saved: Listener;
+  active: Listener | null;
+  port_override: boolean;
+}
+
 export type ServerMsg = ServerData | RpcReply | ServerError;
 
 export interface SubMsg {

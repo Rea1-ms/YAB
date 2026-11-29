@@ -5,11 +5,15 @@
     value,
     onSave,
     max,
+    id,
+    descriptionId,
   }: {
     value: unknown;
     /** 保存回调：收到的是输入框原始字符串 */
     onSave: (raw: string) => void;
     max?: number;
+    id?: string;
+    descriptionId?: string;
   } = $props();
 
   let draft = $state('');
@@ -36,7 +40,9 @@
 </script>
 
 <input
-  class="input num"
+  class="input"
+  {id}
+  aria-describedby={descriptionId}
   type="number"
   {max}
   step="any"
@@ -49,9 +55,3 @@
   }}
   onkeydown={onKeydown}
 />
-
-<style>
-  .num {
-    width: 120px;
-  }
-</style>

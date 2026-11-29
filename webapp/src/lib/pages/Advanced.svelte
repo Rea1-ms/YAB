@@ -18,9 +18,7 @@
     Object.entries($argsStore ?? {}).filter(([key]) => key !== 'bannerVisibility'),
   );
   const entries = $derived(
-    configurableEntries.filter(([k]) =>
-      k.toLowerCase().includes(filter.trim().toLowerCase()),
-    ),
+    configurableEntries.filter(([k]) => k.toLowerCase().includes(filter.trim().toLowerCase())),
   );
 
   function kindOf(v: unknown): string {
@@ -45,19 +43,24 @@
     try {
       parsed = JSON.parse(raw);
     } catch {
-      toast('error', tNow()('{0}：JSON 解析失败').replace('{0}', () => k));
+      toast(
+        'error',
+        tNow()('{0}：JSON 解析失败').replace('{0}', () => k),
+      );
       return;
     }
     if (await setConfigValue(dir, k, parsed)) {
-      const { [k]: _drop, ...rest } = jsonDrafts;
-      jsonDrafts = rest;
+      delete jsonDrafts[k];
     }
   }
 
   async function saveNum(k: string, raw: string): Promise<void> {
     const n = Number(raw);
     if (Number.isNaN(n)) {
-      toast('error', tNow()('{0}：不是有效数字').replace('{0}', () => k));
+      toast(
+        'error',
+        tNow()('{0}：不是有效数字').replace('{0}', () => k),
+      );
       return;
     }
     await setConfigValue(dir, k, n);
@@ -105,8 +108,7 @@
                 class="input"
                 rows="3"
                 value={jsonDraft(k, v)}
-                oninput={(e) => onJsonInput(k, e.currentTarget.value)}
-              ></textarea>
+                oninput={(e) => onJsonInput(k, e.currentTarget.value)}></textarea>
               <button class="btn" type="button" onclick={() => applyJson(k)}>{$t('应用')}</button>
             </div>
           {/if}

@@ -37,9 +37,8 @@
   });
 
   // —— 添加行 ——
-  // normal 来自面板 schema，挂载后不变，仅取初始值
-  // svelte-ignore state_referenced_locally
   const REGIONS = Array.from({ length: 30 }, (_, i) => String(i + 1));
+  // normal 来自面板 schema，挂载后不变，仅取初始值
   // svelte-ignore state_referenced_locally
   const STAGES = Array.from({ length: normal ? 5 : 3 }, (_, i) => String(i + 1));
   // svelte-ignore state_referenced_locally
@@ -108,7 +107,9 @@
     {#each tokens as token, i (token + i)}
       <span class="chip static">
         {token}
-        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>×</button>
+        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>
+          ×
+        </button>
       </span>
     {/each}
     {#if tokens.length === 0}
@@ -117,20 +118,25 @@
   </div>
 
   <div class="add-row">
-    <select class="input" bind:value={addRegion}>
+    <select class="input" aria-label={$t('区域')} bind:value={addRegion}>
       {#each REGIONS as r (r)}<option value={r}>{r}</option>{/each}
     </select>
     <span class="dim">-</span>
-    <select class="input" bind:value={addStage}>
+    <select class="input" aria-label={$t('关卡')} bind:value={addStage}>
       {#each STAGES as s (s)}<option value={s}>{s}</option>{/each}
     </select>
     <span class="dim">-</span>
-    <select class="input" bind:value={addTimes}>
+    <select class="input" aria-label={$t('次数')} bind:value={addTimes}>
       {#each TIMES as t (t)}<option value={t}>{t}</option>{/each}
     </select>
     <button class="btn" type="button" onclick={() => void addEntry()}>{$t('添加')}</button>
     {#if studentStages.length > 0}
-      <select class="input" bind:value={addStudent} onchange={() => void addStudentStages()}>
+      <select
+        class="input student"
+        aria-label={$t('按学生添加…')}
+        bind:value={addStudent}
+        onchange={() => void addStudentStages()}
+      >
         <option value="" disabled>{$t('按学生添加…')}</option>
         {#each studentStages as s (s.student)}
           <option value={s.student}>{$t(s.student)}</option>
@@ -185,10 +191,14 @@
     flex-wrap: wrap;
   }
   .add-row .input {
-    width: auto;
+    min-width: 48px;
+    min-height: 30px;
     padding: 4px 8px;
   }
+  .add-row .student {
+    min-width: 0;
+  }
   .text {
-    max-width: 420px;
+    width: 100%;
   }
 </style>

@@ -1,7 +1,7 @@
 <script lang="ts">
   /** 主页资产条：挂载时每 2s 轮询 Assets:<dir>.get（卸载自动停止） */
   import { getDirStores } from '../stores';
-  import { ws } from '../ws';
+  import { api } from '../api';
   import { t } from '../i18n';
   import type { AssetCount, AssetsData } from '../types';
 
@@ -15,7 +15,7 @@
 
   async function refresh(): Promise<void> {
     try {
-      data = await ws.rpc<AssetsData>(`Assets:${dir}`, 'get', {});
+      data = await api.assets.get(dir);
     } catch {
       // 断线时静默保留上次数据，重连后下轮恢复
     }
@@ -48,7 +48,9 @@
     return typeof m === 'number' && m > 0 ? String(m) : $t('未知');
   }
 
-  const apText = $derived((countOf(data?.ap) ?? -1) <= 0 ? $t('未知') : `${countText(data?.ap)}/${maxText(data?.ap)}`);
+  const apText = $derived(
+    (countOf(data?.ap) ?? -1) <= 0 ? $t('未知') : `${countText(data?.ap)}/${maxText(data?.ap)}`,
+  );
 
   function timeText(a: AssetCount | null | undefined): string {
     const t0 = a?.time;
@@ -76,10 +78,18 @@
       { label: $t('体力'), value: apText, time: timeText(d?.ap) },
       { label: $t('信用点'), value: countText(d?.creditpoints), time: timeText(d?.creditpoints) },
       { label: $t('青辉石'), value: countText(d?.pyroxene), time: timeText(d?.pyroxene) },
-      { label: $t('竞技币'), value: countText(d?.tactical_challenge_coin), time: timeText(d?.tactical_challenge_coin) },
+      {
+        label: $t('竞技币'),
+        value: countText(d?.tactical_challenge_coin),
+        time: timeText(d?.tactical_challenge_coin),
+      },
       { label: $t('悬赏币'), value: countText(d?.bounty_coin), time: timeText(d?.bounty_coin) },
       { label: $t('制造石'), value: keystoneText(d?.Keystone), title: 'Keystone' },
-      { label: $t('制造石碎片'), value: keystoneText(d?.['Keystone-Piece']), title: 'Keystone-Piece' },
+      {
+        label: $t('制造石碎片'),
+        value: keystoneText(d?.['Keystone-Piece']),
+        title: 'Keystone-Piece',
+      },
     ];
     if (isJp) {
       list.push({
