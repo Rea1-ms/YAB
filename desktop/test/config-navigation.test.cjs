@@ -68,13 +68,13 @@ async function checkNavigation() {
     }
 
     await open();
-    await until('location.hash === "#/account/home" && !!document.querySelector(".big-btn")');
+    await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await open('#/second/home');
-    await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".big-btn")?.textContent.trim() === "停止"');
+    await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
     const before = await profileFiles();
     for (const page of ['home', 'schedule', 'config', 'settings', 'advanced']) {
       await click('.global-nav a[href="#/update"]');
-      await until('location.hash === "#/update" && !document.querySelector(".big-btn")');
+      await until('location.hash === "#/update" && !document.querySelector(".run-toggle")');
       assert.equal(await run('document.querySelector(".cfg-block select").value'), 'second');
       assert.equal(await run('document.querySelector(".cfg-btns")'), null);
       await click('.cfg-toggle');
@@ -216,12 +216,12 @@ async function checkNavigation() {
     await key('ArrowUp', 38);
     await key('Enter', 13);
     window.webContents.debugger.detach();
-    await until('location.hash === "#/account/home" && !!document.querySelector(".big-btn")');
+    await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await click('.global-nav a[href="#/update"]');
     await until('location.hash === "#/update"');
     assert.equal(await run('document.querySelector(".cfg-block select").value'), 'account');
     await selectProfile('second');
-    await until('location.hash === "#/second/home" && !!document.querySelector(".big-btn")');
+    await until('location.hash === "#/second/home" && !!document.querySelector(".run-toggle")');
 
     await open();
     await until('location.hash === "#/second/home" && document.querySelector(".cfg-block select")?.value === "second"');

@@ -1,146 +1,168 @@
 <script lang="ts">
-  /** 主页资产条：挂载时每 2s 轮询 Assets:<dir>.get（卸载自动停止） */
-  import { getDirStores } from '../stores';
   import { api } from '../api';
-  import { t } from '../i18n';
+  import { locale, t } from '../i18n';
+  import { getDirStores } from '../stores';
   import type { AssetCount, AssetsData } from '../types';
 
   let { dir }: { dir: string } = $props();
-  // dir 由外层 {#key dir} 保证变化时重挂载；复用目录 store 读取 server 判断 JP
+  // 由外层按配置目录重新挂载。
   // svelte-ignore state_referenced_locally
   const { args } = getDirStores(dir);
 
   let data = $state<AssetsData | null>(null);
-  let now = $state(Math.floor(Date.now() / 1000));
+  let now = $state(Date.now() / 1000);
+  const isJp = $derived(String($args?.server ?? '').includes('日服'));
+  const language = $derived($locale.replace('_', '-'));
+  const numberFormat = $derived(new Intl.NumberFormat(language));
+  const ageFormat = $derived(new Intl.RelativeTimeFormat(language));
+  const timestampFormat = $derived(
+    new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
+  );
 
   async function refresh(): Promise<void> {
     try {
       data = await api.assets.get(dir);
     } catch {
-      // 断线时静默保留上次数据，重连后下轮恢复
+      // 断线时保留上次读数，重连后继续刷新。
     }
   }
 
   $effect(() => {
     void refresh();
     const timer = setInterval(() => {
-      now = Math.floor(Date.now() / 1000);
+      now = Date.now() / 1000;
       void refresh();
     }, 2000);
     return () => clearInterval(timer);
   });
 
-  // 日服配置额外显示 _pass（Meta 无 server 信息，读 config.server）
-  const isJp = $derived(String($args?.server ?? '').includes('日服'));
-
-  function countOf(a: AssetCount | null | undefined): number | null {
-    const c = a?.count;
-    return typeof c === 'number' && Number.isFinite(c) ? c : null;
+  function formatValue(value: number | null | undefined): string | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+      ? numberFormat.format(value)
+      : undefined;
   }
 
-  function countText(a: AssetCount | null | undefined): string {
-    const c = countOf(a);
-    return c === null || c <= 0 ? $t('未知') : String(c);
+  function formatAge(time: number): string {
+    const minutes = Math.max(0, Math.floor((now - time) / 60));
+    if (minutes < 1) return $t('刚刚');
+    if (minutes < 60) return ageFormat.format(-minutes, 'minute');
+    const hours = Math.floor(minutes / 60);
+    return hours < 24
+      ? ageFormat.format(-hours, 'hour')
+      : ageFormat.format(-Math.floor(hours / 24), 'day');
   }
-
-  function maxText(a: AssetCount | null | undefined): string {
-    const m = a?.max;
-    return typeof m === 'number' && m > 0 ? String(m) : $t('未知');
-  }
-
-  const apText = $derived(
-    (countOf(data?.ap) ?? -1) <= 0 ? $t('未知') : `${countText(data?.ap)}/${maxText(data?.ap)}`,
-  );
-
-  function timeText(a: AssetCount | null | undefined): string {
-    const t0 = a?.time;
-    if (typeof t0 !== 'number' || t0 <= 0) return '-';
-    const mins = Math.max(0, Math.floor((now - t0) / 60));
-    return $t('{0}分钟前').replace('{0}', () => String(mins));
-  }
-
-  function keystoneText(v: number | null | undefined): string {
-    return typeof v === 'number' && v > 0 ? String(v) : $t('未知');
-  }
-
-  const passLevel = $derived(data?._pass?.level);
 
   interface Cell {
     label: string;
-    value: string;
-    time?: string;
-    title?: string;
+    value?: string;
+    time?: number;
+  }
+
+  function counter(label: string, asset?: AssetCount | null, withLimit = false): Cell {
+    let value = formatValue(asset?.count);
+    if (value && withLimit) value += ' / ' + (formatValue(asset?.max) ?? $t('未知'));
+    return { label, value, time: asset?.time };
   }
 
   const cells = $derived.by<Cell[]>(() => {
-    const d = data;
     const list: Cell[] = [
-      { label: $t('体力'), value: apText, time: timeText(d?.ap) },
-      { label: $t('信用点'), value: countText(d?.creditpoints), time: timeText(d?.creditpoints) },
-      { label: $t('青辉石'), value: countText(d?.pyroxene), time: timeText(d?.pyroxene) },
-      {
-        label: $t('竞技币'),
-        value: countText(d?.tactical_challenge_coin),
-        time: timeText(d?.tactical_challenge_coin),
-      },
-      { label: $t('悬赏币'), value: countText(d?.bounty_coin), time: timeText(d?.bounty_coin) },
-      { label: $t('制造石'), value: keystoneText(d?.Keystone), title: 'Keystone' },
-      {
-        label: $t('制造石碎片'),
-        value: keystoneText(d?.['Keystone-Piece']),
-        title: 'Keystone-Piece',
-      },
+      counter('体力', data?.ap, true),
+      counter('信用点', data?.creditpoints),
+      counter('青辉石', data?.pyroxene),
+      counter('竞技币', data?.tactical_challenge_coin),
+      counter('悬赏币', data?.bounty_coin),
+      { label: '制造石', value: formatValue(data?.Keystone) },
+      { label: '制造石碎片', value: formatValue(data?.['Keystone-Piece']) },
     ];
     if (isJp) {
-      list.push({
-        label: 'Pass',
-        value: typeof passLevel === 'number' && passLevel > 0 ? `Lv.${passLevel}` : $t('未知'),
-      });
+      const level = formatValue(data?._pass?.level);
+      list.push({ label: 'Pass', value: level && 'Lv.' + level });
     }
     return list;
   });
 </script>
 
-<div class="bar card">
-  {#each cells as c (c.label)}
-    <div class="cell" title={c.title}>
-      <span class="lab">{c.label}</span>
-      <span class="val">{c.value}</span>
-      {#if c.time}
-        <span class="time">{c.time}</span>
+<dl class="assets card" class:with-pass={isJp} aria-label={$t('资源')}>
+  {#each cells as { label, value, time } (label)}
+    {@const knownTime = value && typeof time === 'number' && Number.isFinite(time) && time > 0}
+    <div class="asset" title={knownTime ? timestampFormat.format(time * 1000) : undefined}>
+      <dt>{$t(label)}</dt>
+      <dd class:unknown={!value}>{value ?? $t('未知')}</dd>
+      {#if knownTime}
+        <dd class="asset-age">{formatAge(time)}</dd>
       {/if}
     </div>
   {/each}
-</div>
+</dl>
 
 <style>
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 26px;
-    padding: 10px 18px;
-    align-items: center;
+  .assets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     flex: none;
+    margin: 0;
+    padding: 5px;
+    gap: 4px;
   }
-  .cell {
-    display: flex;
-    align-items: baseline;
-    gap: 7px;
+  @container (width < 320px) {
+    .assets:not(.with-pass) .asset:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+  @container (320px <= width < 360px) {
+    .assets {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .asset {
+      grid-column: span 2;
+    }
+    .assets:not(.with-pass) .asset:nth-child(n + 4),
+    .assets.with-pass .asset:nth-child(n + 7) {
+      grid-column: span 3;
+    }
+  }
+  @container (min-width: 360px) {
+    .assets {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  @container (min-width: 790px) {
+    .assets:not(.with-pass) {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+  }
+  @container (min-width: 880px) {
+    .assets.with-pass {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+  }
+  .asset {
     min-width: 0;
+    padding: 9px 8px;
+    border-radius: 5px;
+    background: var(--panel2);
+    overflow-wrap: anywhere;
   }
-  .lab {
+  dt {
     color: var(--muted);
     font-size: 12px;
-    flex: none;
+    line-height: 1.2;
   }
-  .val {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-size: 13.5px;
-    font-weight: 600;
+  dd {
+    margin: 4px 0 0;
+    color: var(--text);
+    font-size: clamp(13px, 1.8cqw, 17px);
+    font-weight: 650;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
   }
-  .time {
-    color: var(--faint);
+  dd.unknown {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  dd.asset-age {
+    color: var(--muted);
     font-size: 11px;
+    font-weight: 400;
   }
 </style>

@@ -90,13 +90,14 @@
 
 <style>
   .sidebar {
+    --nav-inline-padding: 12px;
     width: 232px;
     flex: none;
     background: var(--panel);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 14px 12px 22px;
+    padding: 14px 12px 32px;
     gap: 14px;
     overflow: auto;
   }
@@ -134,7 +135,7 @@
     gap: 10px;
     color: var(--muted);
     text-decoration: none;
-    padding: 8px 12px;
+    padding: 8px var(--nav-inline-padding);
     border-radius: 7px;
     font-size: 14px;
     border: 1px solid transparent;
@@ -165,6 +166,7 @@
   }
   .st {
     display: flex;
+    padding-inline-start: calc(var(--nav-inline-padding) + 1px);
     align-items: center;
     gap: 8px;
   }
@@ -180,13 +182,14 @@
   }
   @media (max-width: 620px) {
     .sidebar {
+      --nav-inline-padding: 9px;
       width: 100%;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: center;
       gap: 8px 12px;
       overflow: visible;
-      padding: 10px 12px 12px;
+      padding: 10px 12px 20px;
       border-right: 0;
       border-bottom: 1px solid var(--border);
     }
@@ -204,7 +207,7 @@
       gap: 3px;
     }
     .nav a {
-      padding: 7px 9px;
+      padding: 7px var(--nav-inline-padding);
     }
     .nav a span {
       display: none;
@@ -221,6 +224,9 @@
       flex-direction: row;
       align-items: center;
       gap: 12px;
+    }
+    .st + .st {
+      padding-inline-start: 0;
     }
     .lang-select {
       width: auto;

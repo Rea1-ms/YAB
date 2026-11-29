@@ -13,6 +13,10 @@
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     copy: 'M8 8h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2zm0 8H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3',
     chevron: 'm9 5 7 7-7 7',
+    play: 'M8 5v14l11-7z',
+    stop: 'M6 6h12v12H6z',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7',
+    follow: 'M12 4v12m-5-5 5 5 5-5M5 20h14',
   };
 
   let { name, size = 16 }: { name: keyof typeof paths; size?: number } = $props();
