@@ -1,6 +1,6 @@
 [project]
 name = "yab"
-version = "0.0.2"
+version = "0.0.3"
 description = "用于实现蔚蓝档案自动化"
 authors = [{ name = "pur1fying", email = "2274916027@qq.com" }]
 dependencies = [
