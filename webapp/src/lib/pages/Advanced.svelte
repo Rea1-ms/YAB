@@ -79,8 +79,8 @@
     <div class="adv-tools">
       <input
         class="input"
-        aria-label={$t('按键名过滤…')}
-        placeholder={$t('按键名过滤…')}
+        aria-label={$t('搜索键名')}
+        placeholder={$t('搜索键名…')}
         bind:value={filter}
       />
       <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>

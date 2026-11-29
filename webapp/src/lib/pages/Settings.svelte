@@ -40,26 +40,25 @@
     hint?: string;
   }
 
+  const deviceAddress: FieldDef = {
+    key: 'adbIP',
+    label: '设备地址或序列号',
+    kind: 'text',
+    hint: '网络设备填写地址；已连接的真机也可以填写序列号，并将端口留空。',
+  };
+  const devicePort: FieldDef = {
+    key: 'adbPort',
+    label: '设备端口',
+    kind: 'text',
+    placeholder: '5555',
+  };
+
   const SECTIONS: Section[] = [
     {
       title: '游戏服务器与设备',
       adb: true,
       hint: '游戏服务器决定使用哪个版本的游戏，与设备类型无关。可以连接真机、模拟器或 redroid（容器安卓设备）。',
-      fields: [
-        { key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' },
-        {
-          key: 'adbIP',
-          label: '设备地址或序列号',
-          kind: 'text',
-          hint: '网络设备填写地址；已连接的真机也可以填写序列号，并将端口留空。',
-        },
-        {
-          key: 'adbPort',
-          label: '设备端口',
-          kind: 'text',
-          placeholder: '通常为 5555，以设备实际配置为准',
-        },
-      ],
+      fields: [{ key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' }],
     },
     {
       title: '脚本相关',
@@ -215,49 +214,15 @@
   {#each SECTIONS as sec, index (sec.title)}
     <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
       {#each sec.fields as f (f.key)}
-        {@const descriptionId = f.hint ? formId + '-' + f.key + '-help' : undefined}
-        {#if f.kind === 'switch'}
-          <div class="form-field switch-field">
-            <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
-            <Switch
-              id={f.key}
-              label={f.label}
-              checked={Boolean(args[f.key])}
-              onchange={(v) => void updateField(f.key, v)}
-            />
-          </div>
-        {:else}
-          <div class="form-field">
-            <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
-            <div class="form-field-control">
-              {#if f.kind === 'select'}
-                <select
-                  id={f.key}
-                  class="input"
-                  aria-describedby={descriptionId}
-                  value={String(args[f.key] ?? '')}
-                  onchange={(event) => void updateField(f.key, event.currentTarget.value)}
-                >
-                  <option value="" disabled>{$t('请选择')}</option>
-                  {#each optEntries(f, $meta) as [value, label] (value)}
-                    <option {value}>{$t(label)}</option>
-                  {/each}
-                </select>
-              {:else}
-                <TextField
-                  id={f.key}
-                  {descriptionId}
-                  value={args[f.key]}
-                  onSave={(raw) => updateField(f.key, raw)}
-                  placeholder={f.placeholder ? $t(f.placeholder) : undefined}
-                />
-              {/if}
-              {#if f.hint}<p id={descriptionId} class="hint">{$t(f.hint)}</p>{/if}
-            </div>
-          </div>
-        {/if}
+        {@render deviceField(f)}
       {/each}
       {#if sec.adb}
+        <div class="device-address-layout">
+          <div class="device-address">
+            {@render deviceField(deviceAddress)}
+            {@render deviceField(devicePort)}
+          </div>
+        </div>
         <div class="adb-tools">
           <button
             class="btn primary"
@@ -288,7 +253,62 @@
   {/each}
 {/snippet}
 
+{#snippet deviceField(field: FieldDef)}
+  {@const descriptionId = field.hint ? formId + '-' + field.key + '-help' : undefined}
+  <div class="form-field" class:switch-field={field.kind === 'switch'}>
+    <label class="form-field-label" for={field.key}>{$t(field.label)}</label>
+    {#if field.kind === 'switch'}
+      <Switch
+        id={field.key}
+        label={field.label}
+        checked={Boolean(args[field.key])}
+        onchange={(value) => void updateField(field.key, value)}
+      />
+    {:else}
+      <div class="form-field-control">
+        {#if field.kind === 'select'}
+          <select
+            id={field.key}
+            class="input"
+            aria-describedby={descriptionId}
+            value={String(args[field.key] ?? '')}
+            onchange={(event) => void updateField(field.key, event.currentTarget.value)}
+          >
+            <option value="" disabled>{$t('请选择')}</option>
+            {#each optEntries(field, $meta) as [value, label] (value)}
+              <option {value}>{$t(label)}</option>
+            {/each}
+          </select>
+        {:else}
+          <TextField
+            id={field.key}
+            {descriptionId}
+            value={args[field.key]}
+            onSave={(value) => updateField(field.key, value)}
+            placeholder={field.placeholder ? $t(field.placeholder) : undefined}
+          />
+        {/if}
+        {#if field.hint}<p id={descriptionId} class="hint">{$t(field.hint)}</p>{/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <style>
+  .device-address-layout {
+    container-type: inline-size;
+  }
+  .device-address {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(96px, 1fr);
+    align-items: start;
+    gap: 0 12px;
+  }
+  @container (max-width: 320px) {
+    .device-address {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .adb-tools {
     display: flex;
     gap: 8px;

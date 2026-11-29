@@ -123,12 +123,15 @@ async function checkNavigation() {
     assert.deepEqual(await profileFiles(), before, 'Navigation must not rewrite profile files');
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
+    assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
 
     await motion('reduce');
     await click('.nav a[href="#/second/schedule"]');
     await until('document.querySelectorAll(".editor-toggle").length > 1');
     assert.equal(await run('getComputedStyle(document.querySelector(".schedule-page .page-layout")).animationName'), 'none');
     assert.equal(await run('document.querySelector(".schedule-page .page-layout").offsetWidth'), advancedWidth);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#schedule-daily th"), cell => cell.textContent.trim())'),
+      ['启用', '事件名', '下次执行', '优先级', '间隔（秒）', '']);
     assert.equal(await run(`(() => {
       const table = document.querySelector('#schedule-daily .table-wrap');
       return table.scrollWidth <= table.clientWidth;
@@ -164,6 +167,7 @@ async function checkNavigation() {
     await motion('reduce');
     await click('.editor-toggle');
     await until('!!document.querySelector(".editor-motion")');
+    assert.equal(await run('document.querySelector(".editor-cell").colSpan'), 6);
     assert.equal(await run('document.querySelector(".editor-motion").getAnimations().length'), 0);
     await click('.editor-toggle');
     await until('!document.querySelector(".editor-motion")');
@@ -234,6 +238,13 @@ async function checkNavigation() {
     await click('.nav a[href="#/second/config"]');
     await until('document.querySelector("#config-daily")?.offsetWidth > 0');
     assert.equal(await run('document.querySelector(".config-page .page-layout").offsetWidth'), advancedWidth);
+    assert.equal(await run(`(() => {
+      const field = document.querySelector('#config-daily .short-number-field');
+      const input = field.querySelector('input').getBoundingClientRect();
+      return field.closest('.group').querySelector('h3').textContent === '通用设置'
+        && input.width >= 96 && input.width <= 120
+        && input.left > field.querySelector('label').getBoundingClientRect().right;
+    })()`), true, 'short numbers align with the trailing switches');
     const collapsedPanel = '#config-daily .acc:nth-child(2)';
     assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
     await click(collapsedPanel + ' .head');
@@ -390,6 +401,14 @@ async function checkNavigation() {
     await click('.nav a[href="#/account/settings"]');
     await until('!!document.querySelector(".settings-page")');
     assert.equal(await run('document.querySelector(".settings-page .page-layout").offsetWidth'), advancedWidth);
+    const deviceFieldPosition = `(() => {
+      const address = document.querySelector('#adbIP').getBoundingClientRect();
+      const port = document.querySelector('#adbPort').getBoundingClientRect();
+      return { sameRow: address.top === port.top, widthRatio: address.width / port.width };
+    })()`;
+    const deviceFields = await run(deviceFieldPosition);
+    assert.equal(deviceFields.sameRow, true);
+    assert.ok(deviceFields.widthRatio >= 2.9 && deviceFields.widthRatio <= 3.1, JSON.stringify(deviceFields));
     assert.equal(await run('document.querySelector(".settings-page .section-header button[type=submit]")'), null);
     await click('.nav a[href="#/account/schedule"]');
     await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
@@ -442,6 +461,9 @@ async function checkNavigation() {
     })()`), true, 'the calendar stays within a narrow viewport');
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
+    await click('.nav a[href="#/account/settings"]');
+    await until('!!document.querySelector("#adbPort")');
+    assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

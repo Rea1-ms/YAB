@@ -26,14 +26,18 @@
   {#each panel.groups as g, gi (gi)}
     <div class="group">
       {#if g.title}
-        <div class="gtitle">{$t(g.title)}</div>
+        <h3 class="gtitle">{$t(g.title)}</h3>
       {/if}
       {#each g.fields as f, fi (fi)}
         {@const fieldId = ['switch', 'text', 'number', 'select'].includes(f.type)
           ? id + '-' + gi + '-' + fi
           : undefined}
         {@const descriptionId = fieldId && f.help ? fieldId + '-help' : undefined}
-        <div class="form-field" class:switch-field={f.type === 'switch'}>
+        <div
+          class="form-field"
+          class:switch-field={f.type === 'switch'}
+          class:short-number-field={f.type === 'number'}
+        >
           <div class="field-heading">
             {#if fieldId}
               <label class="form-field-label" for={fieldId}>{$t(f.label)}</label>
@@ -68,8 +72,9 @@
     border-top: 1px solid var(--border);
   }
   .gtitle {
-    color: var(--muted);
-    font-size: 12px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 650;
     margin: 6px 0 2px;
   }
 </style>

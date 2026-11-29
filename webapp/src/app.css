@@ -398,7 +398,7 @@ select.input:disabled {
   width: 100%;
   min-height: 34px;
 }
-.form-field.switch-field {
+.form-field:is(.switch-field, .short-number-field) {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -406,6 +406,10 @@ select.input:disabled {
 }
 .switch-field .form-field-control {
   width: auto;
+  flex: none;
+}
+.short-number-field .form-field-control {
+  width: min(112px, 40%);
   flex: none;
 }
 

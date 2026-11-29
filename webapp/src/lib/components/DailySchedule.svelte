@@ -134,12 +134,11 @@
   <table class="table">
     <thead>
       <tr>
-        <th>{$t('启用')}</th>
-        <th>{$t('事件名')}</th>
-        <th>{$t('函数')}</th>
-        <th>{$t('下次执行')}</th>
-        <th>{$t('优先级')}</th>
-        <th>{$t('间隔（秒）')}</th>
+        <th scope="col">{$t('启用')}</th>
+        <th scope="col" class="event-name">{$t('事件名')}</th>
+        <th scope="col">{$t('下次执行')}</th>
+        <th scope="col" class="numeric">{$t('优先级')}</th>
+        <th scope="col" class="numeric">{$t('间隔（秒）')}</th>
         <th></th>
       </tr>
     </thead>
@@ -154,7 +153,6 @@
             <Switch checked={it.enabled} onchange={(v) => setEventEnabled(dir, it.func_name, v)} />
           </td>
           <td>{$t(it.event_name || it.func_name)}</td>
-          <td class="mono fn">{it.func_name}</td>
           <td>
             <DateTimePicker
               label={`${$t('下次执行')} · ${$t(it.event_name || it.func_name)}`}
@@ -162,8 +160,8 @@
               oncommit={(value) => saveNextTick(it, value)}
             />
           </td>
-          <td>{it.priority}</td>
-          <td>{it.interval}</td>
+          <td class="numeric">{it.priority}</td>
+          <td class="numeric">{it.interval}</td>
           <td>
             <button
               id={toggleId}
@@ -180,7 +178,7 @@
         </tr>
         {#if isOpen && draft}
           <tr>
-            <td colspan="7" class="editor-cell">
+            <td colspan="6" class="editor-cell">
               <div id={editorId} class="editor-motion" transition:collapse>
                 <div class="editor">
                   <div>
@@ -364,7 +362,7 @@
       {/each}
       {#if !$eventStore?.length}
         <tr>
-          <td colspan="7" class="dim empty">{$t('暂无事件数据')}</td>
+          <td colspan="6" class="dim empty">{$t('暂无事件数据')}</td>
         </tr>
       {/if}
     </tbody>
@@ -381,13 +379,13 @@
   .table-wrap {
     overflow: auto;
   }
-  .table th,
-  .table td {
-    padding-inline: 8px;
+  .event-name {
+    width: 100%;
+    min-width: 9em;
   }
-  .fn {
-    color: var(--muted);
-    font-size: 12px;
+  .table .numeric {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
   }
   .editor-toggle {
     display: inline-flex;
