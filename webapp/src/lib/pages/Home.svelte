@@ -16,6 +16,9 @@
 
   const queuePreviewSize = 4;
   const queueId = $props.id();
+  const assetsId = queueId + '-assets';
+  const assetsStorageKey = 'baas.assetsHidden';
+  let assetsHidden = $state(readAssetsHidden());
   let taskInput = $state('');
   let queueExpanded = $state(false);
 
@@ -29,6 +32,23 @@
   const entries = $derived(
     [...$logStore, ...$desktopBackend.logs].sort((a, b) => a.t - b.t).slice(-500),
   );
+
+  function readAssetsHidden(): boolean {
+    try {
+      return localStorage.getItem(assetsStorageKey) === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  function toggleAssets(): void {
+    assetsHidden = !assetsHidden;
+    try {
+      localStorage.setItem(assetsStorageKey, String(assetsHidden));
+    } catch {
+      // 浏览器关闭本地存储时，当前页面仍可切换。
+    }
+  }
 
   function toggleRun(): void {
     if (unavailable) return;
@@ -72,8 +92,6 @@
 {/snippet}
 
 <div class="home-page">
-  <AssetBar {dir} />
-
   <section class="card run-card" aria-label={$t('任务控制')}>
     <div class="run-head">
       <div class="run-status" role="status">
@@ -85,17 +103,29 @@
           {/if}
         </div>
       </div>
-      <button
-        class="btn run-toggle"
-        class:primary={!running}
-        class:danger={running}
-        type="button"
-        onclick={toggleRun}
-        disabled={unavailable}
-      >
-        <Icon name={running ? 'stop' : 'play'} />
-        {buttonLabel}
-      </button>
+      <div class="run-actions">
+        <button
+          class="mini asset-toggle"
+          type="button"
+          aria-expanded={!assetsHidden}
+          aria-controls={assetsHidden ? undefined : assetsId}
+          onclick={toggleAssets}
+        >
+          <Icon name={assetsHidden ? 'eye' : 'eye-off'} size={15} />
+          {$t(assetsHidden ? '显示资源' : '隐藏资源')}
+        </button>
+        <button
+          class="btn run-toggle"
+          class:primary={!running}
+          class:danger={running}
+          type="button"
+          onclick={toggleRun}
+          disabled={unavailable}
+        >
+          <Icon name={running ? 'stop' : 'play'} />
+          {buttonLabel}
+        </button>
+      </div>
     </div>
 
     <div class="run-content">
@@ -145,23 +175,26 @@
     </div>
   </section>
 
+  <AssetBar {dir} id={assetsId} visible={!assetsHidden} />
+
   <RunLog {entries} />
 </div>
 
 <style>
   .home-page {
+    --home-card-gap: 12px;
     container-type: inline-size;
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
     padding: clamp(10px, 2vw, 18px);
     overflow: auto;
   }
   .run-card {
     flex: none;
     min-width: 0;
+    margin-block-end: var(--home-card-gap);
   }
   .run-head,
   .queue-head {
@@ -216,16 +249,29 @@
       box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 7%, transparent);
     }
   }
+  .run-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+  }
+  .asset-toggle,
   .run-toggle {
     display: inline-flex;
     justify-content: center;
     align-items: center;
-    flex-shrink: 0;
     gap: 6px;
-    min-inline-size: 78px;
     min-block-size: 34px;
-    padding-inline: 10px;
     white-space: nowrap;
+  }
+  .asset-toggle {
+    padding-inline: 8px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .run-toggle {
+    min-inline-size: 78px;
+    padding-inline: 10px;
   }
   .run-toggle.danger {
     color: #f2a3aa;

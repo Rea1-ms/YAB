@@ -71,6 +71,23 @@ async function checkNavigation() {
     await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await open('#/second/home');
     await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
+    const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
+    const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
+    const { x, y, width, height } = await run(`${assetToggleRect}.toJSON()`);
+    const toggleAtOriginalPoint = `document.elementFromPoint(${x + width / 2}, ${y + height / 2})?.closest('.asset-toggle')`;
+    assert.equal(await run(`(() => {
+      const control = document.querySelector('.run-card').getBoundingClientRect();
+      const assets = document.querySelector('.assets').getBoundingClientRect();
+      return control.bottom <= assets.top && assets.bottom <= ${logTop};
+    })()`), true, 'resources sit between the task controls and the log');
+    const expandedLogTop = await run(logTop);
+    await run(`${toggleAtOriginalPoint}.click()`);
+    await until('!document.querySelector(".assets")');
+    assert.ok(await run(logTop) < expandedLogTop, 'hiding resources returns space to the log');
+    assert.equal(await run(`${assetToggleRect}.top`), y, 'the toggle stays in place');
+    await run(`${toggleAtOriginalPoint}.click()`);
+    await until('document.querySelector(".asset-toggle").getAttribute("aria-expanded") === "true" && !!document.querySelector(".assets")');
+    assert.equal(await run(`${assetToggleRect}.top`), y);
     const before = await profileFiles();
     for (const page of ['home', 'schedule', 'config', 'settings', 'advanced']) {
       await click('.global-nav a[href="#/update"]');
