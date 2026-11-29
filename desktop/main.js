@@ -572,7 +572,7 @@ function isAppUrl(url) {
 
 async function createMainWindow({ restoring = false, state = null } = {}) {
   const window = new BrowserWindow({
-    ...(state?.bounds || { width: 1280, height: 800 }),
+    ...(state?.bounds || { width: 1180, height: 760 }),
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0f1115',
