@@ -2,7 +2,11 @@
   import { onMount } from 'svelte';
   import { t } from '../i18n';
   import type { DesktopUpdateState } from '../desktop';
+  import type { UpdateInfo } from '../types';
   import DateTimePicker from './DateTimePicker.svelte';
+  import UpdateVersionBar from './UpdateVersionBar.svelte';
+
+  let { upstream }: { upstream?: UpdateInfo['upstream'] } = $props();
 
   let updateState = $state<DesktopUpdateState | null>(null);
   let requestError = $state('');
@@ -116,38 +120,43 @@
 </script>
 
 <section class="card settings-card desktop-update" aria-busy={busy}>
-  <h2>{$t('桌面更新')}</h2>
-  <div class="versions">
-    <span>{$t('当前版本：')}<b>{updateState?.currentVersion ?? '…'}</b></span>
-    <span>{$t(variant)}</span>
-    {#if updateState?.latestVersion}<span>
-        {$t('新版本：')}<b>{updateState.latestVersion}</b>
-      </span>{/if}
-  </div>
-  <div class="actions">
-    {#if updateState?.enabled}
-      <button
-        class="btn"
-        disabled={busy || updateState.phase === 'downloaded'}
-        onclick={() => void run('checkUpdate')}
-      >
-        {$t('检查更新')}
-      </button>
-    {/if}
-    <span class="status" class:error={!!error} role="status" aria-live="polite">{$t(message)}</span>
-    {#if updateState?.enabled}
-      {#if updateState.phase === 'available' || (updateState.phase === 'error' && updateState.latestVersion)}
-        <button class="btn primary" onclick={() => void run('downloadUpdate')}>
-          {$t('下载更新')}
-        </button>
-      {/if}
-      {#if updateState.phase === 'downloaded'}
-        <button class="btn primary" onclick={() => void run('installUpdate')}>
-          {$t('重启并更新')}
-        </button>
-      {/if}
-    {/if}
-  </div>
+  <UpdateVersionBar {upstream}>
+    {#snippet current()}
+      YAB {updateState?.currentVersion ?? '…'}{#if updateState}
+        · {$t(variant)}{/if}
+    {/snippet}
+    {#snippet actions()}
+      <div class="actions">
+        {#if updateState?.enabled}
+          <button
+            class="btn"
+            disabled={busy || updateState.phase === 'downloaded'}
+            onclick={() => void run('checkUpdate')}
+          >
+            {$t('检查更新')}
+          </button>
+        {/if}
+        <span class="status" class:error={!!error} role="status" aria-live="polite">
+          {$t(message)}
+        </span>
+        {#if updateState?.enabled}
+          {#if updateState.phase === 'available' || (updateState.phase === 'error' && updateState.latestVersion)}
+            <button class="btn primary" onclick={() => void run('downloadUpdate')}>
+              {$t('下载更新')}
+            </button>
+          {/if}
+          {#if updateState.phase === 'downloaded'}
+            <button class="btn primary" onclick={() => void run('installUpdate')}>
+              {$t('重启并更新')}
+            </button>
+          {/if}
+        {/if}
+      </div>
+    {/snippet}
+  </UpdateVersionBar>
+  {#if updateState?.latestVersion}
+    <p class="latest-version">{$t('新版本：')}{updateState.latestVersion}</p>
+  {/if}
   {#if updateState?.lastResult}<p class="result">{$t(updateState.lastResult)}</p>{/if}
   {#if updateState?.enabled}
     <div class="schedule">
@@ -172,9 +181,9 @@
           oncommit={(time) => void saveSchedule({ enabled: true, time })}
         />
       {/if}
+      <p class="hint">{$t('安装前会停止所有任务，下载期间任务可以继续运行。')}</p>
     </div>
     {#if scheduleError}<p class="schedule-error" role="alert">{$t(scheduleError)}</p>{/if}
-    <p class="hint">{$t('安装前会停止所有任务，下载期间任务可以继续运行。')}</p>
   {/if}
   {#if updateState?.phase === 'downloading'}
     <progress max="100" value={updateState.percent} aria-label={$t('下载进度')}></progress>
@@ -189,23 +198,11 @@
 </section>
 
 <style>
-  .versions,
   .actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
-  }
-  .versions {
-    font-size: 13px;
-    color: var(--muted);
-  }
-  b {
-    color: var(--text);
-    margin-left: 5px;
-  }
-  .actions {
-    margin-top: 12px;
   }
   .schedule,
   .schedule-toggle {
@@ -214,8 +211,9 @@
     gap: 8px;
   }
   .schedule {
-    margin-top: 12px;
-    min-height: 34px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-top: 8px;
     font-size: 13px;
     color: var(--muted);
   }
@@ -235,6 +233,14 @@
     min-height: 1.5em;
     overflow-wrap: anywhere;
   }
+  .schedule .hint {
+    flex: 1 1 250px;
+    margin: 0;
+  }
+  .latest-version {
+    margin-block: 8px 0;
+  }
+  .latest-version,
   .hint,
   .transfer {
     font-size: 12px;

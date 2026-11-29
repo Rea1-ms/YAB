@@ -19,6 +19,8 @@ async function checkNavigation() {
   let logs = '';
   try {
     await app.whenReady();
+    await fs.cp(path.join(root, 'src', 'descriptions'), path.join(scratch, 'src', 'descriptions'),
+      { recursive: true });
     const url = await new Promise((resolve, reject) => {
       // Reuse the isolated two-profile service; all tasks are simulated.
       backend = spawn(path.join(root, '.venv/Scripts/python.exe'),
@@ -124,6 +126,30 @@ async function checkNavigation() {
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
     assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+
+    await motion('no-preference');
+    await click('.global-nav a[href="#/update"]');
+    await until('document.querySelector(".update-page .page-layout")?.getAnimations().some(animation => animation.animationName.endsWith("page-enter"))');
+    await until('!!document.querySelector(".doc-frame") && !!document.querySelector(".version-bar .upstream a")');
+    assert.equal(await run('document.querySelector(".update-page h1").textContent'), '更新与帮助');
+    assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') > advancedWidth);
+    assert.equal(await run(`(() => {
+      const first = document.querySelector('.help-files button');
+      return first.getAttribute('aria-current') === 'true' && document.querySelector('.doc-frame').title === first.textContent.trim();
+    })()`), true, 'opening Help selects the first document');
+    assert.equal(await run('document.querySelector(".help-languages")'), null);
+    async function selectLanguage(label) {
+      await click('.language-control');
+      await until('!!document.querySelector(".language-menu:popover-open")');
+      await run(`Array.from(document.querySelectorAll('.language-menu [role=menuitemradio]')).find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+      await until('!document.querySelector(".language-menu:popover-open")');
+    }
+    await selectLanguage('日本語');
+    await until('document.querySelector(".update-page h1")?.textContent === "更新とヘルプ"');
+    await selectLanguage('English');
+    await until(`document.querySelector('.doc-frame')?.title === 'Auto clear mainline plot settings'`);
+    await selectLanguage('简体中文');
+    await until('document.querySelector(".update-page h1")?.textContent === "更新与帮助" && document.querySelector(".doc-frame")?.title === document.querySelector(".help-files button")?.textContent.trim()');
 
     await motion('reduce');
     await click('.nav a[href="#/second/schedule"]');
@@ -464,6 +490,14 @@ async function checkNavigation() {
     await click('.nav a[href="#/account/settings"]');
     await until('!!document.querySelector("#adbPort")');
     assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
+    await click('.global-nav a[href="#/update"]');
+    await until('!!document.querySelector(".doc-frame")');
+    assert.equal(await run(`(() => {
+      const page = document.querySelector('.update-page');
+      const files = document.querySelector('.help-files').getBoundingClientRect();
+      const reader = document.querySelector('.help-reader').getBoundingClientRect();
+      return files.bottom <= reader.top && page.scrollWidth <= page.clientWidth;
+    })()`), true, 'the reader stacks without horizontal overflow in a narrow window');
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;
