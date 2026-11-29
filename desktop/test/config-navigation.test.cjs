@@ -94,11 +94,11 @@ async function checkNavigation() {
       await click('.global-nav a[href="#/update"]');
       await until('location.hash === "#/update" && !document.querySelector(".run-toggle")');
       assert.equal(await run('document.querySelector(".cfg-block select").value'), 'second');
-      assert.equal(await run('document.querySelector(".cfg-btns")'), null);
+      assert.equal(await run('document.querySelector(".cfg-btns:popover-open")'), null);
       await click('.cfg-toggle');
-      assert.equal(await run('document.querySelector(".cfg-btns button:nth-child(2)").disabled'), false);
-      await run('document.querySelector(".cfg-toggle").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
-      await until('!document.querySelector(".cfg-btns")');
+      assert.equal(await run('document.querySelector(".cfg-btns:popover-open button:nth-child(2)").disabled'), false);
+      await click('.cfg-toggle');
+      await until('!document.querySelector(".cfg-btns:popover-open")');
       const selector = `.nav a[href="#/second/${page}"]`;
       await until(`!!document.querySelector(${JSON.stringify(selector)})`);
       await click(selector);
@@ -114,7 +114,7 @@ async function checkNavigation() {
     })()`), true, 'the desktop schedule table should show all actions');
     window.webContents.debugger.attach('1.3');
     const key = (key, windowsVirtualKeyCode) => window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
-      type: 'keyDown', key, windowsVirtualKeyCode,
+      type: 'keyDown', key, windowsVirtualKeyCode, text: key === 'Enter' ? '\r' : undefined,
     });
     const checkActiveTab = async id => {
       await until(`document.activeElement?.id === "${id}-tab" && document.getElementById("${id}")?.offsetWidth > 0`);
@@ -250,15 +250,59 @@ async function checkNavigation() {
           && page.scrollWidth <= page.clientWidth;
       })()`), true);
     }
-    window.setSize(1280, 800);
-    await sleep(50);
-    const language = await openPicker('.lang-select');
+    for (const width of [360, 780, 1280]) {
+      window.setSize(width, 800);
+      await sleep(50);
+      assert.equal(await run(`(() => {
+        const sidebar = document.querySelector('.sidebar');
+        const help = sidebar.querySelector('.global-nav a').getBoundingClientRect();
+        const globe = sidebar.querySelector('.language-control').getBoundingClientRect();
+        const brand = sidebar.querySelector('.brand');
+        const status = brand.querySelector('.side-status').getBoundingClientRect();
+        const profile = sidebar.querySelector('.cfg-block').getBoundingClientRect();
+        const brandText = brand.querySelector(${width} <= 620 ? '.logo' : '.brand-copy').getBoundingClientRect();
+        const bounds = sidebar.getBoundingClientRect();
+        return status.width > 0 && status.height > 0 && status.left >= brandText.right
+          && (${width} <= 620 ? status.right <= profile.left : status.bottom <= profile.top)
+          && help.right <= globe.left && help.top === globe.top
+          && globe.right <= bounds.right && bounds.bottom - globe.bottom >= 12
+          && sidebar.scrollWidth <= sidebar.clientWidth;
+      })()`), true, `sidebar status and footer must fit at ${width}px`);
+
+      const language = 'document.querySelector(".language-menu:popover-open")';
+      await click('.language-control');
+      await until(`${language} && getComputedStyle(${language}).opacity === '1'`);
+      assert.equal(await run(`(() => {
+        const button = document.querySelector('.language-control').getBoundingClientRect();
+        const rect = ${language}.getBoundingClientRect();
+        return rect.width >= 120 && rect.left >= 0 && rect.right <= innerWidth
+          && rect.top >= 0 && rect.bottom <= innerHeight && (${width} <= 620 ? rect.top >= button.bottom : rect.bottom <= button.top);
+      })()`), true, `language choices must fit next to the globe at ${width}px`);
+      await key('Escape', 27);
+      await until('!' + language);
+    }
+
     assert.equal(await run(`(() => {
-      const select = ${language};
-      return select.options[0].getBoundingClientRect().bottom <= select.getBoundingClientRect().top;
-    })()`), true, 'the language menu must fit above the selector near the bottom of the window');
-    await key('Escape', 27);
-    await until('!' + language + '.matches(":open")');
+      const styles = ['.language-menu', '.cfg-btns'].map(selector => {
+        const popup = document.querySelector(selector);
+        const surface = getComputedStyle(popup);
+        return [surface.backgroundColor, surface.borderRadius, surface.transition,
+          getComputedStyle(popup.querySelector('button')).minBlockSize];
+      });
+      return styles[0].every((value, index) => value === styles[1][index]) && styles[0][2].includes('opacity');
+    })()`), true, 'language and profile actions share the same popup appearance and motion');
+    await run('document.querySelector(".language-control").focus()');
+    await key('Enter', 13);
+    await until('document.activeElement?.matches(".language-menu [aria-checked=true]")');
+    await key('ArrowDown', 40);
+    await until('document.activeElement?.textContent.trim() === "English"');
+    await key('Enter', 13);
+    await until('localStorage.getItem("baas.lang") === "en_US" && document.activeElement?.getAttribute("aria-label") === "UI language"');
+    await key('Enter', 13);
+    await until('document.activeElement?.matches(".language-menu [aria-checked=true]")');
+    await key('ArrowUp', 38);
+    await key('Enter', 13);
+    await until('localStorage.getItem("baas.lang") === "zh_CN"');
 
     // Changing the selector on the global page explicitly selects that profile.
     await click('.global-nav a[href="#/update"]');
@@ -341,6 +385,47 @@ async function checkNavigation() {
       main_story_regions: '1,2',
     });
     assert.deepEqual({ ...after, [chapterConfig]: before[chapterConfig] }, before);
+
+    await click('#schedule-daily-tab');
+    const restartRow = 'tr:has(.date-time-trigger[aria-label*="凌晨四点重启"])';
+    const dateTrigger = `${restartRow} .date-time-trigger`;
+    const datePanel = '.date-time-panel:popover-open';
+    const dateLabel = `document.querySelector('${dateTrigger}').getAttribute('aria-label')`;
+    const previousDateLabel = await run(dateLabel);
+    await run(`document.querySelector('${dateTrigger}').focus()`);
+    await key('Enter', 13);
+    await until(`document.activeElement?.matches('${datePanel} .calendar-day')`);
+    const previousDay = await run('document.activeElement.dataset.day');
+    await key('ArrowRight', 39);
+    await until(`document.activeElement?.dataset.day !== '${previousDay}'`);
+    await key('Enter', 13);
+    await openPicker(`${datePanel} .picker-hour`);
+    await key('ArrowDown', 40);
+    await key('Enter', 13);
+    await until(`!!document.querySelector('${datePanel} .picker-hour:not(:open)')`);
+    const nextTick = await run(`(() => {
+      const panel = document.querySelector('${datePanel}');
+      const day = panel.querySelector('.calendar-day.selected').dataset.day;
+      const hour = panel.querySelector('.picker-hour').value;
+      const minute = panel.querySelector('.picker-minute').value;
+      return new Date(day + 'T' + hour + ':' + minute).getTime() / 1000;
+    })()`);
+    await click(`${datePanel} button[type=submit]`);
+    await until(`${dateLabel} !== ${JSON.stringify(previousDateLabel)} && !document.querySelector('${datePanel}')`);
+    const eventPath = path.join(scratch, 'config', 'account', 'event.json');
+    const savedEvents = JSON.parse(await fs.readFile(eventPath, 'utf8'));
+    assert.equal(savedEvents.find(event => event.func_name === 'restart').next_tick, nextTick);
+
+    window.setSize(360, 640);
+    await run(`document.querySelector('${dateTrigger}').scrollIntoView({ block: 'center', inline: 'center' })`);
+    await click(dateTrigger);
+    await until(`document.querySelector('${datePanel}')?.getBoundingClientRect().width > 0`);
+    assert.equal(await run(`(() => {
+      const rect = document.querySelector('${datePanel}').getBoundingClientRect();
+      return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    })()`), true, 'the calendar stays within a narrow viewport');
+    await key('Escape', 27);
+    await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

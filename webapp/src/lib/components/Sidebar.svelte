@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { LOCALES, locale, t, type LocaleCode } from '../i18n';
+  import { LOCALES, locale, t } from '../i18n';
   import { GLOBAL_PAGES, PAGES, type GlobalPageId, type PageId } from '../router';
   import { connected, meta } from '../stores';
   import type { ConfigEntry } from '../types';
   import Icon from './Icon.svelte';
+  import PopupMenu from './PopupMenu.svelte';
   import ProfileControls from './ProfileControls.svelte';
 
   let {
@@ -22,17 +23,36 @@
     configError?: string;
   } = $props();
 
-  function onLangChange(event: Event): void {
-    locale.set((event.currentTarget as HTMLSelectElement).value as LocaleCode);
-  }
+  const languages = LOCALES.map(({ code, label }) => ({ value: code, label }));
+  type StatusTone = 'ok' | 'warning' | 'error' | 'unknown';
+  const ocrTone = $derived<StatusTone>(
+    !$connected ? 'unknown' : $meta?.ocr_error ? 'error' : $meta?.ocr_ready ? 'ok' : 'warning',
+  );
+  const ocrLabels: Record<StatusTone, string> = {
+    ok: 'OCR 就绪',
+    warning: 'OCR 初始化中…',
+    error: 'OCR 初始化失败',
+    unknown: '后端未连接，OCR 状态未知',
+  };
 </script>
 
 <aside class="sidebar">
   <div class="brand">
     <img class="logo" src="/favicon.ico" alt="" width="38" height="38" />
-    <div>
+    <div class="brand-copy">
       <div class="brand-name">YAB</div>
       <div class="brand-ver">{$meta?.version ?? '…'}</div>
+    </div>
+    <div class="side-status" role="status">
+      {@render status(
+        $connected ? 'ok' : 'error',
+        $t($connected ? '后端已连接' : '后端断开，重连中…'),
+      )}
+      {@render status(
+        ocrTone,
+        $t(ocrLabels[ocrTone]),
+        ocrTone === 'error' ? $meta?.ocr_error : undefined,
+      )}
     </div>
   </div>
 
@@ -53,40 +73,43 @@
     {/each}
   </nav>
 
-  <nav class="nav global-nav" aria-label={$t('更新与帮助')}>
-    {#each GLOBAL_PAGES as g (g.id)}
-      <a
-        href={`#/${g.id}`}
-        class:active={globalPage === g.id}
-        aria-current={globalPage === g.id ? 'page' : undefined}
-        aria-label={$t(g.label)}
-        title={$t(g.label)}
-      >
-        <Icon name={g.id} />
-        <span>{$t(g.label)}</span>
-      </a>
-    {/each}
-  </nav>
-
-  <div class="side-status">
-    <div class="st" title={$t($connected ? '后端已连接' : '连接断开，自动重连中')}>
-      <span class="dot" class:ok={$connected}></span>{$t('连接')}
-    </div>
-    <div class="st" title={$meta?.ocr_error || $t($meta?.ocr_ready ? 'OCR 就绪' : 'OCR 初始化中…')}>
-      <span class="dot" class:ok={$meta?.ocr_ready === true}></span>OCR
-    </div>
-    <select
-      class="input lang-select"
-      value={$locale}
-      title={$t('界面语言')}
-      onchange={onLangChange}
-    >
-      {#each LOCALES as l (l.code)}
-        <option value={l.code}>{l.label}</option>
+  <div class="side-footer">
+    <nav class="nav global-nav" aria-label={$t('更新与帮助')}>
+      {#each GLOBAL_PAGES as g (g.id)}
+        <a
+          href={`#/${g.id}`}
+          class:active={globalPage === g.id}
+          aria-current={globalPage === g.id ? 'page' : undefined}
+          aria-label={$t(g.label)}
+          title={$t(g.label)}
+        >
+          <Icon name={g.id} />
+          <span>{$t(g.label)}</span>
+        </a>
       {/each}
-    </select>
+      <PopupMenu
+        label={$t('界面语言')}
+        triggerClass="language-control"
+        panelClass="language-menu"
+        placement="above"
+        items={languages}
+        selected={$locale}
+        onselect={locale.set}
+      >
+        {#snippet trigger()}<Icon name="globe" />{/snippet}
+      </PopupMenu>
+    </nav>
   </div>
 </aside>
+
+{#snippet status(tone: StatusTone, label: string, detail?: string | null)}
+  <span class="side-indicator" data-tone={tone} title={detail ? `${label}\n${detail}` : label}>
+    <span class="status-dot" aria-hidden="true"></span>
+    <span class="status-label" class:visually-hidden={tone === 'ok' || tone === 'unknown'}>
+      {label}
+    </span>
+  </span>
+{/snippet}
 
 <style>
   .sidebar {
@@ -97,7 +120,7 @@
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 14px 12px 32px;
+    padding: 14px 12px 12px;
     gap: 14px;
     overflow: auto;
   }
@@ -119,10 +142,14 @@
     font-size: 16px;
     letter-spacing: 1px;
   }
+  .brand-copy {
+    min-width: 0;
+  }
   .brand-ver {
     font-size: 11px;
     color: var(--muted);
     font-family: var(--mono);
+    overflow-wrap: anywhere;
   }
   .nav {
     display: flex;
@@ -152,28 +179,90 @@
     background: rgba(122, 162, 247, 0.1);
     border-color: rgba(122, 162, 247, 0.35);
   }
-  .global-nav {
+  .side-footer {
     margin-top: auto;
     border-top: 1px solid var(--border);
     padding-top: 8px;
   }
+  .global-nav {
+    flex-direction: row;
+    gap: 4px;
+  }
+  .global-nav a {
+    flex: 1;
+    min-width: 0;
+    padding-inline-end: 4px;
+  }
+  .global-nav a span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .global-nav :global(.language-control) {
+    width: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .global-nav :global(.language-control:is(:hover, [aria-expanded='true'])) {
+    background: var(--panel2);
+    color: var(--text);
+  }
+  .global-nav :global(.language-control:focus-visible) {
+    outline-offset: -2px;
+  }
   .side-status {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .st {
-    display: flex;
-    padding-inline-start: calc(var(--nav-inline-padding) + 1px);
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-  }
-  .lang-select {
-    width: 100%;
+    justify-content: flex-end;
+    gap: 4px 10px;
+    margin-inline-start: auto;
+    min-width: 0;
     font-size: 12px;
-    padding: 4px 6px;
+    line-height: 1.4;
+  }
+  .side-indicator {
+    display: flex;
+    position: relative;
+    align-items: flex-start;
+    min-width: 0;
+    gap: 6px;
+    color: var(--faint);
+  }
+  .side-indicator[data-tone='ok'] {
+    color: color-mix(in srgb, var(--ok) 65%, var(--panel));
+  }
+  .side-indicator[data-tone='warning'] {
+    color: var(--l2);
+  }
+  .side-indicator[data-tone='error'] {
+    color: var(--danger);
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    flex: none;
+    margin-block: 5px;
+    background: currentColor;
+    border-radius: 50%;
+  }
+  .status-label {
+    overflow-wrap: anywhere;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   @media (max-width: 860px) {
     .sidebar {
@@ -189,16 +278,19 @@
       align-items: center;
       gap: 8px 12px;
       overflow: visible;
-      padding: 10px 12px 20px;
+      padding: 10px 12px 12px;
       border-right: 0;
       border-bottom: 1px solid var(--border);
     }
-    .brand,
+    .brand {
+      gap: 8px;
+      max-inline-size: 40vw;
+    }
     .logo {
       width: 30px;
       height: 30px;
     }
-    .brand > div {
+    .brand-copy {
       display: none;
     }
     .nav {
@@ -212,25 +304,14 @@
     .nav a span {
       display: none;
     }
+    .side-footer {
+      display: contents;
+    }
     .global-nav {
       grid-column: 3;
-      border: 0;
-      padding: 0;
-      margin: 0;
     }
     .side-status {
-      grid-column: 1 / -1;
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      gap: 12px;
-    }
-    .st + .st {
-      padding-inline-start: 0;
-    }
-    .lang-select {
-      width: auto;
-      margin-inline-start: auto;
+      justify-content: flex-start;
     }
   }
 </style>

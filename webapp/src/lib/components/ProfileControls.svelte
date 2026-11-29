@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { scale } from 'svelte/transition';
   import { api } from '../api';
   import { t, tNow } from '../i18n';
-  import { motionDuration } from '../motion';
   import { navigate, pendingNavDir, type GlobalPageId, type PageId } from '../router';
   import { forgetProfileDraft } from '../settings-drafts.svelte';
   import { toast } from '../toast';
   import type { ConfigEntry } from '../types';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
+  import PopupMenu from './PopupMenu.svelte';
+
+  type ConfigAction = 'add' | 'rename' | 'delete';
 
   let {
     scan,
@@ -32,30 +33,10 @@
   let showRename = $state(false);
   let renameValue = $state('');
   let showDelete = $state(false);
-  let showConfigActions = $state(false);
-  let configActions: HTMLDivElement;
-  let configActionsButton: HTMLButtonElement;
+  const unavailable = $derived(!dir || !!configError);
+  const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
 
-  function dismissConfigActions(event: MouseEvent): void {
-    if (showConfigActions && !configActions.contains(event.target as Node))
-      showConfigActions = false;
-  }
-
-  function onMenuKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !showConfigActions) return;
-    showConfigActions = false;
-    configActionsButton.focus();
-  }
-
-  function onConfigActionsFocusout(event: FocusEvent): void {
-    if (event.relatedTarget instanceof Node && !configActions.contains(event.relatedTarget)) {
-      showConfigActions = false;
-    }
-  }
-
-  function openConfigDialog(action: 'add' | 'rename' | 'delete'): void {
-    configActionsButton.focus({ preventScroll: true });
-    showConfigActions = false;
+  function openConfigDialog(action: ConfigAction): void {
     if (action === 'add') {
       newName = '';
       showAdd = true;
@@ -106,8 +87,6 @@
   }
 </script>
 
-<svelte:window onclick={dismissConfigActions} onkeydown={onMenuKeydown} />
-
 <div class="cfg-block">
   <select
     class="input"
@@ -120,46 +99,26 @@
       <option value={c.dir}>{c.name}{c.name !== c.dir ? `（${c.dir}）` : ''}</option>
     {/each}
   </select>
-  <div class="cfg-actions" bind:this={configActions} onfocusout={onConfigActionsFocusout}>
-    <button
-      class="btn cfg-toggle"
-      type="button"
-      bind:this={configActionsButton}
-      aria-label={$t('配置操作')}
-      title={$t('配置操作')}
-      aria-expanded={showConfigActions}
-      aria-controls={showConfigActions ? 'config-actions' : undefined}
-      onclick={() => (showConfigActions = !showConfigActions)}
-    >
+  <PopupMenu
+    label={$t('配置操作')}
+    triggerClass="btn cfg-toggle"
+    panelClass="cfg-btns"
+    items={[
+      { value: 'add', label: $t('新建') },
+      { value: 'rename', label: $t('重命名'), disabled: unavailable },
+      {
+        value: 'delete',
+        label: $t('删除'),
+        disabled: unavailable || defaultProfile,
+        title: defaultProfile ? $t('default_config 不允许删除') : undefined,
+      },
+    ]}
+    onselect={openConfigDialog}
+  >
+    {#snippet trigger()}
       <Icon name="more" />
-    </button>
-    {#if showConfigActions}
-      <div
-        class="cfg-btns"
-        id="config-actions"
-        transition:scale={{ duration: motionDuration(140), start: 0.97 }}
-      >
-        <button type="button" onclick={() => openConfigDialog('add')}>{$t('新建')}</button>
-        <button
-          type="button"
-          disabled={!dir || !!configError}
-          onclick={() => openConfigDialog('rename')}
-        >
-          {$t('重命名')}
-        </button>
-        <button
-          type="button"
-          disabled={!dir || !!configError || dir.toLowerCase() === 'default_config'}
-          title={dir.toLowerCase() === 'default_config'
-            ? $t('default_config 不允许删除')
-            : undefined}
-          onclick={() => openConfigDialog('delete')}
-        >
-          {$t('删除')}
-        </button>
-      </div>
-    {/if}
-  </div>
+    {/snippet}
+  </PopupMenu>
 </div>
 
 <Modal bind:open={showAdd} title={$t('新建配置')} confirmText="创建" onconfirm={doAdd}>
@@ -198,52 +157,12 @@
   .cfg-block select {
     min-width: 0;
   }
-  .cfg-actions {
-    position: relative;
-  }
-  .cfg-toggle {
+  .cfg-block :global(.cfg-toggle) {
     display: grid;
     height: 100%;
     min-width: 34px;
     place-items: center;
     padding: 0 6px;
-  }
-  .cfg-btns {
-    position: absolute;
-    z-index: 3;
-    inset: calc(100% + 5px) 0 auto auto;
-    min-width: 126px;
-    padding: var(--menu-padding);
-    border: 1px solid var(--border);
-    border-radius: var(--menu-radius);
-    background: var(--menu-background);
-    box-shadow: var(--menu-shadow);
-    transform-origin: top right;
-  }
-  .cfg-btns button {
-    display: block;
-    width: 100%;
-    border: 0;
-    min-block-size: var(--menu-item-height);
-    border-radius: var(--menu-item-radius);
-    background: none;
-    color: var(--text);
-    padding: var(--menu-item-padding);
-    text-align: start;
-    white-space: nowrap;
-    font: inherit;
-    cursor: pointer;
-  }
-  .cfg-btns button:hover:not(:disabled) {
-    background: var(--menu-item-highlight);
-  }
-  .cfg-btns button:focus-visible {
-    outline-offset: -2px;
-  }
-  .cfg-btns button:disabled {
-    color: var(--muted);
-    opacity: 0.55;
-    cursor: not-allowed;
   }
   @media (max-width: 620px) {
     .cfg-block {

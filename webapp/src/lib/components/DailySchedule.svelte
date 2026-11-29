@@ -3,6 +3,7 @@
   import { getDirStores, meta, setEventEnabled } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
+  import DateTimePicker from './DateTimePicker.svelte';
   import Switch from './Switch.svelte';
   import Icon from './Icon.svelte';
   import { collapse } from '../motion';
@@ -155,12 +156,10 @@
           <td>{$t(it.event_name || it.func_name)}</td>
           <td class="mono fn">{it.func_name}</td>
           <td>
-            <input
-              class="input dt"
-              type="datetime-local"
-              aria-label={`${$t('下次执行')} · ${$t(it.event_name || it.func_name)}`}
+            <DateTimePicker
+              label={`${$t('下次执行')} · ${$t(it.event_name || it.func_name)}`}
               value={toLocalInput(it.next_tick)}
-              onchange={(event) => saveNextTick(it, event.currentTarget.value)}
+              oncommit={(value) => saveNextTick(it, value)}
             />
           </td>
           <td>{it.priority}</td>
@@ -389,9 +388,6 @@
   .fn {
     color: var(--muted);
     font-size: 12px;
-  }
-  .dt {
-    width: 180px;
   }
   .editor-toggle {
     display: inline-flex;

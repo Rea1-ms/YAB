@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { t } from '../i18n';
   import type { DesktopUpdateState } from '../desktop';
+  import DateTimePicker from './DateTimePicker.svelte';
 
   let updateState = $state<DesktopUpdateState | null>(null);
   let requestError = $state('');
@@ -162,14 +163,13 @@
         {$t('定时检查更新')}
       </label>
       {#if scheduleEnabled}
-        <input
-          class="input schedule-time"
+        <DateTimePicker
           id="update-schedule-time"
-          type="time"
-          aria-label={$t('检查时间')}
+          date={false}
+          label={$t('检查时间')}
           value={scheduleTime}
           disabled={savingSchedule}
-          onchange={(e) => void saveSchedule({ enabled: true, time: e.currentTarget.value })}
+          oncommit={(time) => void saveSchedule({ enabled: true, time })}
         />
       {/if}
     </div>
@@ -225,9 +225,6 @@
   .schedule-toggle input {
     margin: 0;
     accent-color: var(--accent);
-  }
-  .schedule-time {
-    width: 112px;
   }
   .schedule-error {
     color: var(--danger);

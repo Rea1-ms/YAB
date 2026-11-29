@@ -14,6 +14,7 @@
   --menu-item-height: 34px;
   --menu-item-highlight: var(--panel);
   --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  --menu-motion: 140ms ease;
   --text: #e6e6e6;
   --muted: #8a93a5;
   --faint: #5b6478;
@@ -100,6 +101,99 @@ select.input:disabled {
   cursor: not-allowed;
 }
 
+.popover-surface {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100dvh - 16px);
+  padding: var(--menu-padding);
+  border: 1px solid var(--border);
+  border-radius: var(--menu-radius);
+  background: var(--menu-background);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.popover-surface[role='menu'] {
+  min-inline-size: 120px;
+}
+.popover-surface .menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: var(--menu-item-height);
+  padding: var(--menu-item-padding);
+  border: 0;
+  border-radius: var(--menu-item-radius);
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.popover-surface .menu-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.popover-surface .menu-item[aria-checked='true'] {
+  color: var(--accent);
+}
+.popover-surface .menu-item:is(:focus-visible, [aria-checked='true']),
+.popover-surface .menu-item:hover:not(:disabled) {
+  background: var(--menu-item-highlight);
+  outline-offset: -2px;
+}
+@supports (position-area: block-end span-inline-start) {
+  .popover-surface {
+    inset: auto;
+    margin: 5px 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline,
+      --popover-centered;
+  }
+  .popover-surface[data-placement='above'] {
+    position-area: block-start span-inline-start;
+  }
+  .popover-surface[data-placement='start'] {
+    position-area: block-end span-inline-end;
+  }
+  @media (max-width: 620px) {
+    .popover-surface[data-placement='above'] {
+      position-area: block-end span-inline-start;
+    }
+  }
+  @position-try --popover-centered {
+    position-area: none;
+    inset: 0;
+    margin: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover-surface {
+    opacity: 0;
+    transition:
+      opacity var(--menu-motion),
+      display var(--menu-motion) allow-discrete,
+      overlay var(--menu-motion) allow-discrete;
+  }
+  .popover-surface:popover-open {
+    opacity: 1;
+  }
+  @starting-style {
+    .popover-surface:popover-open {
+      opacity: 0;
+    }
+  }
+}
+
 @supports (appearance: base-select) and selector(::picker(select)) {
   select.input,
   select.input::picker(select) {
@@ -168,15 +262,15 @@ select.input:disabled {
   @media (prefers-reduced-motion: no-preference) {
     select.input::picker-icon {
       transition:
-        color 140ms ease,
-        transform 140ms ease;
+        color var(--menu-motion),
+        transform var(--menu-motion);
     }
     select.input::picker(select) {
       opacity: 0;
       transition:
-        opacity 140ms ease,
-        display 140ms allow-discrete,
-        overlay 140ms allow-discrete;
+        opacity var(--menu-motion),
+        display var(--menu-motion) allow-discrete,
+        overlay var(--menu-motion) allow-discrete;
     }
     select.input:open::picker(select) {
       opacity: 1;
@@ -339,20 +433,6 @@ select.input:disabled {
   .chevron {
     transition: none;
   }
-}
-
-/* —— 状态点 —— */
-.dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--danger);
-  flex: none;
-}
-.dot.ok {
-  background: var(--ok);
-  box-shadow: 0 0 6px rgba(158, 206, 106, 0.6);
 }
 
 /* —— 表格 —— */
