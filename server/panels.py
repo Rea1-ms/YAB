@@ -373,6 +373,19 @@ PANELS = [
     },
     # ---- 调度页：主线和活动 ----
     {
+        'id': 'eventMap', 'name': '活动一键执行', 'page': 'schedule',
+        'groups': [
+            _group('',
+                   _field('__activity_actions', '当期活动', 'actions',
+                          actions=[
+                              {'label': '推活动剧情', 'task': 'explore_activity_story'},
+                              {'label': '推活动任务', 'task': 'explore_activity_mission'},
+                              {'label': '推活动挑战', 'task': 'explore_activity_challenge'},
+                          ]),
+                   ),
+        ],
+    },
+    {
         'id': 'proceedPlot', 'name': '剧情推进', 'page': 'schedule',
         'groups': [
             _group('',
@@ -382,19 +395,6 @@ PANELS = [
                               {'label': '开始推主线剧情', 'task': 'main_story'},
                               {'label': '开始推小组剧情', 'task': 'group_story'},
                               {'label': '开始推支线剧情', 'task': 'mini_story'},
-                          ]),
-                   ),
-        ],
-    },
-    {
-        'id': 'eventMap', 'name': '活动一键执行', 'page': 'schedule',
-        'groups': [
-            _group('',
-                   _field('__activity_actions', '当期活动', 'actions',
-                          actions=[
-                              {'label': '推活动剧情', 'task': 'explore_activity_story'},
-                              {'label': '推活动任务', 'task': 'explore_activity_mission'},
-                              {'label': '推活动挑战', 'task': 'explore_activity_challenge'},
                           ]),
                    ),
         ],

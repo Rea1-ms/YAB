@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { api } from '../api';
   import { getDirStores, meta, setEventEnabled } from '../stores';
   import { toast } from '../toast';
@@ -26,6 +27,8 @@
 
   const scheduleId = $props.id();
   const eventNames = $derived($meta?.event_names ?? {});
+  const showFunction = new MediaQuery('(min-width: 1280px)');
+  const columnCount = $derived(showFunction.current ? 7 : 6);
 
   function makeDraft(it: EventItem): EventDraft {
     const hms = (t: unknown): Hms => {
@@ -136,6 +139,9 @@
       <tr>
         <th scope="col">{$t('启用')}</th>
         <th scope="col" class="event-name">{$t('事件名')}</th>
+        {#if showFunction.current}
+          <th scope="col" class="function-name">{$t('函数名')}</th>
+        {/if}
         <th scope="col">{$t('下次执行')}</th>
         <th scope="col" class="numeric">{$t('优先级')}</th>
         <th scope="col" class="numeric">{$t('间隔（秒）')}</th>
@@ -153,6 +159,9 @@
             <Switch checked={it.enabled} onchange={(v) => setEventEnabled(dir, it.func_name, v)} />
           </td>
           <td>{$t(it.event_name || it.func_name)}</td>
+          {#if showFunction.current}
+            <td class="function-name mono">{it.func_name}</td>
+          {/if}
           <td>
             <DateTimePicker
               label={`${$t('下次执行')} · ${$t(it.event_name || it.func_name)}`}
@@ -178,7 +187,7 @@
         </tr>
         {#if isOpen && draft}
           <tr>
-            <td colspan="6" class="editor-cell">
+            <td colspan={columnCount} class="editor-cell">
               <div id={editorId} class="editor-motion" transition:collapse>
                 <div class="editor">
                   <div>
@@ -362,7 +371,7 @@
       {/each}
       {#if !$eventStore?.length}
         <tr>
-          <td colspan="6" class="dim empty">{$t('暂无事件数据')}</td>
+          <td colspan={columnCount} class="dim empty">{$t('暂无事件数据')}</td>
         </tr>
       {/if}
     </tbody>
@@ -382,6 +391,16 @@
   .event-name {
     width: 100%;
     min-width: 9em;
+  }
+  .event-name:has(+ .function-name) {
+    width: 32%;
+  }
+  .function-name {
+    width: 26%;
+    overflow-wrap: anywhere;
+  }
+  td.function-name {
+    color: var(--muted);
   }
   .table .numeric {
     text-align: end;
