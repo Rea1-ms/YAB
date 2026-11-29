@@ -1,3 +1,13 @@
+<script module lang="ts">
+  import type { DirectoryEntry } from './SectionDirectory.svelte';
+
+  export const desktopSettingsEntry = {
+    id: 'settings-desktop',
+    label: '桌面应用',
+    defaultOpen: false,
+  } satisfies DirectoryEntry;
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { closeActions, type CloseAction } from '../desktop';
@@ -5,6 +15,7 @@
   import { toast } from '../toast';
   import AccordionCard from './AccordionCard.svelte';
 
+  let { open = $bindable(desktopSettingsEntry.defaultOpen) }: { open?: boolean } = $props();
   const desktop = window.yabDesktop;
   let saved = $state<CloseAction>();
   let draft = $state<CloseAction>();
@@ -41,7 +52,12 @@
 </script>
 
 {#if desktop?.getCloseAction}
-  <AccordionCard title="桌面应用" className="desktop-settings">
+  <AccordionCard
+    title={desktopSettingsEntry.label}
+    className="desktop-settings"
+    anchorId={desktopSettingsEntry.id}
+    bind:open
+  >
     <div class="form-field">
       <label class="form-field-label" for="desktop-close-action">{$t('关闭窗口时的操作')}</label>
       <div class="form-field-control">

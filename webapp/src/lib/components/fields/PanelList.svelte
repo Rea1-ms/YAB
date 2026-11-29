@@ -1,16 +1,44 @@
+<script module lang="ts">
+  import type { Panel } from '../../types';
+  import type { DirectoryEntry } from '../SectionDirectory.svelte';
+
+  export function panelDirectory(panels: readonly Panel[], anchorPrefix: string): DirectoryEntry[] {
+    return panels.map((panel, index) => {
+      const id = anchorPrefix + panel.id;
+      return {
+        id,
+        label: panel.name,
+        defaultOpen: index === 0,
+        groups: panel.groups.flatMap((group, index) =>
+          group.title ? [{ id: id + '-' + index, label: group.title }] : [],
+        ),
+      };
+    });
+  }
+</script>
+
 <script lang="ts">
   import type { ComponentProps } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { useAutoSaveScope } from '../../auto-save';
-  import type { Panel } from '../../types';
   import PanelAccordion from './PanelAccordion.svelte';
 
-  type Props = Omit<ComponentProps<typeof PanelAccordion>, 'panel' | 'defaultOpen'> & {
+  type Props = Omit<ComponentProps<typeof PanelAccordion>, 'panel' | 'open' | 'anchorId'> & {
     panels: Panel[];
+    expanded?: SvelteMap<string, boolean>;
+    anchorPrefix?: string;
   };
-  let { panels, ...cardProps }: Props = $props();
+  let { panels, expanded = new SvelteMap(), anchorPrefix, ...cardProps }: Props = $props();
   useAutoSaveScope();
 </script>
 
 {#each panels as panel, index (panel.id)}
-  <PanelAccordion {...cardProps} {panel} defaultOpen={index === 0} />
+  {@const anchorId = anchorPrefix ? anchorPrefix + panel.id : undefined}
+  {@const openKey = anchorId ?? panel.id}
+  <PanelAccordion
+    {...cardProps}
+    {panel}
+    {anchorId}
+    bind:open={() => expanded.get(openKey) ?? index === 0, (value) => expanded.set(openKey, value)}
+  />
 {/each}

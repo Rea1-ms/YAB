@@ -1,3 +1,16 @@
+<script module lang="ts">
+  import type { DirectoryEntry } from './SectionDirectory.svelte';
+
+  const triggers = { id: 'settings-push-triggers', label: '通知触发条件' };
+  const channelsGroup = { id: 'settings-push-channels', label: '推送渠道' };
+  export const pushSettingsEntry = {
+    id: 'settings-push',
+    label: '推送通知',
+    defaultOpen: true,
+    groups: [triggers, channelsGroup],
+  } satisfies DirectoryEntry;
+</script>
+
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { api } from '../api';
@@ -11,7 +24,17 @@
   import type { ConfigArgs, PushChannel } from '../types';
   import type { PushDraft, PushEditor } from '../settings-drafts.svelte';
 
-  let { dir, args, editor }: { dir: string; args: ConfigArgs; editor: PushEditor } = $props();
+  let {
+    dir,
+    args,
+    editor,
+    open = $bindable(pushSettingsEntry.defaultOpen),
+  }: {
+    dir: string;
+    args: ConfigArgs;
+    editor: PushEditor;
+    open?: boolean;
+  } = $props();
   const draft = $derived(editor.draft);
   const providers = $derived($meta?.push_providers ?? []);
   const savedChannels = $derived(
@@ -155,11 +178,15 @@
 </script>
 
 <AccordionCard
-  title="推送通知"
+  title={pushSettingsEntry.label}
   tip="支持本机系统通知和多个远程渠道。旧推送配置会自动沿用。"
   className="push-settings"
-  defaultOpen
+  anchorId={pushSettingsEntry.id}
+  bind:open
 >
+  <h3 class="group-heading" id={triggers.id} tabindex="-1">
+    {$t(triggers.label)}
+  </h3>
   {#each [['push_after_error', '出错时推送'], ['push_after_completion', '完成后推送']] as [key, label] (key)}
     <div class="form-field switch-field">
       <label class="form-field-label" for={key}>{$t(label)}</label>
@@ -177,10 +204,13 @@
     )}
   </p>
 
+  <h3 class="group-heading channel-heading" id={channelsGroup.id} tabindex="-1">
+    {$t(channelsGroup.label)}
+  </h3>
   {#each channels as channel, index (index)}
     <div class="push-channel">
       <div class="channel-head">
-        <strong>{$t('推送渠道')} {index + 1}</strong>
+        <strong>{$t(channelsGroup.label)} {index + 1}</strong>
         <Switch
           checked={channel.enabled}
           disabled={busy}
@@ -329,6 +359,13 @@
 </AccordionCard>
 
 <style>
+  .group-heading {
+    font-size: 14px;
+    margin: 6px 0 4px;
+  }
+  .channel-heading {
+    margin-top: 16px;
+  }
   .push-channel {
     border-top: 1px solid var(--border);
     padding: 12px 0;

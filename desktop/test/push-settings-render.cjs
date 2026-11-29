@@ -180,7 +180,7 @@ async function main() {
         controlsContained: controls.every(item => { const bounds = item.getBoundingClientRect(); return bounds.left >= rect.left && bounds.right <= rect.right + 1; }) };
     })()`);
     assert.ok(measured.overflow <= 1 && measured.pageOverflow <= 1, JSON.stringify(measured));
-    assert.ok(measured.sectionVisible && measured.cardWidth <= 800, JSON.stringify(measured));
+    assert.ok(measured.sectionVisible && measured.cardWidth <= 920, JSON.stringify(measured));
     assert.ok(measured.controlsContained, JSON.stringify(measured));
     measurements.push(measured);
   }

@@ -57,6 +57,56 @@ async function checkNavigation() {
     async function click(selector) {
       await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
     }
+    async function clickDirectory(label) {
+      await run(`[...document.querySelectorAll('.section-directory button')]
+        .find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    }
+    async function setViewport(width, height = 800) {
+      await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',
+        { width, height, deviceScaleFactor: 1, mobile: false });
+      await until(`innerWidth === ${width} && innerHeight === ${height}`);
+    }
+    async function checkFormLayout(width, hasAuxiliary) {
+      await setViewport(width);
+      const orientation = width >= 1280 ? 'vertical' : 'horizontal';
+      const asideWidth = hasAuxiliary && width >= 1440 ? 280 : 0;
+      await until(`document.querySelector('.section-page [role=tablist]')
+        ?.getAttribute('aria-orientation') === '${orientation}'`);
+      await until(`(document.querySelector('.section-page .section-auxiliary')
+        ?.getBoundingClientRect().width ?? 0) === ${asideWidth}`);
+      const layout = await run(`(() => {
+        const page = document.querySelector('.section-page');
+        const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+        const tabs = page.querySelector('[role=tablist]');
+        const grid = page.querySelector('.section-layout').getBoundingClientRect();
+        const form = page.querySelector('[role=tabpanel]:not([hidden])').getBoundingClientRect();
+        const nav = tabs.getBoundingClientRect();
+        const aside = page.querySelector('.section-auxiliary')?.getBoundingClientRect();
+        return {
+          overflow: page.scrollWidth > page.clientWidth,
+          orientation: tabs.getAttribute('aria-orientation'),
+          leftPadding: grid.left - sidebar.right,
+          rightPadding: page.getBoundingClientRect().left + page.clientWidth - grid.right,
+          layoutWidth: page.querySelector('.page-layout').offsetWidth,
+          formWidth: form.width,
+          navWidth: nav.width,
+          navBeforeForm: nav.right <= form.left,
+          navAboveForm: nav.bottom <= form.top,
+          asideWidth: aside?.width ?? 0,
+          asideAfterForm: !aside?.width || form.right <= aside.left
+        };
+      })()`);
+      assert.equal(layout.overflow, false);
+      assert.ok(layout.leftPadding >= 23 && Math.abs(layout.leftPadding - layout.rightPadding) <= 1);
+      assert.ok(layout.layoutWidth <= 1440);
+      assert.equal(layout.orientation, orientation);
+      assert.ok(layout.formWidth >= 600 && layout.formWidth <= 920);
+      if (width >= 1920 && asideWidth) assert.ok(layout.formWidth >= 850);
+      assert.equal(width >= 1280 ? layout.navBeforeForm : layout.navAboveForm, true);
+      if (width >= 1280) assert.equal(layout.navWidth, 180);
+      assert.equal(layout.asideWidth, asideWidth);
+      assert.equal(layout.asideAfterForm, true);
+    }
     async function selectProfile(dir) {
       await run(`(() => { const select = document.querySelector('.cfg-block select'); select.value = ${JSON.stringify(dir)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     }
@@ -148,7 +198,7 @@ async function checkNavigation() {
     await until('document.querySelector(".update-page .page-layout")?.getAnimations().some(animation => animation.animationName.endsWith("page-enter"))');
     await until('!!document.querySelector(".doc-frame") && !!document.querySelector(".version-bar .upstream a")');
     assert.equal(await run('document.querySelector(".update-page h1").textContent'), '更新与帮助');
-    assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') > advancedWidth);
+    assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') >= advancedWidth);
     assert.equal(await run(`(() => {
       const first = document.querySelector('.help-files button');
       return first.getAttribute('aria-current') === 'true' && document.querySelector('.doc-frame').title === first.textContent.trim();
@@ -232,17 +282,18 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/second/settings"]');
     await until('document.querySelector("#profile-settings")?.offsetWidth > 0');
+    await checkFormLayout(1280, true);
     assert.equal(await run('document.querySelector("#task-settings").offsetWidth'), 0);
     assert.deepEqual(await run('Array.from(document.querySelectorAll("#profile-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
       ['true', 'false', 'false']);
     await run('document.querySelector("#profile-settings-tab").focus()');
-    await key('ArrowRight', 39);
+    await key('ArrowDown', 40);
     await checkActiveTab('push-settings');
     await key('End', 35);
     await checkActiveTab('global-settings');
-    await key('ArrowRight', 39);
+    await key('ArrowDown', 40);
     await checkActiveTab('profile-settings');
-    await key('ArrowLeft', 37);
+    await key('ArrowUp', 38);
     await checkActiveTab('global-settings');
     await key('Home', 36);
     await checkActiveTab('profile-settings');
@@ -279,12 +330,41 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/second/config"]');
     await until('document.querySelector("#config-daily")?.offsetWidth > 0');
-    assert.equal(await run('document.querySelector(".config-page .page-layout").offsetWidth'), advancedWidth);
+    await until('document.querySelector(".config-page .page-layout").getAnimations().length === 0');
+    for (const width of [1180, 1280, 1440, 1920]) await checkFormLayout(width, true);
+    await setViewport(1920, 480);
+    const coffeeCard = '#config-panel-cafeInvite';
+    await click(coffeeCard + ' .head');
+    await until(`!document.querySelector('${coffeeCard} .body')`);
+    await clickDirectory('1号咖啡厅');
+    await until(`document.activeElement?.id === 'config-panel-cafeInvite-1'`);
+    await until(`(() => {
+      const page = document.querySelector('.config-page');
+      const header = page.querySelector('.section-header').getBoundingClientRect();
+      const target = document.activeElement.getBoundingClientRect();
+      return target.top >= header.bottom && target.bottom < innerHeight
+        && (target.top <= header.bottom + 16 || page.scrollHeight - page.clientHeight - page.scrollTop < 2);
+    })()`);
+    await until('document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "1号咖啡厅"');
+    assert.equal(await run('document.querySelector(".section-directory").getBoundingClientRect().top'),
+      await run('document.querySelector(".config-page .section-header").getBoundingClientRect().bottom'));
+    await run('document.querySelector("#config-daily-tab").focus()');
+    await key('ArrowDown', 40);
+    await until('document.activeElement?.id === "config-shops-tab" && document.querySelector(".section-directory button").textContent.trim() === "商店购买"');
+    await checkFormLayout(1180, true);
+    await key('ArrowLeft', 37);
+    await until('document.activeElement?.id === "config-daily-tab"');
+    await checkFormLayout(1280, true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     assert.equal(await run(`(() => {
       const field = document.querySelector('#config-daily .short-number-field');
       const input = field.querySelector('input').getBoundingClientRect();
+      const cafe = document.querySelector('#config-panel-cafeInvite');
+      const rightEdges = ['.switch-field button', 'select.input', 'input[placeholder="学生名，逗号分隔"]']
+        .map(selector => cafe.querySelector(selector).getBoundingClientRect().right);
       return field.closest('.group').querySelector('h3').textContent === '通用设置'
         && input.width >= 96 && input.width <= 120
+        && rightEdges.every(right => Math.abs(right - input.right) <= 1)
         && input.left > field.querySelector('label').getBoundingClientRect().right;
     })()`), true, 'short numbers align with the trailing switches');
     const collapsedPanel = '#config-daily .acc:nth-child(2)';
@@ -441,8 +521,8 @@ async function checkNavigation() {
       { config: 'account', task: 'main_story', chapters: '1,2' });
 
     await click('.nav a[href="#/account/settings"]');
-    await until('!!document.querySelector(".settings-page")');
-    assert.equal(await run('document.querySelector(".settings-page .page-layout").offsetWidth'), advancedWidth);
+    await until('document.querySelector(".settings-page .page-layout")?.getAnimations().length === 0 && document.querySelector("#adbIP:enabled")');
+    for (const width of [1180, 1280, 1440, 1920]) await checkFormLayout(width, true);
     const deviceFieldPosition = `(() => {
       const address = document.querySelector('#adbIP').getBoundingClientRect();
       const port = document.querySelector('#adbPort').getBoundingClientRect();
@@ -452,6 +532,24 @@ async function checkNavigation() {
     assert.equal(deviceFields.sameRow, true);
     assert.ok(deviceFields.widthRatio >= 2.9 && deviceFields.widthRatio <= 3.1, JSON.stringify(deviceFields));
     assert.equal(await run('document.querySelector(".settings-page .section-header button[type=submit]")'), null);
+    await click('#push-settings-tab');
+    await checkFormLayout(1920, true);
+    const directoryLabels = () => run('Array.from(document.querySelectorAll(".section-directory button"), button => button.textContent.trim())');
+    assert.deepEqual(await directoryLabels(), ['推送通知', '通知触发条件', '推送渠道']);
+    await click('#settings-push .head');
+    await until('!document.querySelector("#settings-push .body")');
+    await clickDirectory('推送渠道');
+    await until('document.activeElement?.id === "settings-push-channels" && document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "推送渠道"');
+    await click('#task-settings-tab');
+    assert.deepEqual(await directoryLabels(), ['编队选择', '推图设置', '其他设置']);
+    await clickDirectory('推图设置');
+    await until('document.activeElement?.id === "settings-panel-exploreConfig" && !!document.querySelector("#settings-panel-exploreConfig .body")');
+    await click('#global-settings-tab');
+    assert.deepEqual(await directoryLabels(), ['网页访问', '当前访问地址', '监听地址']);
+    await clickDirectory('监听地址');
+    await until('document.activeElement?.id === "settings-web-listener" && document.querySelector(".section-directory [aria-current=location]")?.textContent.trim() === "监听地址"');
+    await checkFormLayout(1280, true);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await click('.nav a[href="#/account/schedule"]');
     await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
     await click('#schedule-story-tab');
@@ -506,6 +604,29 @@ async function checkNavigation() {
     await click('.nav a[href="#/account/settings"]');
     await until('!!document.querySelector("#adbPort")');
     assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
+    await setViewport(1440);
+    await until('!!document.querySelector(".device-results.in-sidebar")');
+    const results = '.device-results.in-sidebar';
+    await until(`document.querySelector('${results} [role=status]').textContent.trim() === '尚未刷新设备列表'`);
+    assert.ok(await run('document.querySelector(".device-results.in-sidebar.card")?.offsetWidth > 0'));
+    await click(results + ' .device-refresh');
+    await until(`document.querySelectorAll('${results} li').length === 3`);
+    await run(`(() => {
+      for (const [id, value] of [['adbIP', '192.0.2.20'], ['adbPort', '5556']]) {
+        const field = document.getElementById(id);
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      document.querySelector('.adb-tools button[type=submit]').click();
+    })()`);
+    await until(`document.querySelector('${results} [role=status]').textContent.trim() === '当前设备在线'
+      && Array.from(document.querySelectorAll('.toast')).some(item => item.textContent.includes('设备已连接：192.0.2.20:5556'))`);
+    await click(results + ' li:nth-child(2) button');
+    await until(`document.querySelector('#adbIP').value === '2001:db8::5'
+      && document.querySelector('#adbPort').value === '5555'
+      && document.querySelector('${results} [aria-current=true]').textContent.trim() === '[2001:db8::5]:5555'`);
+    await setViewport(360, 640);
+    await until('document.querySelectorAll(".device-results li").length === 3');
     await click('.global-nav a[href="#/update"]');
     await until('!!document.querySelector(".doc-frame")');
     assert.equal(await run(`(() => {

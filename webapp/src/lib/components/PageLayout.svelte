@@ -6,6 +6,7 @@
     title,
     className = '',
     wide = false,
+    maxWidth = 1440,
     fill = false,
     viewport = $bindable<HTMLDivElement>(),
     navigation,
@@ -14,6 +15,7 @@
     title?: string;
     className?: string;
     wide?: boolean;
+    maxWidth?: number;
     fill?: boolean;
     viewport?: HTMLDivElement;
     navigation?: Snippet;
@@ -22,7 +24,13 @@
 </script>
 
 <div class="page-viewport {className}" bind:this={viewport}>
-  <div class="page-layout" class:wide class:fill class:with-title={!!title}>
+  <div
+    class="page-layout"
+    class:wide
+    class:fill
+    class:with-title={!!title}
+    style:--page-max-width={maxWidth + 'px'}
+  >
     {#if title}
       <header class="section-header">
         <h1>{$t(title)}</h1>
@@ -41,11 +49,12 @@
     scrollbar-gutter: stable;
   }
   .page-layout {
+    --page-title-height: calc(var(--page-padding) + 40px);
     container-type: inline-size;
     display: flex;
     flex-direction: column;
     min-height: 100%;
-    width: min(100%, 824px);
+    width: min(100%, var(--page-max-width));
     margin-inline: auto;
     padding: var(--page-padding);
   }
@@ -69,6 +78,7 @@
     margin: 0;
     font-size: 23px;
     font-weight: 650;
+    line-height: 28px;
   }
   @media (prefers-reduced-motion: no-preference) {
     .page-layout {

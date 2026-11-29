@@ -10,13 +10,15 @@
     panel,
     args,
     collapsible = true,
-    defaultOpen = false,
+    open = $bindable(false),
+    anchorId,
   }: {
     dir: string;
     panel: Panel;
     args: ConfigArgs;
     collapsible?: boolean;
-    defaultOpen?: boolean;
+    open?: boolean;
+    anchorId?: string;
   } = $props();
 
   const id = $props.id();
@@ -26,7 +28,9 @@
   {#each panel.groups as g, gi (gi)}
     <div class="group">
       {#if g.title}
-        <h3 class="gtitle">{$t(g.title)}</h3>
+        <h3 class="gtitle" id={anchorId ? anchorId + '-' + gi : undefined} tabindex="-1">
+          {$t(g.title)}
+        </h3>
       {/if}
       {#each g.fields as f, fi (fi)}
         {@const fieldId = ['switch', 'text', 'number', 'select'].includes(f.type)
@@ -55,7 +59,7 @@
   {/each}
 {/snippet}
 
-<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {defaultOpen}>
+<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {anchorId} bind:open>
   {@render fields()}
 </AccordionCard>
 
@@ -76,5 +80,6 @@
     font-size: 14px;
     font-weight: 650;
     margin: 6px 0 2px;
+    scroll-margin-block-start: calc(var(--page-title-height, 0px) + 12px);
   }
 </style>

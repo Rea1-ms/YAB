@@ -3,7 +3,7 @@
   import { t } from '../i18n';
   import type { Panel } from '../types';
   import SectionPage from '../components/SectionPage.svelte';
-  import PanelList from '../components/fields/PanelList.svelte';
+  import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
 
   let { dir }: { dir: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -24,6 +24,7 @@
     },
   ];
   const categorizedIds = new Set(categories.flatMap((category) => category.panelIds));
+  const anchorPrefix = 'config-panel-';
   const configPanels = $derived(($panels?.panels ?? []).filter((panel) => panel.page === 'config'));
   const sections = $derived.by(() => {
     const groups: { id: string; label: string; panels: Panel[] }[] = categories.map(
@@ -38,15 +39,17 @@
       label: '其他',
       panels: configPanels.filter((panel) => !categorizedIds.has(panel.id)),
     });
-    return groups.filter((group) => group.panels.length > 0);
+    return groups
+      .filter((group) => group.panels.length > 0)
+      .map((group) => ({ ...group, directory: panelDirectory(group.panels, anchorPrefix) }));
   });
 </script>
 
-<SectionPage title="配置" className="config-page" {sections} label="配置分类">
+<SectionPage title="配置" className="config-page" {sections} label="配置分类" responsive>
   {#snippet empty()}
     <p class="dim">{$t($panels ? '暂无配置面板' : '面板加载中…')}</p>
   {/snippet}
-  {#snippet children(section)}
-    <PanelList {dir} panels={section.panels} args={$args ?? {}} />
+  {#snippet children(section, expanded)}
+    <PanelList {dir} panels={section.panels} args={$args ?? {}} {expanded} {anchorPrefix} />
   {/snippet}
 </SectionPage>

@@ -5,20 +5,22 @@
     sections,
     active,
     label,
+    vertical,
     onselect,
   }: {
     sections: readonly { id: Id; label: string }[];
     active: Id | '';
     label: string;
+    vertical: boolean;
     onselect: (id: Id) => void;
   } = $props();
   function onKeydown(event: KeyboardEvent, index: number): void {
     let next: number;
     switch (event.key) {
-      case 'ArrowLeft':
+      case vertical ? 'ArrowUp' : 'ArrowLeft':
         next = (index + sections.length - 1) % sections.length;
         break;
-      case 'ArrowRight':
+      case vertical ? 'ArrowDown' : 'ArrowRight':
         next = (index + 1) % sections.length;
         break;
       case 'Home':
@@ -39,7 +41,13 @@
   }
 </script>
 
-<div class="section-tabs" role="tablist" aria-label={$t(label)}>
+<div
+  class="section-tabs"
+  class:vertical
+  role="tablist"
+  aria-label={$t(label)}
+  aria-orientation={vertical ? 'vertical' : 'horizontal'}
+>
   {#each sections as section, index (section.id)}
     <button
       type="button"
@@ -61,7 +69,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 2px clamp(8px, 2vw, 16px);
-    margin-top: 12px;
+    margin-top: var(--section-tabs-margin, 12px);
     border-bottom: 1px solid var(--border);
   }
   button {
@@ -82,5 +90,27 @@
     color: var(--accent);
     border-color: var(--accent);
     font-weight: 600;
+  }
+  .vertical {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 4px;
+    border: 0;
+  }
+  .vertical button {
+    padding: 9px 12px;
+    border: 0;
+    border-radius: 6px;
+    text-align: start;
+    min-height: 36px;
+  }
+  .vertical button:hover {
+    background: var(--panel);
+  }
+  .vertical button[aria-selected='true'] {
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  }
+  .vertical button:focus-visible {
+    outline-offset: -2px;
   }
 </style>

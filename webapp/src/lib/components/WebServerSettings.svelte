@@ -1,3 +1,16 @@
+<script module lang="ts">
+  import type { DirectoryEntry } from './SectionDirectory.svelte';
+
+  const addressGroup = { id: 'settings-web-address', label: '当前访问地址' };
+  const listenerGroup = { id: 'settings-web-listener', label: '监听地址' };
+  export const webSettingsEntry = {
+    id: 'settings-web',
+    label: '网页访问',
+    defaultOpen: true,
+    groups: [addressGroup, listenerGroup],
+  } satisfies DirectoryEntry;
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../api';
@@ -8,6 +21,8 @@
   import AccordionCard from './AccordionCard.svelte';
   import Icon from './Icon.svelte';
   import type { WebSettings } from '../types';
+
+  let { open = $bindable(webSettingsEntry.defaultOpen) }: { open?: boolean } = $props();
 
   interface AddressDraft {
     host: string;
@@ -82,13 +97,14 @@
 </script>
 
 <AccordionCard
-  title="网页访问"
+  title={webSettingsEntry.label}
   tip="适用于所有配置，修改自动保存，重启应用后生效。"
   className="web-settings"
-  defaultOpen
+  anchorId={webSettingsEntry.id}
+  bind:open
 >
-  <div class="address">
-    <span class="hint">{$t('当前访问地址')}</span>
+  <div class="address" id={addressGroup.id} tabindex="-1">
+    <span class="hint">{$t(addressGroup.label)}</span>
     <div class="address-row">
       <a class="mono" href={address} bind:this={addressLink} target="_blank" rel="noreferrer">
         {address}
@@ -107,8 +123,8 @@
   {#if info?.active}
     <p class="hint">{$t('当前监听：')}{info.active.host}:{info.active.port}</p>
   {/if}
-  <div class="form-field">
-    <label class="form-field-label" for="web-listen-host">{$t('监听地址')}</label>
+  <div class="form-field" id={listenerGroup.id} tabindex="-1">
+    <label class="form-field-label" for="web-listen-host">{$t(listenerGroup.label)}</label>
     <div class="form-field-control">
       <input
         id="web-listen-host"

@@ -50,11 +50,20 @@ def main():
             raise ValueError('模拟章节保存失败')
         return config_set(service, config, params)
 
+    devices = ['192.0.2.20:5556', '[2001:db8::5]:5555', 'usb-test']
+
+    def connect_device(params):
+        if (params['host'], params['port']) == ('192.0.2.20', '5556'):
+            return {'serial': devices[0]}
+        raise ValueError('模拟设备无法连接')
+
     with socket.socket() as listener, \
             patch('main.Main', return_value=SimpleNamespace(ready=True)), \
             patch('server.service.BaasService.start', start), \
             patch('server.service.BaasService.run_task', run_task), \
-            patch('server.service.BaasService.config_set', set_with_failure):
+            patch('server.service.BaasService.config_set', set_with_failure), \
+            patch('server.app._autosearch_adb', return_value=devices), \
+            patch('server.app._connect_adb', connect_device):
         listener.bind(('127.0.0.1', int(sys.argv[2])))
         listener.listen()
         port = listener.getsockname()[1]

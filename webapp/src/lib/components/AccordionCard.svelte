@@ -10,6 +10,8 @@
     className = '',
     collapsible = true,
     defaultOpen = false,
+    open = $bindable(defaultOpen),
+    anchorId,
     children,
   }: {
     title: string;
@@ -17,15 +19,15 @@
     className?: string;
     collapsible?: boolean;
     defaultOpen?: boolean;
+    open?: boolean;
+    anchorId?: string;
     children: Snippet;
   } = $props();
 
-  // svelte-ignore state_referenced_locally
-  let open = $state(defaultOpen);
   const id = $props.id();
 </script>
 
-<div class="acc card {className}">
+<div class="acc card {className}" id={anchorId} tabindex="-1">
   {#if collapsible}
     <button
       class="head"
@@ -59,6 +61,9 @@
 <style>
   .acc {
     overflow: hidden;
+  }
+  .acc[id] {
+    scroll-margin-block-start: calc(var(--page-title-height, 0px) + 12px);
   }
   .head,
   .static-heading {

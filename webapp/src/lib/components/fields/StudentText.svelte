@@ -91,8 +91,8 @@
     flex-direction: column;
     gap: 6px;
   }
-  .wrap :global(.input) {
-    max-width: 360px;
+  .wrap > .input {
+    width: 100%;
   }
   .add-row {
     display: flex;
@@ -100,6 +100,11 @@
     align-items: center;
   }
   .add-row .input {
-    max-width: 260px;
+    width: 100%;
+    max-width: 360px;
+    min-width: 0;
+  }
+  .add-row .btn {
+    flex: none;
   }
 </style>

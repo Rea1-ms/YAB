@@ -7,6 +7,7 @@
     placeholder = '',
     type = 'text',
     id,
+    name,
     descriptionId,
   }: {
     value: unknown;
@@ -15,6 +16,7 @@
     placeholder?: string;
     type?: string;
     id?: string;
+    name?: string;
     descriptionId?: string;
   } = $props();
 
@@ -47,6 +49,7 @@
   class="input"
   {type}
   {id}
+  {name}
   aria-describedby={descriptionId}
   {placeholder}
   value={draft}
