@@ -81,6 +81,22 @@ async function checkNavigation() {
     const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value }],
     });
+    const hover = (x, y) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await until('document.querySelectorAll(".side-indicator[data-tone=ok]").length === 2');
+    const backendDot = await run('document.querySelector(".side-indicator").getBoundingClientRect().toJSON()');
+    await hover(backendDot.x + backendDot.width / 2, backendDot.y + backendDot.height / 2);
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "后端服务已连接"');
+    assert.equal(await run(`(() => {
+      const tip = document.querySelector('.status-tooltip:popover-open').getBoundingClientRect();
+      return tip.top >= ${backendDot.y + backendDot.height} && tip.left >= 0 && tip.right <= innerWidth;
+    })()`), true, 'the status tooltip fits below its dot');
+    await hover(0, 0);
+    await until('!document.querySelector(".status-tooltip:popover-open")');
+    await key('Tab', 9);
+    await key('Tab', 9);
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "文字识别已就绪"');
+    await key('Escape', 27);
+    await until('!document.querySelector(".status-tooltip:popover-open")');
     await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
     const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
     const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';

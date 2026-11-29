@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import PopupMenu from './PopupMenu.svelte';
   import ProfileControls from './ProfileControls.svelte';
+  import StatusIndicator from './StatusIndicator.svelte';
 
   let {
     scan,
@@ -29,10 +30,10 @@
     !$connected ? 'unknown' : $meta?.ocr_error ? 'error' : $meta?.ocr_ready ? 'ok' : 'warning',
   );
   const ocrLabels: Record<StatusTone, string> = {
-    ok: 'OCR 就绪',
-    warning: 'OCR 初始化中…',
-    error: 'OCR 初始化失败',
-    unknown: '后端未连接，OCR 状态未知',
+    ok: '文字识别已就绪',
+    warning: '文字识别初始化中…',
+    error: '文字识别初始化失败',
+    unknown: '后端未连接，文字识别状态未知',
   };
 </script>
 
@@ -44,15 +45,15 @@
       <div class="brand-ver">{$meta?.version ?? '…'}</div>
     </div>
     <div class="side-status" role="status">
-      {@render status(
-        $connected ? 'ok' : 'error',
-        $t($connected ? '后端已连接' : '后端断开，重连中…'),
-      )}
-      {@render status(
-        ocrTone,
-        $t(ocrLabels[ocrTone]),
-        ocrTone === 'error' ? $meta?.ocr_error : undefined,
-      )}
+      <StatusIndicator
+        tone={$connected ? 'ok' : 'error'}
+        label={$t($connected ? '后端服务已连接' : '后端服务断开，重连中…')}
+      />
+      <StatusIndicator
+        tone={ocrTone}
+        label={$t(ocrLabels[ocrTone])}
+        detail={ocrTone === 'error' ? $meta?.ocr_error : undefined}
+      />
     </div>
   </div>
 
@@ -101,15 +102,6 @@
     </nav>
   </div>
 </aside>
-
-{#snippet status(tone: StatusTone, label: string, detail?: string | null)}
-  <span class="side-indicator" data-tone={tone} title={detail ? `${label}\n${detail}` : label}>
-    <span class="status-dot" aria-hidden="true"></span>
-    <span class="status-label" class:visually-hidden={tone === 'ok' || tone === 'unknown'}>
-      {label}
-    </span>
-  </span>
-{/snippet}
 
 <style>
   .sidebar {
@@ -221,48 +213,11 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 4px 10px;
+    gap: 4px 0;
     margin-inline-start: auto;
     min-width: 0;
     font-size: 12px;
     line-height: 1.4;
-  }
-  .side-indicator {
-    display: flex;
-    position: relative;
-    align-items: flex-start;
-    min-width: 0;
-    gap: 6px;
-    color: var(--faint);
-  }
-  .side-indicator[data-tone='ok'] {
-    color: color-mix(in srgb, var(--ok) 65%, var(--panel));
-  }
-  .side-indicator[data-tone='warning'] {
-    color: var(--l2);
-  }
-  .side-indicator[data-tone='error'] {
-    color: var(--danger);
-  }
-  .status-dot {
-    width: 7px;
-    height: 7px;
-    flex: none;
-    margin-block: 5px;
-    background: currentColor;
-    border-radius: 50%;
-  }
-  .status-label {
-    overflow-wrap: anywhere;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
   @media (max-width: 860px) {
     .sidebar {
