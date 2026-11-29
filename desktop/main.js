@@ -93,7 +93,7 @@ let updateBackendStopped = false;
 const desktopUpdateToken = randomBytes(32).toString('hex');
 const preparation = new AbortController();
 const logLines = []; // 后端 stdout/stderr 环形缓冲
-const startup = new StartupProgress();
+const startup = new StartupProgress(app.getVersion());
 const windowModeFile = path.join(dataPath, 'desktop-settings.json');
 const windowMode = new WindowMemoryMode({
   canRelease: () => !quitting && !desktopUpdateBusy && backend?.healthy && startup.state.status === 'complete'

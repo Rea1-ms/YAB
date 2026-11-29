@@ -18,6 +18,7 @@ function render(value) {
   byId('message').textContent = value.message;
   byId('percent').textContent = Math.floor(value.percent) + '%';
   byId('progress').value = value.percent;
+  byId('version').textContent = value.version;
   byId('title').textContent = value.status === 'complete' ? '准备就绪' : value.status === 'failed' ? '启动失败' : '正在启动';
   const steps = Array.from(byId('steps').children);
   for (let index = 0; index < steps.length; index++) {
