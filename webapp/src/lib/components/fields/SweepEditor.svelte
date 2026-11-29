@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { useAutoSave } from '../../auto-save';
   import { t } from '../../i18n';
   import type { StudentStages } from '../../types';
 
@@ -26,7 +27,7 @@
 
   let draft = $state('');
   let focused = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const autoSave = useAutoSave();
 
   // 自由文本草稿：未编辑时跟随远端
   $effect(() => {
@@ -64,25 +65,22 @@
     if (await saveTokens(next)) draft = next.join(',');
   }
 
-  function scheduleText(): void {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(commitText, 500);
+  function editText(raw: string): void {
+    draft = raw;
+    autoSave.schedule(() => commitText(raw));
   }
 
-  async function commitText(): Promise<void> {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    if (draft === remote) return;
-    const cleaned = draft
+  async function commitText(raw: string): Promise<boolean> {
+    if (raw === remote) return true;
+    const cleaned = raw
       .replace(/，/g, ',')
       .split(',')
       .map((x) => x.replace(/\s+/g, ''))
       .filter((x) => x !== '')
       .join(',');
     const ok = await onSave(cleaned);
-    if (!ok) draft = remote; // 失败回退到远端值
+    if (!ok && draft === raw) draft = remote;
+    return ok;
   }
 
   async function addStudentStages(): Promise<void> {
@@ -98,7 +96,7 @@
 
   function onBlurText(): void {
     focused = false;
-    void commitText();
+    void autoSave.flush();
   }
 </script>
 
@@ -148,8 +146,8 @@
   <input
     class="input text"
     placeholder={$t('自由编辑，格式 关卡-次数，如 1-1-1,1-2-3')}
-    bind:value={draft}
-    oninput={scheduleText}
+    value={draft}
+    oninput={(event) => editText(event.currentTarget.value)}
     onfocus={() => (focused = true)}
     onblur={onBlurText}
   />

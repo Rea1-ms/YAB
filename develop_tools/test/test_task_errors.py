@@ -110,7 +110,7 @@ class TaskCompletionTests(unittest.TestCase):
                                         push_onepush=[{'provider': 'system', 'enabled': True, 'params': {}}])
         return worker
 
-    def test_completion_covers_exactly_the_two_settings_groups(self):
+    def test_completion_covers_exactly_the_two_schedule_panels(self):
         from server.panels import PANELS
         tasks = {action['task'] for panel in PANELS if panel['id'] in ('proceedPlot', 'eventMap')
                  for group in panel['groups'] for field in group['fields']

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../../api';
+  import { useFlushAutoSaves } from '../../auto-save';
   import { toast } from '../../toast';
   import { t, tNow } from '../../i18n';
   import type { ActionItem } from '../../types';
@@ -7,27 +8,33 @@
   let {
     actions = [],
     dir,
-    disabled = false,
   }: {
     actions: ActionItem[];
     dir: string;
-    disabled?: boolean;
   } = $props();
+  const flushAutoSaves = useFlushAutoSaves();
+  let submitting = $state(false);
 
   async function run(task: string): Promise<void> {
-    const r = await api.tasks.run(dir, task);
-    if (r !== undefined) {
-      toast(
-        'success',
-        tNow()('已提交任务：{0}').replace('{0}', () => tNow()(task)),
-      );
+    if (submitting) return;
+    submitting = true;
+    try {
+      if (!(await flushAutoSaves())) return;
+      if ((await api.tasks.run(dir, task)) !== undefined) {
+        toast(
+          'success',
+          tNow()('已提交任务：{0}').replace('{0}', () => tNow()(task)),
+        );
+      }
+    } finally {
+      submitting = false;
     }
   }
 </script>
 
 <div class="actions">
   {#each actions as a (a.task)}
-    <button class="btn" type="button" {disabled} onclick={() => void run(a.task)}>
+    <button class="btn" type="button" disabled={submitting} onclick={() => void run(a.task)}>
       {$t(a.label)}
     </button>
   {/each}

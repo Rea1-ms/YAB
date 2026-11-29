@@ -1,29 +1,28 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../api';
+  import { useAutoSave } from '../auto-save';
   import { connected } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
+  import AccordionCard from './AccordionCard.svelte';
   import Icon from './Icon.svelte';
-  import type { WebSettingsDraft } from '../settings-drafts.svelte';
   import type { WebSettings } from '../types';
 
-  let {
-    draft = $bindable(),
-    info = $bindable(),
-  }: {
-    draft?: WebSettingsDraft;
-    info?: WebSettings;
-  } = $props();
+  interface AddressDraft {
+    host: string;
+    port: string;
+  }
+
+  let draft = $state<AddressDraft>();
+  let info = $state<WebSettings>();
+  const autoSave = useAutoSave();
   const host = $derived(draft?.host ?? info?.saved.host ?? '127.0.0.1');
   const port = $derived(draft?.port ?? String(info?.saved.port ?? 22267));
   const address = window.location.origin;
   let addressLink: HTMLAnchorElement;
   function edit(host: string, port: string): void {
-    draft =
-      info && host.trim() === info.saved.host && port === String(info.saved.port)
-        ? undefined
-        : { host, port };
+    draft = { host, port };
   }
   const pending = $derived(
     info?.active && (info.saved.host !== info.active.host || info.saved.port !== info.active.port),
@@ -41,18 +40,25 @@
     };
   });
 
-  export async function save(): Promise<boolean> {
-    if (!draft) return true;
-    if (!info) return false;
+  function commit(): void {
+    if (!draft || !info) return;
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
       toast('error', tNow()('端口需要填写 1 至 65535 的整数'));
-      return false;
+      return;
     }
-    const result = await api.web.save(host.trim(), Number(port));
-    if (!result) return false;
-    info = result;
-    draft = undefined;
-    return true;
+
+    const current = draft;
+    void autoSave.commit(async () => {
+      const host = current.host.trim();
+      const port = Number(current.port);
+      if (host !== info?.saved.host || port !== info.saved.port) {
+        const result = await api.web.save(host, port);
+        if (!result) return false;
+        info = result;
+      }
+      if (draft === current) draft = undefined;
+      return true;
+    });
   }
 
   async function copyAddress(): Promise<void> {
@@ -75,9 +81,12 @@
   }
 </script>
 
-<section class="card settings-card web-settings">
-  <h2>{$t('网页访问')}</h2>
-  <p class="hint">{$t('适用于所有配置，保存后重启应用生效。')}</p>
+<AccordionCard
+  title="网页访问"
+  tip="适用于所有配置，修改自动保存，重启应用后生效。"
+  className="web-settings"
+  defaultOpen
+>
   <div class="address">
     <span class="hint">{$t('当前访问地址')}</span>
     <div class="address-row">
@@ -107,7 +116,11 @@
         value={host}
         oninput={(event) => edit(event.currentTarget.value, port)}
         placeholder="127.0.0.1"
-        disabled={!info}
+        onchange={commit}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+        disabled={!info || !$connected}
       />
       <p class="hint">{$t('127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。')}</p>
       <p class="hint">{$t('局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。')}</p>
@@ -123,7 +136,11 @@
         inputmode="numeric"
         value={port}
         oninput={(event) => edit(host, event.currentTarget.value)}
-        disabled={!info}
+        onchange={commit}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+        disabled={!info || !$connected}
       />
       {#if info?.port_override}
         <p class="notice">
@@ -134,7 +151,7 @@
       {/if}
     </div>
   </div>
-</section>
+</AccordionCard>
 
 <style>
   .address {

@@ -1,33 +1,32 @@
-<script lang="ts" generics="Id extends string">
+<script lang="ts" generics="Section extends { id: string; label: string }">
   import type { Snippet } from 'svelte';
   import { t } from '../i18n';
+  import SectionPanel from './SectionPanel.svelte';
   import SectionTabs from './SectionTabs.svelte';
 
   let {
     title,
     className = '',
     sections,
-    active,
     label,
-    onselect,
-    actions,
+    empty,
     children,
   }: {
     title: string;
     className?: string;
-    sections: readonly { id: Id; label: string }[];
-    active: Id | '';
+    sections: readonly Section[];
     label: string;
-    onselect: (id: Id) => void;
-    actions?: Snippet;
-    children: Snippet;
+    empty?: Snippet;
+    children: Snippet<[Section]>;
   } = $props();
 
   let page: HTMLDivElement;
+  let selectedId = $state<Section['id']>();
+  const active = $derived(sections.find((section) => section.id === selectedId) ?? sections[0]);
 
-  function select(id: Id): void {
-    if (id === active) return;
-    onselect(id);
+  function select(id: Section['id']): void {
+    if (id === active?.id) return;
+    selectedId = id;
     page.scrollTop = 0;
   }
 </script>
@@ -35,15 +34,18 @@
 <div class="section-page {className}" bind:this={page}>
   <div class="section-layout">
     <header class="section-header">
-      <div class="section-title-row">
-        <h1>{$t(title)}</h1>
-        {@render actions?.()}
-      </div>
-      {#if sections.length}
-        <SectionTabs {sections} {active} {label} onselect={select} />
+      <h1>{$t(title)}</h1>
+      {#if active}
+        <SectionTabs {sections} active={active.id} {label} onselect={select} />
       {/if}
     </header>
-    {@render children()}
+    {#each sections as section (section.id)}
+      <SectionPanel id={section.id} active={active?.id === section.id}>
+        {@render children(section)}
+      </SectionPanel>
+    {:else}
+      {@render empty?.()}
+    {/each}
   </div>
 </div>
 
@@ -65,12 +67,6 @@
     z-index: 2;
     background: var(--bg);
     padding: 20px 0 12px;
-  }
-  .section-title-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
   }
   .section-header h1 {
     margin: 0;

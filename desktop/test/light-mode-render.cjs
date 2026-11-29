@@ -127,6 +127,9 @@ async function main() {
     await window.loadURL(url + '?settings=1#/default_config/settings');
     await waitForPage(window, '!!document.querySelector("[aria-controls=global-settings]")');
     await window.webContents.executeJavaScript('document.querySelector("[aria-controls=global-settings]").click()');
+    assert.deepEqual(await window.webContents.executeJavaScript('Array.from(document.querySelectorAll("#global-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
+      ['true', 'false']);
+    await window.webContents.executeJavaScript('document.querySelector(".desktop-settings .head").click()');
     const settingsReady = async () => {
       for (let count = 0; count < 100; count++) {
         if (await window.webContents.executeJavaScript('Boolean(document.querySelector("#desktop-close-action") && !document.querySelector("#desktop-close-action").disabled)')) return;
@@ -138,15 +141,12 @@ async function main() {
     assert.deepEqual(await window.webContents.executeJavaScript('Array.from(document.querySelector("#desktop-close-action").options, option => option.textContent)'),
       ['仅关闭窗口', '开启轻量模式', '询问']);
     async function saveCloseAction(action) {
-      const old = mode.closeAction;
       await window.webContents.executeJavaScript(`(() => {
         const select = document.querySelector('#desktop-close-action');
         select.value = ${JSON.stringify(action)};
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      assert.equal(mode.closeAction, old, 'editing does not apply the close action before saving');
-      await window.webContents.executeJavaScript('document.querySelector(".settings-page .section-header [type=submit]").click()');
-      await waitForPage(window, 'document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
+      await settingsReady();
       assert.equal(mode.closeAction, action);
       assert.equal(readWindowMode(settingsFile), action);
     }
@@ -273,7 +273,7 @@ async function main() {
         const desktop = document.querySelector('.desktop-settings');
         const visiblePage = document.querySelector('.settings-page');
         const equalTitles = [web, desktop].every(card => {
-          const title = getComputedStyle(card.querySelector('h2'));
+          const title = getComputedStyle(card.querySelector('.head .name'));
           return title.color === getComputedStyle(card).color && Number(title.fontWeight) >= 600;
         });
         const fields = ['web-listen-host', 'web-listen-port', 'desktop-close-action'].every(id => {
@@ -285,7 +285,7 @@ async function main() {
         });
         return equalTitles && fields && visiblePage.scrollWidth <= visiblePage.clientWidth
           && web.getBoundingClientRect().bottom < desktop.getBoundingClientRect().top
-          && document.querySelectorAll('.settings-page button[type=submit]').length === 1;
+          && document.querySelectorAll('.settings-page button[type=submit]').length === 0;
       })()`), true);
     }
     if (mode.closeAction !== '询问') await saveCloseAction('询问');

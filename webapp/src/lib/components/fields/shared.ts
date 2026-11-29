@@ -53,8 +53,6 @@ export function currencyLabel(currency: string | undefined): string {
   return currency === 'creditpoints' ? '信用点' : '竞技币';
 }
 
-export type ConfigWriter = typeof setConfigValue;
-
 function fieldKey(field: PanelField): string {
   if (!field.key) throw new Error(`字段 ${field.label} 缺少配置键`);
   return field.key;
@@ -65,9 +63,8 @@ export async function saveFieldValue(
   dir: string,
   field: PanelField,
   value: unknown,
-  write: ConfigWriter = setConfigValue,
 ): Promise<boolean> {
-  return write(dir, fieldKey(field), value);
+  return setConfigValue(dir, fieldKey(field), value);
 }
 
 /**
@@ -80,7 +77,6 @@ export async function saveNumberValue(
   field: PanelField,
   raw: string,
   current: unknown,
-  write: ConfigWriter = setConfigValue,
 ): Promise<boolean> {
   const text = raw.trim();
   const n = Number(text);
@@ -93,9 +89,9 @@ export async function saveNumberValue(
   }
   let v = n;
   if (field.max !== undefined && v > field.max) v = field.max;
-  if (field.coerce === 'int') return write(dir, fieldKey(field), Math.trunc(v));
+  if (field.coerce === 'int') return setConfigValue(dir, fieldKey(field), Math.trunc(v));
   // 现值是字符串则保持字符串
-  return write(dir, fieldKey(field), typeof current === 'string' ? String(v) : v);
+  return setConfigValue(dir, fieldKey(field), typeof current === 'string' ? String(v) : v);
 }
 
 /** select 字段保存：coerce='int' 时转 int，否则 value 原样保存 */
@@ -103,8 +99,7 @@ export async function saveSelectValue(
   dir: string,
   field: PanelField,
   raw: string,
-  write: ConfigWriter = setConfigValue,
 ): Promise<boolean> {
   const v = field.coerce === 'int' ? Math.trunc(Number(raw)) : raw;
-  return write(dir, fieldKey(field), v);
+  return setConfigValue(dir, fieldKey(field), v);
 }

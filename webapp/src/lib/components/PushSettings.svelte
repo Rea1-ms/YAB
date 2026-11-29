@@ -1,25 +1,18 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { api } from '../api';
-  import { meta } from '../stores';
+  import { meta, setConfigValue } from '../stores';
   import { t, tNow } from '../i18n';
   import { toast } from '../toast';
   import { collapse } from '../motion';
+  import AccordionCard from './AccordionCard.svelte';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
   import type { ConfigArgs, PushChannel } from '../types';
-  import type { PushDraft } from '../settings-drafts.svelte';
+  import type { PushDraft, PushEditor } from '../settings-drafts.svelte';
 
-  let {
-    dir,
-    args,
-    stage,
-    draft = $bindable(),
-  }: {
-    dir: string;
-    args: ConfigArgs;
-    stage: (key: string, value: unknown) => void;
-    draft?: PushDraft;
-  } = $props();
+  let { dir, args, editor }: { dir: string; args: ConfigArgs; editor: PushEditor } = $props();
+  const draft = $derived(editor.draft);
   const providers = $derived($meta?.push_providers ?? []);
   const savedChannels = $derived(
     Array.isArray(args.push_onepush) && providers.length
@@ -33,13 +26,36 @@
   let testing = $state<number | null>(null);
   const busy = $derived(testing !== null);
 
-  export function isTesting(): boolean {
-    return busy;
+  function flush(): void {
+    void editor.autoSave.flush();
   }
 
-  export function changedChannels(): PushChannel[] | undefined {
-    return draft?.channels.map((_, index) => buildChannel(index));
+  function requestSave(debounce = false): void {
+    const revision = ++editor.revision;
+    const save = () => saveChannels(revision);
+    if (debounce) editor.autoSave.schedule(save);
+    else void editor.autoSave.commit(save);
   }
+
+  async function saveChannels(revision: number): Promise<boolean> {
+    const current = editor.draft;
+    if (!current) return true;
+    let values: PushChannel[];
+    try {
+      values = current.channels.map((channel, index) =>
+        buildChannel(channel, current.extraParams[index]),
+      );
+    } catch (error) {
+      editor.validationError = error instanceof Error ? error.message : String(error);
+      return false;
+    }
+    editor.validationError = undefined;
+    const saved = await setConfigValue(dir, 'push_onepush', values);
+    if (saved && editor.revision === revision) editor.draft = undefined;
+    return saved;
+  }
+
+  onDestroy(flush);
 
   const labels: Record<string, string> = {
     device_key: '设备密钥',
@@ -75,16 +91,15 @@
   }
 
   function editChannels(): PushDraft {
-    if (!draft) {
-      draft = { channels: structuredClone(savedChannels), extraParams: [...extraDrafts] };
-    }
-    return draft;
+    editor.draft ??= { channels: structuredClone(savedChannels), extraParams: [...extraDrafts] };
+    return editor.draft;
   }
 
   function addChannel(): void {
     const current = editChannels();
     current.channels.push({ provider: 'telegram', enabled: true, params: {}, proxy: '' });
     current.extraParams.push('{}');
+    requestSave();
   }
 
   function removeChannel(index: number): void {
@@ -92,6 +107,7 @@
     current.channels.splice(index, 1);
     current.extraParams.splice(index, 1);
     expandedParams.splice(index, 1);
+    requestSave();
   }
 
   function changeProvider(index: number, provider: string): void {
@@ -104,14 +120,14 @@
       proxy: provider === 'system' ? '' : channel.proxy,
     };
     current.extraParams[index] = '{}';
+    requestSave();
   }
 
-  function buildChannel(index: number): PushChannel {
-    const channel = channels[index];
+  function buildChannel(channel: PushChannel, rawParams: string): PushChannel {
     if (channel.provider === 'system') return { ...channel, params: {}, proxy: '' };
     let extra: unknown;
     try {
-      extra = JSON.parse(extraDrafts[index] || '{}');
+      extra = JSON.parse(rawParams || '{}');
     } catch {
       throw new Error(tNow()('更多参数需要填写有效的 JSON 对象'));
     }
@@ -127,7 +143,7 @@
   async function testChannel(index: number): Promise<void> {
     testing = index;
     try {
-      const channel = { ...buildChannel(index), enabled: true };
+      const channel = { ...buildChannel(channels[index], extraDrafts[index]), enabled: true };
       const result = await api.config.testPush(dir, channel);
       if (result) toast(result.success ? 'success' : 'error', tNow()(result.message));
     } catch (error) {
@@ -138,9 +154,12 @@
   }
 </script>
 
-<section class="card settings-card push-settings">
-  <h2>{$t('推送通知')}</h2>
-  <p class="hint">{$t('支持本机系统通知和多个远程渠道。旧推送配置会自动沿用。')}</p>
+<AccordionCard
+  title="推送通知"
+  tip="支持本机系统通知和多个远程渠道。旧推送配置会自动沿用。"
+  className="push-settings"
+  defaultOpen
+>
   {#each [['push_after_error', '出错时推送'], ['push_after_completion', '完成后推送']] as [key, label] (key)}
     <div class="form-field switch-field">
       <label class="form-field-label" for={key}>{$t(label)}</label>
@@ -148,7 +167,7 @@
         id={key}
         checked={Boolean(args[key])}
         {label}
-        onchange={(value) => stage(key, value)}
+        onchange={(value) => void setConfigValue(dir, key, value)}
       />
     </div>
   {/each}
@@ -168,6 +187,7 @@
           label="启用渠道"
           onchange={(value) => {
             editChannels().channels[index].enabled = value;
+            requestSave();
           }}
         />
         <button
@@ -215,8 +235,10 @@
                 autocomplete="off"
                 disabled={busy}
                 value={String(channel.params[key] ?? '')}
+                onchange={flush}
                 oninput={(event) => {
                   editChannels().channels[index].params[key] = event.currentTarget.value;
+                  requestSave(true);
                 }}
               />
             </div>
@@ -233,8 +255,10 @@
                 value={channel.proxy ?? ''}
                 disabled={busy}
                 placeholder="http://127.0.0.1:7890"
+                onchange={flush}
                 oninput={(event) => {
                   editChannels().channels[index].proxy = event.currentTarget.value;
+                  requestSave(true);
                 }}
               />
               <span class="hint">{$t('留空使用系统网络设置。')}</span>
@@ -274,8 +298,10 @@
                 disabled={busy}
                 spellcheck="false"
                 value={extraDrafts[index] ?? '{}'}
+                onchange={flush}
                 oninput={(event) => {
                   editChannels().extraParams[index] = event.currentTarget.value;
+                  requestSave(true);
                 }}></textarea>
             </div>
           {/if}
@@ -287,6 +313,9 @@
     </div>
   {/each}
   {#if channels.length === 0}<p class="hint empty">{$t('尚未配置推送渠道')}</p>{/if}
+  {#if editor.validationError}
+    <p class="hint" role="status">{editor.validationError}</p>
+  {/if}
   <div class="push-actions">
     <button
       class="btn"
@@ -297,7 +326,7 @@
       {$t('添加渠道')}
     </button>
   </div>
-</section>
+</AccordionCard>
 
 <style>
   .push-channel {

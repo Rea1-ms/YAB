@@ -28,25 +28,15 @@
     dir,
     field,
     args,
-    stage,
-    blockActions = false,
     id,
     descriptionId,
   }: {
     dir: string;
     field: PanelField;
     args: ConfigArgs;
-    stage?: (key: string, value: unknown) => void;
-    blockActions?: boolean;
     id?: string;
     descriptionId?: string;
   } = $props();
-
-  async function write(config: string, key: string, value: unknown): Promise<boolean> {
-    if (!stage) return setConfigValue(config, key, value);
-    stage(key, value);
-    return true;
-  }
 
   // __ 开头的字段（actions）无配置键
   const value = $derived(field.key && !field.key.startsWith('__') ? args[field.key] : undefined);
@@ -56,8 +46,8 @@
   /** lesson_editor：同时保存 lesson_times 与 lesson_each_region_object_priority */
   async function saveLesson(times: number[], priorities: string[][]): Promise<void> {
     if (!field.key) return;
-    await write(dir, field.key, times);
-    await write(dir, 'lesson_each_region_object_priority', priorities);
+    await setConfigValue(dir, field.key, times);
+    await setConfigValue(dir, 'lesson_each_region_object_priority', priorities);
   }
 
   /** sweep_editor：保存走 set_sweep RPC */
@@ -72,23 +62,17 @@
     {descriptionId}
     label={field.label}
     checked={value === true}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'text'}
-  <TextField
-    {id}
-    {descriptionId}
-    {value}
-    immediate={!!stage}
-    onSave={(raw) => void saveFieldValue(dir, field, raw, write)}
-  />
+  <TextField {id} {descriptionId} {value} onSave={(raw) => saveFieldValue(dir, field, raw)} />
 {:else if field.type === 'number'}
   <NumberField
     {id}
     {descriptionId}
     {value}
     max={field.max}
-    onSave={(raw) => void saveNumberValue(dir, field, raw, value, write)}
+    onSave={(raw) => saveNumberValue(dir, field, raw, value)}
   />
 {:else if field.type === 'select'}
   <select
@@ -96,7 +80,7 @@
     {id}
     aria-describedby={descriptionId}
     value={value == null ? '' : String(value)}
-    onchange={(e) => void saveSelectValue(dir, field, e.currentTarget.value, write)}
+    onchange={(e) => void saveSelectValue(dir, field, e.currentTarget.value)}
   >
     <option value="" disabled>{$t('请选择')}</option>
     {#each toOptionPairs(field.options as OptionItem[] | undefined) as [v, label] (v)}
@@ -107,35 +91,31 @@
   <Checklist
     options={toPlainStrings(field.options)}
     {value}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'shop_checklist'}
-  <ShopChecklist
-    rows={shopRows}
-    {value}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
-  />
+  <ShopChecklist rows={shopRows} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
 {:else if field.type === 'ordered_checklist'}
   <OrderedChecklist
     options={toPlainStrings(field.options)}
     {value}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'student_text'}
   <StudentText
     options={toPlainStrings(field.options)}
     {value}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
+    onchange={(v) => saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'slots_select'}
   <SlotsSelect
     options={toPlainStrings(field.options)}
     {value}
     coerce={field.coerce}
-    onchange={(v) => void saveFieldValue(dir, field, v, write)}
+    onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'tag_list'}
-  <TagList {value} onchange={(v) => void saveFieldValue(dir, field, v, write)} />
+  <TagList {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
 {:else if field.type === 'lesson_editor'}
   <LessonEditor
     regions={toPlainStrings(field.options)}
@@ -153,7 +133,7 @@
     onSave={saveSweep}
   />
 {:else if field.type === 'actions'}
-  <ActionsField actions={field.actions ?? []} {dir} disabled={blockActions} />
+  <ActionsField actions={field.actions ?? []} {dir} />
 {:else}
   <span class="dim">{$t('未知字段类型：{0}').replace('{0}', () => field.type)}</span>
 {/if}

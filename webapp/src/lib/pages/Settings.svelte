@@ -1,15 +1,15 @@
 <script lang="ts">
   import { readable } from 'svelte/store';
   import { api } from '../api';
-  import { connected, getDirStores, meta } from '../stores';
+  import { connected, getDirStores, meta, setConfigValue } from '../stores';
   import { toast } from '../toast';
-  import { getProfileDraft, globalDraft } from '../settings-drafts.svelte';
+  import { getProfileDraft } from '../settings-drafts.svelte';
   import { t, tNow } from '../i18n';
+  import AccordionCard from '../components/AccordionCard.svelte';
   import SectionPage from '../components/SectionPage.svelte';
-  import SectionPanel from '../components/SectionPanel.svelte';
   import Switch from '../components/Switch.svelte';
   import TextField from '../components/TextField.svelte';
-  import PanelAccordion from '../components/fields/PanelAccordion.svelte';
+  import PanelList from '../components/fields/PanelList.svelte';
   import WebServerSettings from '../components/WebServerSettings.svelte';
   import DesktopSettings from '../components/DesktopSettings.svelte';
   import PushSettings from '../components/PushSettings.svelte';
@@ -113,67 +113,13 @@
     { id: 'task-settings', label: '任务与功能' },
     { id: 'global-settings', label: '应用全局设置' },
   ] as const;
-  type SectionId = (typeof sections)[number]['id'];
-  let activeSection = $state<SectionId>('profile-settings');
-  const isGlobal = $derived(activeSection === 'global-settings');
   const formId = $props.id();
-  let pushSettings = $state<PushSettings>();
-  let webSettings = $state<WebServerSettings>();
-  let desktopSettings = $state<DesktopSettings>();
-  // 外层按配置目录重新挂载此页。
   // svelte-ignore state_referenced_locally
   const profileDraft = getProfileDraft(dir);
-  const saving = $derived(profileDraft.saving || globalDraft.saving);
-  const args = $derived({ ...$argsStore, ...profileDraft.fields });
-  const profileChanged = $derived(
-    Object.keys(profileDraft.fields).length > 0 || !!profileDraft.push,
-  );
-  const globalChanged = $derived(!!globalDraft.web || !!globalDraft.closeAction);
-  const changed = $derived(isGlobal ? globalChanged : profileChanged);
-  const canSave = $derived(
-    changed &&
-      !saving &&
-      (isGlobal
-        ? !globalDraft.web || ($connected && !!globalDraft.webSettings)
-        : $connected && !!$argsStore && !configError && !pushSettings?.isTesting()),
-  );
+  const args = $derived($argsStore ?? {});
 
-  function stage(key: string, value: unknown): void {
-    const current = $argsStore?.[key];
-    const unchanged =
-      value === current || (typeof value === 'string' && value === String(current ?? ''));
-    if (unchanged) delete profileDraft.fields[key];
-    else profileDraft.fields[key] = value;
-  }
-
-  async function save(): Promise<void> {
-    if (!canSave) return;
-    const scope = isGlobal ? globalDraft : profileDraft;
-    scope.saving = true;
-    try {
-      if (scope === globalDraft) {
-        const web = webSettings;
-        const desktop = desktopSettings;
-        if ((await web?.save()) === false || (await desktop?.save()) === false) return;
-        toast('success', tNow()('设置已保存'));
-        return;
-      }
-      const values = { ...profileDraft.fields };
-      const channels = pushSettings?.changedChannels();
-      if (channels) values.push_onepush = channels;
-      const result = await api.config.save(dir, values);
-      if (result === undefined) return;
-      profileDraft.fields = {};
-      profileDraft.push = undefined;
-      toast(
-        'success',
-        tNow()(channels ? '推送设置已保存；正在运行的配置需停止后重新启动。' : '设置已保存'),
-      );
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : String(error));
-    } finally {
-      scope.saving = false;
-    }
+  function updateField(key: string, value: unknown): Promise<boolean> {
+    return setConfigValue(dir, key, value);
   }
 
   /** 拉取下拉选项：multi_emulator_names 用中文显示名，其余原样 */
@@ -207,12 +153,11 @@
     }
   }
 
-  function pickAdb(addr: string): void {
+  async function pickAdb(addr: string): Promise<void> {
     const match = addr.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/);
     const host = match ? (match[1] ?? match[2]) : addr;
     const port = match?.[3] ?? '';
-    stage('adbIP', host);
-    stage('adbPort', port);
+    if ((await api.config.save(dir, { adbIP: host, adbPort: port })) === undefined) return;
     toast(
       'success',
       tNow()('已选择设备：{0}').replace('{0}', () => addr),
@@ -245,173 +190,105 @@
   );
 </script>
 
-<SectionPage
-  title="设置"
-  className="settings-page"
-  {sections}
-  active={activeSection}
-  label="设置分类"
-  onselect={(id) => (activeSection = id)}
->
-  {#snippet actions()}
-    <div class="save-actions">
-      <span class="dim" role="status">{changed ? $t('有未保存的更改') : ''}</span>
-      <button class="btn primary" type="submit" form={formId} disabled={!canSave}>
-        {saving ? $t('保存中…') : $t('保存')}
-      </button>
-    </div>
-  {/snippet}
-
-  <form
-    id={formId}
-    onsubmit={(event) => {
-      event.preventDefault();
-      void save();
-    }}
-  >
-    <fieldset class="section-cards" disabled={saving || !$argsStore} hidden={isGlobal}>
-      {#if configError}
-        <p class="config-error" role="alert">{configError}</p>
-      {/if}
-      <SectionPanel id="profile-settings" active={activeSection === 'profile-settings'}>
-        {#if !configError}
-          {#each SECTIONS as sec (sec.title)}
-            <section class="card sec settings-card">
-              <h2>{$t(sec.title)}</h2>
-              {#if sec.hint}
-                <p class="hint">{$t(sec.hint)}</p>
-              {/if}
-              {#each sec.fields as f (f.key)}
-                {@const descriptionId = f.hint ? formId + '-' + f.key + '-help' : undefined}
-                {#if f.kind === 'switch'}
-                  <div class="form-field switch-field">
-                    <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
-                    <Switch
-                      id={f.key}
-                      label={f.label}
-                      checked={Boolean(args[f.key])}
-                      onchange={(v) => stage(f.key, v)}
-                    />
-                  </div>
-                {:else}
-                  <div class="form-field">
-                    <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
-                    <div class="form-field-control">
-                      {#if f.kind === 'select'}
-                        <select
-                          id={f.key}
-                          class="input"
-                          aria-describedby={descriptionId}
-                          value={String(args[f.key] ?? '')}
-                          onchange={(event) => stage(f.key, event.currentTarget.value)}
-                        >
-                          <option value="" disabled>{$t('请选择')}</option>
-                          {#each optEntries(f, $meta) as [value, label] (value)}
-                            <option {value}>{$t(label)}</option>
-                          {/each}
-                        </select>
-                      {:else}
-                        <TextField
-                          id={f.key}
-                          {descriptionId}
-                          value={args[f.key]}
-                          immediate
-                          onSave={(raw) => stage(f.key, raw)}
-                          placeholder={f.placeholder ? $t(f.placeholder) : undefined}
-                        />
-                      {/if}
-                      {#if f.hint}<p id={descriptionId} class="hint">{$t(f.hint)}</p>{/if}
-                    </div>
-                  </div>
-                {/if}
-              {/each}
-              {#if sec.adb}
-                <div class="adb-tools">
-                  <button
-                    class="btn primary"
-                    type="button"
-                    disabled={connecting || searching}
-                    onclick={connectAdb}
-                  >
-                    {connecting ? $t('连接中…') : $t('连接设备')}
-                  </button>
-                  <button
-                    class="btn"
-                    type="button"
-                    disabled={searching || connecting}
-                    onclick={searchAdb}
-                  >
-                    {searching ? $t('刷新中…') : $t('刷新设备列表')}
-                  </button>
-                  {#if adbResults}
-                    {#each adbResults as addr (addr)}
-                      <button
-                        class="chip"
-                        type="button"
-                        title={$t('点击选择设备')}
-                        onclick={() => pickAdb(addr)}
-                      >
-                        {addr}
-                      </button>
-                    {/each}
-                  {/if}
-                </div>
-              {/if}
-            </section>
-          {/each}
+<SectionPage title="设置" className="settings-page" {sections} label="设置分类">
+  {#snippet children(section)}
+    {#if section.id === 'global-settings'}
+      <WebServerSettings />
+      <DesktopSettings />
+    {:else if configError}
+      <p class="config-error" role="alert">{configError}</p>
+    {:else}
+      <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
+        {#if section.id === 'profile-settings'}
+          {@render deviceCards()}
+        {:else if section.id === 'push-settings'}
+          <PushSettings {dir} {args} editor={profileDraft.push} />
+        {:else}
+          <PanelList {dir} {args} panels={settingsPanels} />
         {/if}
-      </SectionPanel>
-
-      <SectionPanel id="push-settings" active={activeSection === 'push-settings'}>
-        {#if !configError}
-          <PushSettings
-            {dir}
-            {args}
-            {stage}
-            bind:draft={profileDraft.push}
-            bind:this={pushSettings}
-          />
-        {/if}
-      </SectionPanel>
-
-      <SectionPanel id="task-settings" active={activeSection === 'task-settings'}>
-        {#if !configError}
-          {#each settingsPanels as p (p.id)}
-            <PanelAccordion {dir} panel={p} {args} {stage} blockActions={profileChanged} />
-          {/each}
-        {/if}
-      </SectionPanel>
-    </fieldset>
-
-    <SectionPanel id="global-settings" active={activeSection === 'global-settings'}>
-      <fieldset class="section-cards" disabled={saving}>
-        <WebServerSettings
-          bind:draft={globalDraft.web}
-          bind:info={globalDraft.webSettings}
-          bind:this={webSettings}
-        />
-        <DesktopSettings
-          bind:draft={globalDraft.closeAction}
-          bind:saved={globalDraft.savedCloseAction}
-          bind:this={desktopSettings}
-        />
       </fieldset>
-    </SectionPanel>
-  </form>
+    {/if}
+  {/snippet}
 </SectionPage>
 
+{#snippet deviceCards()}
+  {#each SECTIONS as sec, index (sec.title)}
+    <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
+      {#each sec.fields as f (f.key)}
+        {@const descriptionId = f.hint ? formId + '-' + f.key + '-help' : undefined}
+        {#if f.kind === 'switch'}
+          <div class="form-field switch-field">
+            <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
+            <Switch
+              id={f.key}
+              label={f.label}
+              checked={Boolean(args[f.key])}
+              onchange={(v) => void updateField(f.key, v)}
+            />
+          </div>
+        {:else}
+          <div class="form-field">
+            <label class="form-field-label" for={f.key}>{$t(f.label)}</label>
+            <div class="form-field-control">
+              {#if f.kind === 'select'}
+                <select
+                  id={f.key}
+                  class="input"
+                  aria-describedby={descriptionId}
+                  value={String(args[f.key] ?? '')}
+                  onchange={(event) => void updateField(f.key, event.currentTarget.value)}
+                >
+                  <option value="" disabled>{$t('请选择')}</option>
+                  {#each optEntries(f, $meta) as [value, label] (value)}
+                    <option {value}>{$t(label)}</option>
+                  {/each}
+                </select>
+              {:else}
+                <TextField
+                  id={f.key}
+                  {descriptionId}
+                  value={args[f.key]}
+                  onSave={(raw) => updateField(f.key, raw)}
+                  placeholder={f.placeholder ? $t(f.placeholder) : undefined}
+                />
+              {/if}
+              {#if f.hint}<p id={descriptionId} class="hint">{$t(f.hint)}</p>{/if}
+            </div>
+          </div>
+        {/if}
+      {/each}
+      {#if sec.adb}
+        <div class="adb-tools">
+          <button
+            class="btn primary"
+            type="button"
+            disabled={connecting || searching}
+            onclick={connectAdb}
+          >
+            {connecting ? $t('连接中…') : $t('连接设备')}
+          </button>
+          <button class="btn" type="button" disabled={searching || connecting} onclick={searchAdb}>
+            {searching ? $t('刷新中…') : $t('刷新设备列表')}
+          </button>
+          {#if adbResults}
+            {#each adbResults as addr (addr)}
+              <button
+                class="chip"
+                type="button"
+                title={$t('点击选择设备')}
+                onclick={() => pickAdb(addr)}
+              >
+                {addr}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+    </AccordionCard>
+  {/each}
+{/snippet}
+
 <style>
-  .save-actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    text-align: end;
-  }
-  .save-actions .btn {
-    flex: none;
-  }
   .adb-tools {
     display: flex;
     gap: 8px;

@@ -3,16 +3,11 @@
   import { closeActions, type CloseAction } from '../desktop';
   import { t, tNow } from '../i18n';
   import { toast } from '../toast';
+  import AccordionCard from './AccordionCard.svelte';
 
   const desktop = window.yabDesktop;
-  let {
-    draft = $bindable(),
-    saved = $bindable(),
-  }: {
-    draft?: CloseAction;
-    saved?: CloseAction;
-  } = $props();
-  const action = $derived(draft ?? saved ?? '询问');
+  let saved = $state<CloseAction>();
+  let draft = $state<CloseAction>();
 
   $effect(() => {
     if (!desktop?.getCloseAction) return;
@@ -31,43 +26,39 @@
     };
   });
 
-  export async function save(): Promise<boolean> {
-    if (!draft) return true;
-    if (!desktop?.setCloseAction) return false;
+  async function save(action: CloseAction): Promise<void> {
+    if (!desktop?.setCloseAction || action === saved || draft) return;
+    draft = action;
     try {
-      saved = await desktop.setCloseAction(draft);
-      draft = undefined;
-      return true;
+      saved = await desktop.setCloseAction(action);
+      toast('success', tNow()('桌面设置已保存'));
     } catch {
       toast('error', tNow()('无法保存桌面设置'));
-      return false;
+    } finally {
+      draft = undefined;
     }
   }
 </script>
 
 {#if desktop?.getCloseAction}
-  <section class="card settings-card desktop-settings">
-    <h2>{$t('桌面应用')}</h2>
+  <AccordionCard title="桌面应用" className="desktop-settings">
     <div class="form-field">
       <label class="form-field-label" for="desktop-close-action">{$t('关闭窗口时的操作')}</label>
       <div class="form-field-control">
         <select
           id="desktop-close-action"
           class="input"
-          value={action}
-          disabled={saved === undefined}
-          onchange={(event) => {
-            const value = event.currentTarget.value as CloseAction;
-            draft = value === saved ? undefined : value;
-          }}
+          value={draft ?? saved ?? '询问'}
+          disabled={saved === undefined || draft !== undefined}
+          onchange={(event) => void save(event.currentTarget.value as CloseAction)}
         >
           {#each closeActions as option (option)}
             <option value={option}>{$t(option)}</option>
           {/each}
         </select>
         <p class="hint">{$t('仅关闭窗口会隐藏到托盘；轻量模式会释放界面，后台任务继续运行。')}</p>
-        <p class="hint">{$t('适用于当前桌面应用，保存后立即生效。')}</p>
+        <p class="hint">{$t('适用于当前桌面应用，选择后立即生效。')}</p>
       </div>
     </div>
-  </section>
+  </AccordionCard>
 {/if}

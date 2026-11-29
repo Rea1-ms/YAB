@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { prepareBuildInput } = require('../build-inputs.cjs');
+const { watchConfigWrites } = require('./config-writes.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -107,10 +108,21 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/second/schedule"]');
     await until('document.querySelectorAll(".editor-toggle").length > 1');
+    assert.equal(await run(`(() => {
+      const table = document.querySelector('#schedule-daily .table-wrap');
+      return table.scrollWidth <= table.clientWidth;
+    })()`), true, 'the desktop schedule table should show all actions');
     window.webContents.debugger.attach('1.3');
     const key = (key, windowsVirtualKeyCode) => window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
       type: 'keyDown', key, windowsVirtualKeyCode,
     });
+    const checkActiveTab = async id => {
+      await until(`document.activeElement?.id === "${id}-tab" && document.getElementById("${id}")?.offsetWidth > 0`);
+      assert.deepEqual(await run(`Array.from(document.querySelectorAll('[role=tab][tabindex="0"]'), tab => [
+        tab.id, tab.getAttribute('aria-selected'),
+        document.getElementById(tab.getAttribute('aria-controls'))?.getAttribute('aria-labelledby'),
+      ])`), [[id + '-tab', 'true', id + '-tab']]);
+    };
     const openPicker = async selector => {
       const select = 'document.querySelector(' + JSON.stringify(selector) + ')';
       const styles = await run(`(() => {
@@ -143,16 +155,26 @@ async function checkNavigation() {
     await until('!document.querySelector(".editor-motion")');
     await motion('no-preference');
 
+    assert.deepEqual(await run('Array.from(document.querySelectorAll(".schedule-page [role=tab]"), tab => tab.textContent.trim())'), ['每日任务', '主线和活动']);
+    await run('document.querySelector("#schedule-daily-tab").focus()');
+    await checkActiveTab('schedule-daily');
+    await key('ArrowRight', 39);
+    await checkActiveTab('schedule-story');
+    await until('document.querySelectorAll("#schedule-story .form-field").length === 3');
+    assert.equal(await run('document.querySelector("#schedule-daily").offsetWidth'), 0);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#schedule-story .acc h2"), title => title.textContent)'), ['剧情推进', '活动一键执行']);
+    assert.equal(await run('document.querySelector("#schedule-story .acc button[aria-expanded]")'), null);
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#schedule-story .actions button"), button => button.textContent.trim())'),
+      ['开始推主线剧情', '开始推小组剧情', '开始推支线剧情', '推活动剧情', '推活动任务', '推活动挑战']);
+    await key('ArrowLeft', 37);
+    await checkActiveTab('schedule-daily');
+    assert.equal(await run('document.querySelector(".schedule-page .section-header button[type=submit]")'), null);
+
     await click('.nav a[href="#/second/settings"]');
     await until('document.querySelector("#profile-settings")?.offsetWidth > 0');
     assert.equal(await run('document.querySelector("#task-settings").offsetWidth'), 0);
-    const checkActiveTab = async id => {
-      await until(`document.activeElement?.id === "${id}-tab" && document.getElementById("${id}")?.offsetWidth > 0`);
-      assert.deepEqual(await run(`Array.from(document.querySelectorAll('[role=tab][tabindex="0"]'), tab => [
-        tab.id, tab.getAttribute('aria-selected'),
-        document.getElementById(tab.getAttribute('aria-controls'))?.getAttribute('aria-labelledby'),
-      ])`), [[id + '-tab', 'true', id + '-tab']]);
-    };
+    assert.deepEqual(await run('Array.from(document.querySelectorAll("#profile-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
+      ['true', 'false', 'false']);
     await run('document.querySelector("#profile-settings-tab").focus()');
     await key('ArrowRight', 39);
     await checkActiveTab('push-settings');
@@ -167,10 +189,16 @@ async function checkNavigation() {
     await click('[aria-controls=task-settings]');
     await until('document.querySelector("#task-settings")?.offsetWidth > 0');
     assert.equal(await run('document.querySelector("#profile-settings").offsetWidth'), 0);
-    await click('#task-settings .head');
-    await until('document.querySelector("#task-settings .body")?.getAnimations().length > 0');
-    await click('#task-settings .head');
-    await until('!document.querySelector("#task-settings .body")');
+    const taskPanels = await run(`Array.from(document.querySelectorAll('#task-settings .acc'), panel => ({
+      heading: panel.querySelector('.head .name')?.textContent.trim(),
+      fieldsVisible: !!panel.querySelector('.body .form-field')?.offsetWidth,
+      expanded: panel.querySelector('.head').getAttribute('aria-expanded'),
+    }))`);
+    assert.deepEqual(taskPanels, [
+      { heading: '编队选择', fieldsVisible: true, expanded: 'true' },
+      { heading: '推图设置', fieldsVisible: false, expanded: 'false' },
+      { heading: '其他设置', fieldsVisible: false, expanded: 'false' },
+    ]);
 
     await click('.cfg-toggle');
     await click('.cfg-btns button:nth-child(2)');
@@ -191,6 +219,12 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/second/config"]');
     await until('document.querySelector("#config-daily")?.offsetWidth > 0');
+    const collapsedPanel = '#config-daily .acc:nth-child(2)';
+    assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
+    await click(collapsedPanel + ' .head');
+    await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length > 0`);
+    await click(collapsedPanel + ' .head');
+    await until(`!document.querySelector('${collapsedPanel} .body')`);
     for (const [id, expected] of [
       ['config-daily', ['咖啡厅', '日程', '自动制造', '自动清好友白名单']],
       ['config-shops', ['商店购买', '竞技场商店购买']],
@@ -251,6 +285,62 @@ async function checkNavigation() {
     await open();
     await until('location.hash === "#/account/home" && document.querySelector(".cfg-block select")?.value === "account"');
     assert.deepEqual(await profileFiles(), before);
+
+    await click('.nav a[href="#/account/schedule"]');
+    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
+    await click('#schedule-story-tab');
+    const chapterInput = '#schedule-story input[type=text]';
+    await until(`!!document.querySelector('${chapterInput}:enabled')`);
+    assert.equal(await run('document.querySelector(".schedule-page .section-header button[type=submit]")'), null);
+    const chapterConfig = 'account/config.json';
+    const chapterPath = path.join(scratch, 'config', chapterConfig);
+    window.webContents.debugger.attach('1.3');
+    const waitForWrite = await watchConfigWrites(window.webContents.debugger);
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.focus();
+      input.value = '1';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForWrite('set', params => params.key === 'main_story_regions' && params.value === '1');
+    assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
+
+    const taskRequest = path.join(scratch, 'task-request.json');
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.value = 'reject';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#schedule-story .actions button').click();
+    })()`);
+    await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("模拟章节保存失败"))');
+    await until('document.querySelector("#schedule-story .actions button")?.matches(":enabled")');
+    await assert.rejects(fs.access(taskRequest), { code: 'ENOENT' });
+    assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
+
+    // Launch immediately, before the debounce timer can write the latest edit.
+    await run(`(() => {
+      const input = document.querySelector('${chapterInput}');
+      input.value = '1,2';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#schedule-story .actions button').click();
+    })()`);
+    await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已提交任务"))');
+    assert.deepEqual(JSON.parse(await fs.readFile(taskRequest, 'utf8')),
+      { config: 'account', task: 'main_story', chapters: '1,2' });
+
+    await click('.nav a[href="#/account/settings"]');
+    await until('!!document.querySelector(".settings-page")');
+    assert.equal(await run('document.querySelector(".settings-page .section-header button[type=submit]")'), null);
+    await click('.nav a[href="#/account/schedule"]');
+    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
+    await click('#schedule-story-tab');
+    await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelectorAll('#schedule-story .actions button:enabled').length === 6`);
+    const after = await profileFiles();
+    assert.deepEqual(JSON.parse(after[chapterConfig]), {
+      ...JSON.parse(before[chapterConfig]),
+      main_story_regions: '1,2',
+    });
+    assert.deepEqual({ ...after, [chapterConfig]: before[chapterConfig] }, before);
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

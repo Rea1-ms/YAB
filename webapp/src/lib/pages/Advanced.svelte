@@ -69,10 +69,6 @@
   async function saveBool(k: string, v: boolean): Promise<void> {
     await setConfigValue(dir, k, v);
   }
-
-  async function saveStr(k: string, raw: string): Promise<void> {
-    await setConfigValue(dir, k, raw);
-  }
 </script>
 
 <div class="page">
@@ -101,7 +97,7 @@
               onchange={(e) => saveNum(k, e.currentTarget.value)}
             />
           {:else if kindOf(v) === 'str'}
-            <TextField value={v} onSave={(raw) => saveStr(k, raw)} />
+            <TextField value={v} onSave={(raw) => setConfigValue(dir, k, raw)} />
           {:else}
             <div class="v-with-btn">
               <textarea

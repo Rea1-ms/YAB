@@ -157,7 +157,7 @@ export interface PanelGroup {
 export interface Panel {
   id: string;
   name: string;
-  page: 'config' | 'settings';
+  page: 'config' | 'settings' | 'schedule';
   tip?: string;
   groups: PanelGroup[];
 }

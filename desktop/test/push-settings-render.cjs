@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow } = require('electron');
+const { watchConfigWrites } = require('./config-writes.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const scratch = process.env.YAB_PUSH_TEST_DATA;
@@ -41,6 +42,10 @@ async function main() {
       offscreen: true, backgroundThrottling: false } });
   const errors = [];
   window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
+  await window.loadURL(`${url}/#/account/settings`);
+  const devtools = window.webContents.debugger;
+  devtools.attach('1.3');
+  const waitForSaved = await watchConfigWrites(devtools);
   const run = source => window.webContents.executeJavaScript(source);
   async function waitFor(source) {
     for (let count = 0; count < 150; count++) {
@@ -65,12 +70,9 @@ async function main() {
   async function saved() {
     return (await savedProfile()).push_onepush;
   }
-  const saveSelector = '.settings-page .section-header button[type="submit"]';
-  const save = () => run('document.querySelector(' + JSON.stringify(saveSelector) + ').click()');
-  const saveDisabled = 'document.querySelector(' + JSON.stringify(saveSelector) + ').disabled';
+  const waitForConfig = (key, matches) => waitForSaved('set', params => params.key === key && matches(params.value));
   const section = id => run('document.querySelector("[aria-controls=' + id + ']").click()');
 
-  await window.loadURL(`${url}/#/account/settings`);
   await section('push-settings');
   await waitFor('Array.from(document.querySelector("#push-provider-0")?.options ?? []).some(option => option.value === "system")');
   assert.equal(await run('document.querySelector("#push-0-token").value'), 'offline-ui-token');
@@ -78,50 +80,38 @@ async function main() {
   await click('添加渠道');
   await input('#push-provider-1', 'lark', 'change');
   await input('#push-1-webhook', 'https://notify.invalid/offline-hook');
-  // Test and save both use the visible draft, without sending outside the fixture.
+  // Test and autosave both use the edited channel.
   await run('document.querySelectorAll(".push-channel")[1].querySelector(":scope > button").click()');
   await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("推送成功"))');
   assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'deliveries.json'), 'utf8')).length, 1);
-  assert.equal((await saved()).length, 1, 'testing a draft must not save it');
-  const oldPort = (await savedProfile()).adbPort;
+  await waitForConfig('push_onepush', channels => channels[1]?.params.webhook === 'https://notify.invalid/offline-hook');
+  assert.equal((await saved())[1].params.webhook, 'https://notify.invalid/offline-hook');
   await section('profile-settings');
   await input('#adbPort', '6550');
-  assert.equal((await savedProfile()).adbPort, oldPort, 'editing a field keeps the saved profile intact');
+  await waitForConfig('adbPort', port => String(port) === '6550');
   await section('global-settings');
-  await waitFor('document.querySelector("#web-listen-port").matches(":enabled")');
-  assert.equal(await run(saveDisabled), true, 'profile edits do not belong to the global section');
+  await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
   await input('#web-listen-port', '24467');
+  await input('#web-listen-port', '24467', 'change');
+  await waitForSaved('webui_save', values => values.port === 24467);
+  assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'config/webui.json'), 'utf8')).port, 24467);
 
   await run('location.hash = "#/account/home"');
   await waitFor('!document.querySelector(".settings-page")');
-  assert.equal((await saved()).length, 1, 'leaving settings does not save the draft');
-  assert.equal((await savedProfile()).adbPort, oldPort);
   await run('history.back()');
   await waitFor('document.querySelector("#adbPort")?.value === "6550"');
   await section('push-settings');
   assert.equal(await run('document.querySelector("#push-1-webhook")?.value'), 'https://notify.invalid/offline-hook');
   await section('global-settings');
-  await waitFor('document.querySelector("#web-listen-port").matches(":enabled")');
+  await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
   assert.equal(await run('document.querySelector("#web-listen-port").value'), '24467');
-  await save();
-  await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("设置已保存"))');
-  assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'config/webui.json'), 'utf8')).port, 24467);
-  assert.equal((await savedProfile()).adbPort, oldPort);
   assert.equal(await run('getComputedStyle(document.querySelector(".address a")).textDecorationLine'), 'none');
   await run('navigator.clipboard.writeText = async text => { window.copiedAddress = text; }; document.querySelector(".address .copy").click()');
   await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已复制地址"))');
   assert.equal(await run('window.copiedAddress'), url);
-  await section('profile-settings');
-  assert.equal(await run('document.querySelector("#adbPort").value'), '6550');
-  await save();
-  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
-  assert.equal((await saved()).length, 2);
-  assert.equal(String((await savedProfile()).adbPort), '6550');
-
-  // Invalid JSON leaves the whole profile unchanged, including other edited fields.
+  // Invalid JSON stays in the editor while unrelated settings still autosave.
   await section('push-settings');
-  window.webContents.debugger.attach('1.3');
-  const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+  const motion = value => devtools.sendCommand('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value }],
   });
   const channel = 'document.querySelectorAll(".push-channel")[1]';
@@ -138,21 +128,23 @@ async function main() {
   await toggleExtra();
   await waitFor('!!' + extra);
   assert.equal(await run(extra + '.getAnimations().length'), 0);
-  window.webContents.debugger.detach();
+  const beforeInvalid = await saved();
   await input('.push-channel .extra-content textarea', '{');
+  await waitFor('document.querySelector(".push-settings [role=status]")?.textContent.includes("有效的 JSON")');
   await section('profile-settings');
+  await waitFor('document.querySelector("#adbPort:enabled")?.offsetWidth > 0');
   await input('#adbPort', '6551');
-  await save();
-  await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("有效的 JSON"))');
-  assert.equal((await saved()).length, 2);
-  assert.equal(String((await savedProfile()).adbPort), '6550');
+  await waitForConfig('adbPort', port => String(port) === '6551');
+  assert.equal(String((await savedProfile()).adbPort), '6551');
+  assert.deepEqual(await saved(), beforeInvalid);
   await section('push-settings');
-  await input('.push-channel .extra-content textarea', '{}');
-  await save();
-  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
+  await input('.push-channel .extra-content textarea', '{"title":"offline"}');
+  await waitForConfig('push_onepush', channels => channels[1]?.params.title === 'offline');
+  await waitFor('!document.querySelector(".push-settings [role=status]")');
+  assert.equal(await run('document.querySelector(".push-settings [role=status]")'), null);
 
   // Native notifications have no credential or proxy controls. Test a disabled
-  // draft with the task triggers still off, and preserve it across a reload.
+  // channel with the task triggers still off, and preserve it across a reload.
   await click('添加渠道');
   await input('#push-proxy-2', 'http://127.0.0.1:1080');
   await input('#push-provider-2', 'system', 'change');
@@ -165,9 +157,7 @@ async function main() {
   assert.equal(deliveries.length, 2);
   assert.equal(deliveries[1].method, 'system');
   assert.equal(deliveries[1].app_id, 'YAB');
-  assert.equal((await saved()).length, 2, 'testing a system draft must not save it');
-  await save();
-  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
+  await waitForConfig('push_onepush', channels => channels[2]?.provider === 'system' && !channels[2].enabled);
   assert.deepEqual((await saved())[2], { provider: 'system', enabled: false, params: {}, proxy: '' });
   await window.webContents.reload();
   await waitFor('document.querySelector("#push-provider-2")?.value === "system"');
@@ -198,8 +188,7 @@ async function main() {
   await click('移除渠道');
   await click('移除渠道');
   await click('移除渠道');
-  await save();
-  await waitFor('document.querySelector(".settings-page .section-header [role=status]").textContent === ""');
+  await waitForConfig('push_onepush', channels => channels.length === 0);
   assert.deepEqual(await saved(), []);
   await window.webContents.reload();
   await waitFor('document.querySelector(".push-settings .empty")?.textContent.includes("尚未配置推送渠道")');

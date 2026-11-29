@@ -363,7 +363,17 @@ PANELS = [
         ],
     },
     {
-        'id': 'proceedPlot', 'name': '剧情推进', 'page': 'settings',
+        'id': 'otherConfig', 'name': '其他设置', 'page': 'settings',
+        'groups': [
+            _group('',
+                   _field('__de_clothes', '一键反和谐', 'actions',
+                          actions=[{'label': '执行反和谐', 'task': 'de_clothes'}]),
+                   ),
+        ],
+    },
+    # ---- 调度页：主线和活动 ----
+    {
+        'id': 'proceedPlot', 'name': '剧情推进', 'page': 'schedule',
         'groups': [
             _group('',
                    _field('main_story_regions', '主线剧情需要推的章节数', 'text'),
@@ -377,7 +387,7 @@ PANELS = [
         ],
     },
     {
-        'id': 'eventMap', 'name': '活动一键执行', 'page': 'settings',
+        'id': 'eventMap', 'name': '活动一键执行', 'page': 'schedule',
         'groups': [
             _group('',
                    _field('__activity_actions', '当期活动', 'actions',
@@ -386,15 +396,6 @@ PANELS = [
                               {'label': '推活动任务', 'task': 'explore_activity_mission'},
                               {'label': '推活动挑战', 'task': 'explore_activity_challenge'},
                           ]),
-                   ),
-        ],
-    },
-    {
-        'id': 'otherConfig', 'name': '其他设置', 'page': 'settings',
-        'groups': [
-            _group('',
-                   _field('__de_clothes', '一键反和谐', 'actions',
-                          actions=[{'label': '执行反和谐', 'task': 'de_clothes'}]),
                    ),
         ],
     },
