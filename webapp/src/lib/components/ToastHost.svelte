@@ -52,9 +52,17 @@
 <div class="toast-host">
   {#each $toasts as t (t.id)}
     <div class="toast {t.kind}" role="status" use:lifetime={t} transition:toastMotion>
-      <span class="toast-timer" aria-hidden="true" style:animation-duration={`${t.duration}ms`}></span>
+      <span class="toast-timer" aria-hidden="true" style:animation-duration={`${t.duration}ms`}
+      ></span>
       <span class="toast-text">{t.text}</span>
-      <button class="tclose" type="button" aria-label={$translate('关闭')} onclick={() => dismissToast(t.id)}>×</button>
+      <button
+        class="tclose"
+        type="button"
+        aria-label={$translate('关闭')}
+        onclick={() => dismissToast(t.id)}
+      >
+        ×
+      </button>
     </div>
   {/each}
 </div>
@@ -123,7 +131,11 @@
     color: var(--text);
   }
   @keyframes countdown {
-    from { transform: scaleX(1); }
-    to { transform: scaleX(0); }
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
   }
 </style>

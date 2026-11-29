@@ -69,6 +69,12 @@ function Get-VariantAssets([string]$Variant) {
 }
 
 if (-not $Upload) {
+    $webapp = Join-Path $PSScriptRoot '../webapp'
+    pnpm -C $webapp install --frozen-lockfile
+    if ($LASTEXITCODE -ne 0) { throw "前端依赖安装失败，退出码 $LASTEXITCODE。" }
+    pnpm -C $webapp run verify
+    if ($LASTEXITCODE -ne 0) { throw "前端检查失败，退出码 $LASTEXITCODE。" }
+
     $env:YAB_CI_RELEASE_COMMIT = $Commit
     $env:YAB_UPDATE_URL = "https://github.com/$repo/releases/latest/download/"
     foreach ($variant in $variants.Keys) {

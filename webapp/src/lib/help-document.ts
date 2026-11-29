@@ -8,7 +8,9 @@ export function styleHelpDocument(html: string): string {
     const color = node.style.color || node.getAttribute('color');
     node.removeAttribute('color');
     if (color) {
-      node.style.color = neutral.test(color) ? 'inherit' : `color-mix(in srgb, ${color} 75%, #e6e6e6)`;
+      node.style.color = neutral.test(color)
+        ? 'inherit'
+        : `color-mix(in srgb, ${color} 75%, #e6e6e6)`;
     }
     const background = node.style.backgroundColor;
     if (background) {

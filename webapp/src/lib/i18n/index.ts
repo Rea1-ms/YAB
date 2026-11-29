@@ -24,7 +24,8 @@ const STORAGE_KEY = 'baas.lang';
 function initialLocale(): LocaleCode {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'zh_CN' || saved === 'en_US' || saved === 'ja_JP' || saved === 'ko_KR') return saved;
+    if (saved === 'zh_CN' || saved === 'en_US' || saved === 'ja_JP' || saved === 'ko_KR')
+      return saved;
     const nav = navigator.language.replace('-', '_');
     if (nav.startsWith('zh')) return 'zh_CN';
     if (nav.startsWith('ja')) return 'ja_JP';

@@ -1,5 +1,5 @@
 export const closeActions = ['仅关闭窗口', '开启轻量模式', '询问'] as const;
-export type CloseAction = typeof closeActions[number];
+export type CloseAction = (typeof closeActions)[number];
 
 export interface BackendState {
   revision: number;
@@ -26,7 +26,16 @@ export interface DesktopUpdateState {
   revision: number;
   enabled: boolean;
   reason: string;
-  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'preparing' | 'installing' | 'error';
+  phase:
+    | 'idle'
+    | 'checking'
+    | 'current'
+    | 'available'
+    | 'downloading'
+    | 'downloaded'
+    | 'preparing'
+    | 'installing'
+    | 'error';
   currentVersion: string;
   latestVersion: string;
   variant: 'offline' | 'lite' | 'lite-system';
@@ -41,5 +50,7 @@ export interface DesktopUpdateState {
 }
 
 declare global {
-  interface Window { yabDesktop?: DesktopBridge; }
+  interface Window {
+    yabDesktop?: DesktopBridge;
+  }
 }
