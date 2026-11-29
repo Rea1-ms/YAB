@@ -72,8 +72,22 @@ async function checkNavigation() {
     await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
     await open('#/second/home');
     await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
+    window.webContents.debugger.attach('1.3');
+    const key = (key, windowsVirtualKeyCode) => window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown', key, windowsVirtualKeyCode, text: key === 'Enter' ? '\r' : undefined,
+    });
+    const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    });
+    await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
     const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
     const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
+    const logBottom = 'document.querySelector(".log-card").getBoundingClientRect().bottom';
+    assert.equal(await run(`(() => {
+      const layout = document.querySelector('.home-page .page-layout');
+      const contentBottom = layout.getBoundingClientRect().bottom - parseFloat(getComputedStyle(layout).paddingBottom);
+      return Math.abs(contentBottom - ${logBottom}) < 1 && !layout.querySelector('h1');
+    })()`), true, 'the dashboard has no page header and the log fills its remaining height');
     const { x, y, width, height } = await run(`${assetToggleRect}.toJSON()`);
     const toggleAtOriginalPoint = `document.elementFromPoint(${x + width / 2}, ${y + height / 2})?.closest('.asset-toggle')`;
     assert.equal(await run(`(() => {
@@ -82,9 +96,11 @@ async function checkNavigation() {
       return control.bottom <= assets.top && assets.bottom <= ${logTop};
     })()`), true, 'resources sit between the task controls and the log');
     const expandedLogTop = await run(logTop);
+    const expandedLogBottom = await run(logBottom);
     await run(`${toggleAtOriginalPoint}.click()`);
     await until('!document.querySelector(".assets")');
     assert.ok(await run(logTop) < expandedLogTop, 'hiding resources returns space to the log');
+    assert.equal(await run(logBottom), expandedLogBottom);
     assert.equal(await run(`${assetToggleRect}.top`), y, 'the toggle stays in place');
     await run(`${toggleAtOriginalPoint}.click()`);
     await until('document.querySelector(".asset-toggle").getAttribute("aria-expanded") === "true" && !!document.querySelector(".assets")');
@@ -105,17 +121,18 @@ async function checkNavigation() {
       await until(`location.hash === "#/second/${page}" && !!document.querySelector(".nav a.active")`);
     }
     assert.deepEqual(await profileFiles(), before, 'Navigation must not rewrite profile files');
+    const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
+    assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
 
+    await motion('reduce');
     await click('.nav a[href="#/second/schedule"]');
     await until('document.querySelectorAll(".editor-toggle").length > 1');
+    assert.equal(await run('getComputedStyle(document.querySelector(".schedule-page .page-layout")).animationName'), 'none');
+    assert.equal(await run('document.querySelector(".schedule-page .page-layout").offsetWidth'), advancedWidth);
     assert.equal(await run(`(() => {
       const table = document.querySelector('#schedule-daily .table-wrap');
       return table.scrollWidth <= table.clientWidth;
     })()`), true, 'the desktop schedule table should show all actions');
-    window.webContents.debugger.attach('1.3');
-    const key = (key, windowsVirtualKeyCode) => window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
-      type: 'keyDown', key, windowsVirtualKeyCode, text: key === 'Enter' ? '\r' : undefined,
-    });
     const checkActiveTab = async id => {
       await until(`document.activeElement?.id === "${id}-tab" && document.getElementById("${id}")?.offsetWidth > 0`);
       assert.deepEqual(await run(`Array.from(document.querySelectorAll('[role=tab][tabindex="0"]'), tab => [
@@ -136,9 +153,6 @@ async function checkNavigation() {
       await until(select + '.matches(":open")');
       return select;
     };
-    const motion = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value }],
-    });
     await motion('no-preference');
     await click('.editor-toggle');
     await until('document.querySelector(".editor-motion")?.getAnimations().length > 0');
@@ -219,6 +233,7 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/second/config"]');
     await until('document.querySelector("#config-daily")?.offsetWidth > 0');
+    assert.equal(await run('document.querySelector(".config-page .page-layout").offsetWidth'), advancedWidth);
     const collapsedPanel = '#config-daily .acc:nth-child(2)';
     assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
     await click(collapsedPanel + ' .head');
@@ -374,6 +389,7 @@ async function checkNavigation() {
 
     await click('.nav a[href="#/account/settings"]');
     await until('!!document.querySelector(".settings-page")');
+    assert.equal(await run('document.querySelector(".settings-page .page-layout").offsetWidth'), advancedWidth);
     assert.equal(await run('document.querySelector(".settings-page .section-header button[type=submit]")'), null);
     await click('.nav a[href="#/account/schedule"]');
     await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');

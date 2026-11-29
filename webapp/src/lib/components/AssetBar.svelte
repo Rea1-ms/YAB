@@ -180,7 +180,7 @@
 <style>
   .assets {
     flex: none;
-    margin-block-end: var(--home-card-gap);
+    margin-block-end: var(--page-card-gap);
   }
   .asset-list {
     display: grid;

@@ -6,6 +6,8 @@
   --panel2: #1d212b;
   --border: #262b36;
   --accent: #7aa2f7;
+  --page-padding: clamp(12px, 2vw, 24px);
+  --page-card-gap: 12px;
   --menu-radius: 8px;
   --menu-padding: 4px;
   --menu-background: var(--panel2);
@@ -411,7 +413,7 @@ select.input:disabled {
 .section-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--page-card-gap);
   border: 0;
   min-inline-size: 0;
   margin: 0;

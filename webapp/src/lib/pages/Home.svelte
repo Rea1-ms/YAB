@@ -3,6 +3,7 @@
   import { desktopBackend } from '../backend';
   import AssetBar from '../components/AssetBar.svelte';
   import Icon from '../components/Icon.svelte';
+  import PageLayout from '../components/PageLayout.svelte';
   import RunLog from '../components/RunLog.svelte';
   import { t, tNow } from '../i18n';
   import { collapse } from '../motion';
@@ -91,7 +92,7 @@
   </ul>
 {/snippet}
 
-<div class="home-page">
+<PageLayout className="home-page" wide fill>
   <section class="card run-card" aria-label={$t('任务控制')}>
     <div class="run-head">
       <div class="run-status" role="status">
@@ -178,23 +179,13 @@
   <AssetBar {dir} id={assetsId} visible={!assetsHidden} />
 
   <RunLog {entries} />
-</div>
+</PageLayout>
 
 <style>
-  .home-page {
-    --home-card-gap: 12px;
-    container-type: inline-size;
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    padding: clamp(10px, 2vw, 18px);
-    overflow: auto;
-  }
   .run-card {
     flex: none;
     min-width: 0;
-    margin-block-end: var(--home-card-gap);
+    margin-block-end: var(--page-card-gap);
   }
   .run-head,
   .queue-head {
