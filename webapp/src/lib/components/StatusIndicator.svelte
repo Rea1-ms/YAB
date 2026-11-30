@@ -2,10 +2,12 @@
   let {
     tone,
     label,
+    shortLabel,
     detail,
   }: {
     tone: 'ok' | 'warning' | 'error' | 'unknown';
     label: string;
+    shortLabel?: string;
     detail?: string | null;
   } = $props();
 
@@ -40,6 +42,7 @@
     data-tone={tone}
     type="button"
     popovertarget={id}
+    aria-label={label}
     aria-describedby={detail ? `${id}-detail` : undefined}
     bind:this={trigger}
     style:anchor-name={anchor}
@@ -49,9 +52,7 @@
     onblur={() => tooltip.hidePopover()}
   >
     <span class="status-dot" aria-hidden="true"></span>
-    <span class="status-label" class:visually-hidden={tone === 'ok' || tone === 'unknown'}>
-      {label}
-    </span>
+    {#if shortLabel}<span class="status-label" aria-hidden="true">{shortLabel}</span>{/if}
   </button>
   <div
     class="status-tooltip"
@@ -67,18 +68,14 @@
 </div>
 
 <style>
-  .status-indicator {
-    min-width: 0;
-  }
   .side-indicator {
     display: flex;
-    position: relative;
-    align-items: flex-start;
-    gap: 6px;
-    max-width: 100%;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
     min-width: 19px;
     min-height: 20px;
-    padding: 1px 5px;
+    padding: 1px 4px;
     border: 0;
     border-radius: 4px;
     background: none;
@@ -86,6 +83,9 @@
     cursor: pointer;
     font: inherit;
     text-align: start;
+  }
+  .side-indicator:is(:hover, :focus-visible) {
+    background: var(--panel2);
   }
   .side-indicator[data-tone='ok'] {
     color: color-mix(in srgb, var(--ok) 65%, var(--panel));
@@ -100,19 +100,10 @@
     width: 7px;
     height: 7px;
     flex: none;
-    margin-block: 5px;
     background: currentColor;
     border-radius: 50%;
   }
   .status-label {
-    overflow-wrap: anywhere;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
     white-space: nowrap;
   }
   .status-tooltip {
@@ -135,10 +126,10 @@
     color: var(--muted);
     white-space: pre-wrap;
   }
-  @supports (position-area: block-end span-inline-end) {
+  @supports (position-area: inline-end span-block-end) {
     .status-tooltip {
       inset: auto;
-      position-area: block-end span-inline-end;
+      position-area: inline-end span-block-end;
       position-try-fallbacks: flip-inline, flip-block;
     }
   }
