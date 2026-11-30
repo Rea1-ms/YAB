@@ -15,7 +15,7 @@ jobs:
           set -eu
           # 远程命令只传短启动器，构建脚本走标准输入，避免 Windows 命令行长度限制。
           command=$(node -e '
-            const loader = "$ErrorActionPreference = \"Stop\"; [Console]::InputEncoding = [Text.Encoding]::UTF8; & ([scriptblock]::Create([Console]::In.ReadToEnd()))";
+            const loader = "$ErrorActionPreference = \"Stop\"; [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false); & ([scriptblock]::Create([Console]::In.ReadToEnd()))";
             process.stdout.write(Buffer.from(loader, "utf16le").toString("base64"));
           ')
           script=$(node -e '
@@ -102,7 +102,7 @@ jobs:
           & .\desktop\ci-release.ps1 -Commit $commit -Tag $tag
           POWERSHELL
           )
-          printf '%s\n' "$script" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"
+          printf '%s\n' "$script" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand "$command"
 
       - name: 上传到发行草稿
         if: startsWith(forgejo.ref, 'refs/tags/v')
@@ -117,8 +117,8 @@ jobs:
               throw new Error("缺少有效的发行标签或提交 SHA");
             }
             const tag = ref.slice("refs/tags/".length);
-            const script = `& "C:/Build/YAB/desktop/ci-release.ps1" -Commit "${commit}" -Tag "${tag}" -Upload`;
+            const script = `[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false); & "C:/Build/YAB/desktop/ci-release.ps1" -Commit "${commit}" -Tag "${tag}" -Upload`;
             process.stdout.write(Buffer.from(script, "utf16le").toString("base64"));
           ')
           # 配置了操作密钥时通过标准输入传递，否则使用构建账户的 gh 登录。
-          printf '%s\n' "${GH_TOKEN:-}" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -EncodedCommand "$command"
+          printf '%s\n' "${GH_TOKEN:-}" | ssh -T windows-build pwsh.exe -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand "$command"
