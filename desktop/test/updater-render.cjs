@@ -5,11 +5,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
+const { gzipSync } = require('node:zlib');
 const { EventEmitter } = require('node:events');
 const { app, BrowserWindow, ipcMain } = require('electron');
-const { NsisUpdater } = require('electron-updater');
-const { DesktopUpdater, attachDesktopUpdater, guardInstallerLaunch } = require('../updater.cjs');
+const { DesktopUpdater, attachDesktopUpdater, createNsisUpdater } = require('../updater.cjs');
 const { updateConfig, createUpdateManifest, installerName, VARIANTS } = require('../update-config.cjs');
 
 const scratch = process.env.YAB_UPDATE_TEST_DATA;
@@ -24,11 +24,19 @@ let manifestMissing = true;
 const requests = [];
 const diagnostics = [];
 const payload = randomBytes(256 * 1024);
+const blockSize = payload.length / 2;
+const oldPayload = Buffer.concat([payload.subarray(0, blockSize), Buffer.alloc(blockSize)]);
+const blockmap = bytes => gzipSync(JSON.stringify({ version: '2', files: [{ name: 'file', offset: 0,
+  sizes: [blockSize, blockSize], checksums: [bytes.subarray(0, blockSize), bytes.subarray(blockSize)]
+    .map(block => createHash('sha256').update(block).digest('base64')) }] }));
+const maps = new Map();
+const downloads = [];
 const installed = [];
 let launchFailure = true;
 
 async function main() {
   await app.whenReady();
+  app.quit = () => { installed.push('quit'); };
   server = http.createServer(async (request, response) => {
     try {
       const route = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -37,9 +45,21 @@ async function main() {
         response.writeHead(404, { 'Set-Cookie': 'fixture-update-cookie=private-fixture-value' }).end('No update manifest');
         return;
       }
-      if (route.endsWith('.blockmap')) { response.writeHead(404).end(); return; }
+      if (route.endsWith('.blockmap')) {
+        if (maps.has(route)) { response.end(maps.get(route)); return; }
+        await sleep(150);
+        response.writeHead(404, { 'Set-Cookie': 'private-fixture-value' }).end(); return;
+      }
       if (route.endsWith('.exe')) {
         const bytes = corrupt ? Buffer.alloc(payload.length, 0) : payload;
+        const range = request.headers.range;
+        downloads.push({ route, range });
+        if (range) {
+          const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range).map(Number);
+          response.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+            'Content-Length': end - start + 1 });
+          response.end(bytes.subarray(start, end + 1)); return;
+        }
         response.writeHead(200, { 'Content-Length': bytes.length, 'Content-Type': 'application/octet-stream' });
         for (let offset = 0; offset < bytes.length; offset += 16384) {
           if (response.destroyed) break;
@@ -63,10 +83,7 @@ async function main() {
     await createUpdateManifest(scratch, config, '0.0.2', '<img src=x onerror=alert(1)> plain release notes');
     const settings = path.join(scratch, `${variant}-config.yml`);
     await fs.writeFile(settings, JSON.stringify({ ...config, updaterCacheDirName: `update-${variant}` }));
-    const native = new NsisUpdater({ provider: 'generic', url: config.url, channel: config.channel });
-    native.installDirectory = path.join(scratch, 'installed application');
-    native.app.quit = () => { installed.push('quit'); };
-    guardInstallerLaunch(native, (command, args, options) => {
+    const native = createNsisUpdater(config, (command, args, options) => {
       const child = new EventEmitter(); child.unref = () => {};
       installed.push({ command, args, options });
       setImmediate(() => launchFailure
@@ -74,6 +91,7 @@ async function main() {
         : child.emit('spawn'));
       return child;
     });
+    native.installDirectory = path.join(scratch, 'installed application');
     Object.defineProperty(native.app, 'baseCachePath', { value: path.join(scratch, 'cache') });
     native.updateConfigPath = settings;
     // updateConfigPath resets the provider; restore the same explicit feed.
@@ -183,8 +201,10 @@ async function main() {
   assert.equal(manifestRequests(), 3, 'Entering again after the cooldown refreshes update information');
   assert.equal(prepared, 0);
   assert.equal(await run('document.querySelector(".desktop-update .notes img") === null'), true);
+  const beforeDownload = diagnostics.length;
   await click('下载更新');
-  await until('!!document.querySelector(".desktop-update progress")');
+  await until('document.querySelector(".desktop-update .status")?.textContent === "正在差分下载…"');
+  await until('document.querySelector(".desktop-update .status")?.textContent === "差分下载未完成，正在下载完整包…"');
   await until('document.querySelector(".desktop-update .status.error")?.textContent === "更新包校验失败，请重新下载"');
   await assertInlineStatus();
   assert.equal(controller.snapshot().phase, 'error'); assert.equal(prepared, 0);
@@ -195,7 +215,8 @@ async function main() {
   assert.deepEqual(await fs.readFile(files[0]), payload);
   assert.equal(installed.length, 0);
   assert.ok(requests.some(item => item.endsWith('.blockmap')), 'Exercise failed differential download with full-download fallback.');
-  assert.ok(diagnostics.some(item => item.includes('fallback to full download')));
+  assert.equal(controller.snapshot().downloadFallback, 'request');
+  assert.ok(diagnostics.slice(beforeDownload).every(item => !item.includes('private-fixture-value')));
   for (const name of ['versions', 'backups', 'updates']) {
     await assert.rejects(fs.access(path.join(scratch, 'browser', name)));
   }
@@ -212,16 +233,34 @@ async function main() {
   launchFailure = false;
   await click('重启并更新');
   await until('document.querySelector(".desktop-update .status")?.textContent === "正在启动安装器…"');
+  assert.equal(await run('!!document.querySelector(".desktop-update progress:not([value])")'), true);
   await sleep(40);
   assert.equal(prepared, 2); assert.equal(resumed, 1);
-  assert.deepEqual(installed[1].args, ['--updated', '/S', '--force-run', `/D=${native.installDirectory}`]);
-  assert.equal(installed[1].options.windowsHide, true);
+  assert.deepEqual(installed[1].args, ['--updated', '--force-run', `/D=${native.installDirectory}`]);
+  assert.equal(installed[1].options.windowsHide, false);
   assert.equal(installed[2], 'quit');
   for (const variant of VARIANTS.filter(item => item !== 'offline')) {
     const f = await make(variant);
+    const executable = `/${installerName('0.0.2', variant)}`;
+    maps.set(`/${installerName('0.0.1', variant)}.blockmap`, blockmap(oldPayload));
+    maps.set(`${executable}.blockmap`, blockmap(payload));
+    const base = path.join(scratch, 'cache', `update-${variant}`);
+    await fs.mkdir(base, { recursive: true });
+    const validBase = variant === 'lite';
+    await fs.writeFile(path.join(base, 'installer.exe'), validBase ? oldPayload : Buffer.alloc(payload.length));
     const other = new DesktopUpdater({ updater: f.native, version: '0.0.1', config: f.config, prepare: async () => {} });
+    const transfer = [];
+    other.subscribe(state => { if (state.phase === 'downloading') transfer.push(state); });
     assert.equal((await other.check()).phase, 'available');
-    assert.equal((await other.download()).phase, 'downloaded');
+    const result = await other.download();
+    assert.equal(result.phase, 'downloaded');
+    assert.deepEqual(await fs.readFile(f.native.installerPath), payload);
+    assert.equal(result.downloadMode, validBase ? 'differential' : 'full');
+    assert.equal(result.downloadFallback, validBase ? '' : 'checksum');
+    assert.ok(transfer.some(state => state.downloadMode === 'differential' && state.transferred === blockSize));
+    assert.deepEqual(downloads.filter(item => item.route === executable).map(item => item.range),
+      validBase ? [`bytes=${blockSize}-${payload.length - 1}`] : [`bytes=${blockSize}-${payload.length - 1}`, undefined]);
+    if (!validBase) assert.equal(transfer.find(state => state.downloadMode === 'full').transferred, 0);
     assert.ok(requests.includes(`/${f.config.channel}.yml`));
   }
   await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ checksumRejected: true,

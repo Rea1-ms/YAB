@@ -19,6 +19,13 @@
     !!updateState &&
       ['checking', 'downloading', 'preparing', 'installing'].includes(updateState.phase),
   );
+  const downloadStatus = $derived(
+    updateState?.downloadMode === 'differential'
+      ? '正在差分下载…'
+      : updateState?.downloadMode === 'full'
+        ? '差分下载未完成，正在下载完整包…'
+        : '正在准备下载…',
+  );
   const status = $derived(
     updateState
       ? {
@@ -26,7 +33,7 @@
           checking: '正在检查更新…',
           current: '已是最新版本',
           available: '有新版本可用',
-          downloading: '正在下载更新…',
+          downloading: downloadStatus,
           downloaded: '更新已下载',
           preparing: '正在停止任务并准备安装…',
           installing: '正在启动安装器…',
@@ -186,13 +193,22 @@
     {#if scheduleError}<p class="schedule-error" role="alert">{$t(scheduleError)}</p>{/if}
   {/if}
   {#if updateState?.phase === 'downloading'}
-    <progress max="100" value={updateState.percent} aria-label={$t('下载进度')}></progress>
-    <p class="transfer">
-      {updateState.percent.toFixed(1)}% · {(updateState.transferred / 1048576).toFixed(1)} / {(
-        updateState.total / 1048576
-      ).toFixed(1)}
-      {$t('兆字节')}
-    </p>
+    <progress
+      max="100"
+      value={updateState.total ? updateState.percent : undefined}
+      aria-label={$t('下载进度')}
+    ></progress>
+    {#if updateState.total}
+      <p class="transfer">
+        {updateState.percent.toFixed(1)}% · {(updateState.transferred / 1048576).toFixed(1)} / {(
+          updateState.total / 1048576
+        ).toFixed(1)}
+        {$t('兆字节')}
+      </p>
+    {/if}
+  {:else if updateState?.phase === 'preparing' || updateState?.phase === 'installing'}
+    <progress aria-label={$t(status)}></progress>
+    <p class="transfer">{$t('安装进度将在安装窗口显示，完成后会自动打开 YAB。')}</p>
   {/if}
   {#if updateState?.notes}<pre class="notes">{updateState.notes}</pre>{/if}
 </section>

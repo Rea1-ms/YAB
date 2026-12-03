@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { installerName } = require('./update-config.cjs');
 
 const AUTO_CHECK_COOLDOWN = 30000;
+const DIFFERENTIAL_FALLBACK = 'Cannot download differentially, fallback to full download: ';
 const USER_ERRORS = new Set([
   '未能读取更新清单', '更新清单与当前发行类型不匹配，或缺少文件校验值',
   '后端尚未就绪，请稍后重试', '请先关闭其他设置窗口再安装更新',
@@ -65,14 +66,20 @@ class DesktopUpdater {
     this.info = null;
     this.state = { revision: 0, enabled: !disabledReason, reason: disabledReason, phase: 'idle',
       currentVersion: version, latestVersion: '', variant: config.variant,
-      percent: 0, transferred: 0, total: 0, bytesPerSecond: 0, notes: '', error: '', lastResult: '',
+      downloadMode: '', downloadFallback: '', percent: 0, transferred: 0, total: 0, bytesPerSecond: 0,
+      notes: '', error: '', lastResult: '',
       schedule: { enabled: false, time: '08:00' } };
     if (!updater || disabledReason) return;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
+    updater.autoRunAppAfterInstall = true;
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
     updater.disableWebInstaller = true;
+    updater.on('yab-download-mode', (downloadMode, downloadFallback = '') => {
+      if (this.state.phase !== 'downloading') return;
+      this.set({ downloadMode, downloadFallback, percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 });
+    });
     updater.on('download-progress', progress => {
       if (this.state.phase !== 'downloading') return;
       this.set({ percent: Math.max(0, Math.min(100, progress.percent || 0)),
@@ -186,7 +193,8 @@ class DesktopUpdater {
     this.assertEnabled();
     if (this.pending) return this.snapshot();
     if (!this.info || !['available', 'error'].includes(this.state.phase)) throw new Error('请先检查可用更新');
-    this.set({ phase: 'downloading', error: '', percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 });
+    this.set({ phase: 'downloading', error: '', downloadMode: '', downloadFallback: '',
+      percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 });
     this.pending = (async () => {
       try {
         await this.updater.downloadUpdate();
@@ -202,9 +210,9 @@ class DesktopUpdater {
     this.set({ phase: 'preparing', error: '' });
     this.pending = (async () => {
       try {
-        await this.prepare(this.state.latestVersion);
+        await this.prepare(this.state.latestVersion, this.state.downloadFallback);
         this.set({ phase: 'installing' });
-        this.updater.quitAndInstall(true, true);
+        this.updater.quitAndInstall(false);
         return this.snapshot();
       } catch (error) { return this.installFailed(error); }
     })();
@@ -241,8 +249,41 @@ function createNsisUpdater(config, spawn = require('node:child_process').spawn) 
   const { NsisUpdater } = require('electron-updater');
   const updater = new NsisUpdater({ provider: 'generic', url: config.url,
     channel: config.channel, useMultipleRangeRequest: false });
+  trackDifferentialDownload(updater);
   guardInstallerLaunch(updater, spawn);
   return updater;
+}
+
+// electron-updater reports the mode switch through this method's return value.
+// Its logger is the only source of the reason in 6.8.11. Keep only a fixed code.
+function trackDifferentialDownload(updater) {
+  const download = updater.differentialDownloadInstaller.bind(updater);
+  updater.differentialDownloadInstaller = async (...args) => {
+    updater.emit('yab-download-mode', 'differential');
+    const logger = updater.logger;
+    let fallback = 'unknown';
+    updater.logger = {
+      info() {},
+      warn() {},
+      error(message) {
+        if (typeof message !== 'string' || !message.startsWith(DIFFERENTIAL_FALLBACK)) return;
+        const reason = message.slice(DIFFERENTIAL_FALLBACK.length).split('\n', 1)[0];
+        if (/ENOENT.*\binstaller\.exe\b/i.test(reason)) fallback = 'base-missing';
+        else if (/checksum|digest mismatch/i.test(reason)) fallback = 'checksum';
+        else if (/^Error: (Cannot parse blockmap|Blockmap .* is empty)/i.test(reason)) fallback = 'blockmap';
+        else if (/HttpError|net::ERR_|\bE(CONN|HOST|NET|AI_|NOTFOUND|TIMEDOUT)|^Error: Cannot download .*status [45]\d{2}:/i.test(reason)) {
+          fallback = 'request';
+        }
+      },
+    };
+    try {
+      const needsFullDownload = await download(...args);
+      if (needsFullDownload) updater.emit('yab-download-mode', 'full', fallback);
+      return needsFullDownload;
+    } finally {
+      updater.logger = logger;
+    }
+  };
 }
 
 function guardInstallerLaunch(updater, spawn) {
@@ -259,7 +300,8 @@ function guardInstallerLaunch(updater, spawn) {
   updater.spawnLog = (command, args = [], env, stdio = 'ignore') => {
     const pending = new Promise((resolve, reject) => {
       try {
-        const child = spawn(command, args, { env, stdio, detached: true, windowsHide: true });
+        const visibleUpdate = args.includes('--updated') && !args.includes('/S');
+        const child = spawn(command, args, { env, stdio, detached: true, windowsHide: !visibleUpdate });
         child.once('error', error => {
           // NsisUpdater 对 ENOENT 会尝试 shell.openPath；其失败返回的是字符串，
           // 无法保证触发 error。不存在的安装器直接报错，保留当前程序。
