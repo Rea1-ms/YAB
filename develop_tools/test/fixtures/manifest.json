@@ -821,6 +821,163 @@
           ]
         ]
       }
+    },
+    "global_dive_into_ocean_home": {
+      "path": "global_dive_into_ocean_home.png",
+      "sha256": "a58c7a3d79043362488578babff526fe4727b079964ef3772ff6957088b7306e",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "国际服潜入海洋：主页轮播活动入口",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_current_activity.CurrentActivityTests.test_dive_into_ocean_navigation"
+      ],
+      "source": {
+        "filename": "home-14.png",
+        "sha256": "d16bb1ea3bfe38a7ba86da8d391dc53342e62af3b427acec8e5dbbca0130a5f5",
+        "registered_on": "2026-12-09",
+        "captured_on": "2026-12-09",
+        "language": "en-us"
+      },
+      "redactions": [
+        [
+          0,
+          0,
+          300,
+          90
+        ],
+        [
+          460,
+          0,
+          1140,
+          74
+        ],
+        [
+          935,
+          640,
+          1150,
+          720
+        ]
+      ]
+    },
+    "global_dive_into_ocean_guide": {
+      "path": "global_dive_into_ocean_guide.png",
+      "sha256": "9a85809fdaea119b973ba7bcbaef9f105199758870fafdebc71ae9fa8dd6a256",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "国际服潜入海洋：首次进入的玩法说明",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_current_activity.CurrentActivityTests.test_dive_into_ocean_navigation"
+      ],
+      "source": {
+        "filename": "landing.png",
+        "sha256": "abcd2ef6f3e7f47da8adc9f80d4599c5dc1c05b6d859024ebd7ee8361f48a0f1",
+        "registered_on": "2026-12-09",
+        "captured_on": "2026-12-09",
+        "language": "en-us"
+      },
+      "redactions": [
+        [
+          465,
+          0,
+          1130,
+          58
+        ]
+      ]
+    },
+    "global_dive_into_ocean_story": {
+      "path": "global_dive_into_ocean_story.png",
+      "sha256": "243b8a2637c399398b71f31698f8004bc34c84795c8b7ee1f3b11fefbebcc383",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "国际服潜入海洋：故事关卡",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_current_activity.CurrentActivityTests.test_dive_into_ocean_navigation"
+      ],
+      "source": {
+        "filename": "story.png",
+        "sha256": "c633040daac0492cb84d813e9c445e84fcff548f0db9c6ddd6c1f7efae039044",
+        "registered_on": "2026-12-09",
+        "captured_on": "2026-12-09",
+        "language": "en-us"
+      },
+      "redactions": [
+        [
+          465,
+          0,
+          1130,
+          58
+        ]
+      ]
+    },
+    "global_dive_into_ocean_quest": {
+      "path": "global_dive_into_ocean_quest.png",
+      "sha256": "e0b70f7ce1e8ffee7d40b9f108f38e3df58b70f8dcb8190eb83c6f7165e6e045",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "国际服潜入海洋：任务关卡",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_current_activity.CurrentActivityTests.test_dive_into_ocean_navigation"
+      ],
+      "source": {
+        "filename": "quest.png",
+        "sha256": "4290a3acbaeca93e363a118ac6cee30c00e0a18b8c159dcea4f32e4ce4011f2d",
+        "registered_on": "2026-12-09",
+        "captured_on": "2026-12-09",
+        "language": "en-us"
+      },
+      "redactions": [
+        [
+          465,
+          0,
+          1130,
+          58
+        ]
+      ]
+    },
+    "global_dive_into_ocean_challenge": {
+      "path": "global_dive_into_ocean_challenge.png",
+      "sha256": "414f9cb2278604c5438e3fef0839423d2d9cc000e75fba7f6b4c3929fda15944",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "国际服潜入海洋：挑战关卡",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_current_activity.CurrentActivityTests.test_dive_into_ocean_navigation"
+      ],
+      "source": {
+        "filename": "challenge.png",
+        "sha256": "2d9763fd378228594f9c04a021bf8afef96319a279aa41c99b69622dcbc13c0d",
+        "registered_on": "2026-12-09",
+        "captured_on": "2026-12-09",
+        "language": "en-us"
+      },
+      "redactions": [
+        [
+          465,
+          0,
+          1130,
+          58
+        ]
+      ]
     }
   }
 }

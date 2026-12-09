@@ -44,10 +44,43 @@ class CurrentActivityTests(unittest.TestCase):
         frame[:6, :6] = (3, 2, 1)
         return frame
 
-    def test_global_default_activity_selects_pancake_rerun(self):
+    def test_global_default_selects_dive_into_ocean(self):
         activity = json.loads(STATIC_DEFAULT_CONFIG)['current_game_activity']['Global']
-        self.assertEqual(activity, PANCAKE_RERUN)
-        data = activity_utils.get_stage_data(SimpleNamespace(current_game_activity=activity))
+        self.assertEqual(activity, 'DiveIntoOcean')
+        worker = SimpleNamespace(current_game_activity=activity, logger=Mock())
+        self.assertTrue(explore_activity_challenge.implement(worker))
+        worker.logger.info.assert_any_call("本期挑战关需要手动完成。")
+
+    def test_dive_into_ocean_navigation(self):
+        home, guide, story, quest, challenge = [
+            load_fixture('global_dive_into_ocean_' + scene)
+            for scene in ('home', 'guide', 'story', 'quest', 'challenge')
+        ]
+        for identifier in popup_tests.IDENTIFIERS:
+            for ratio in RATIOS:
+                with (self.subTest(identifier=identifier, ratio=ratio),
+                      self.worker([home], ratio, identifier, activity='DiveIntoOcean') as worker):
+                    self.assertTrue(image.compare_image(worker, 'activity_enter1'))
+        frames = [load_fixture(PANCAKE_HOME), home, guide, story, quest, challenge, story]
+        for ratio in RATIOS:
+            with self.subTest(ratio=ratio), self.worker(frames, ratio, activity='DiveIntoOcean') as worker:
+                activity_utils.to_activity(worker, 'mission')
+                activity_utils.to_activity(worker, 'challenge', skip_first_screenshot=True)
+                activity_utils.to_activity(worker, 'story', skip_first_screenshot=True)
+                self.assertEqual(worker.control.click.call_args_list, [
+                    call(int(x * ratio), int(y * ratio))
+                    for x, y in [(1196, 195), (1184, 152), (1028, 91), (1200, 89), (844, 89)]
+                ])
+                self.assertEqual(worker.replay.index, len(frames) - 1)
+
+    def test_dive_into_ocean_stage_data(self):
+        data = activity_utils.get_stage_data(SimpleNamespace(current_game_activity='DiveIntoOcean'))
+        self.assertEqual(data['total_story'], 11)
+        self.assertEqual(data['mission'], ['mystic', 'burst'] * 6)
+        self.assertEqual(data['sweep_ap_cost_mission'], [0] + [10] * 4 + [15] * 4 + [20] * 4)
+
+    def test_pancake_rerun_historical_stage_data(self):
+        data = activity_utils.get_stage_data(SimpleNamespace(current_game_activity=PANCAKE_RERUN))
         self.assertEqual(data['total_story'], 8)
         self.assertEqual(len(data['mission']), 12)
 
