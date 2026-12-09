@@ -20,7 +20,7 @@
     {
       id: 'config-battle',
       label: '竞技与挑战',
-      panelIds: ['arenaPriority', 'totalForceFightPriority', 'drillConfig'],
+      panelIds: ['arenaPriority', 'totalForceFightPriority', 'finalRestriction', 'drillConfig'],
     },
   ];
   const categorizedIds = new Set(categories.flatMap((category) => category.panelIds));

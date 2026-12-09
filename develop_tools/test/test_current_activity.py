@@ -271,7 +271,8 @@ class CurrentActivityTests(unittest.TestCase):
                   load_fixture(STORY), load_fixture(QUEST)]
         with (self.worker(frames) as worker,
               patch.object(activity_utils, 'to_mission_task_info', return_value='activity_task-info') as select,
-              patch.object(activity_utils, 'check_sweep_availability', side_effect=['no-pass'] + ['sss'] * 12),
+              patch.object(activity_utils, 'inspect_activity_task_state',
+                           side_effect=[('no-pass', None, 'no-challenge')] + [('sss', (1, 1, 1), 'no-challenge')] * 12),
               patch.object(activity_utils, 'start_mission') as start):
             # One battle and all completion states are simulated; tab transitions are real frames.
             self.assertTrue(explore_activity_mission.implement(worker))

@@ -12,6 +12,7 @@ from module import explore_activity_story
 from module import friend
 from module import group
 from module import group_story
+from module import final_restriction_rls
 from module import joint_firing_drill
 from module import lesson
 from module import mail

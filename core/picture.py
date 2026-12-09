@@ -274,7 +274,7 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
             'main_page_net-work-unstable': (767, 501),
         },
         'JP': {
-
+            'main_page_net-work-unstable': (767, 501),
         },
         'Global': {
             'main_page_net-work-unstable': (767, 501),
@@ -287,6 +287,9 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
         common_task_img_reactions.update(pop_ups_img_reactions)
     for rgb_feature, click in common_task_img_reactions.items():
         if image.compare_image(self, rgb_feature):
+            if (rgb_feature == 'main_page_net-work-unstable' and self.last_click_name == rgb_feature
+                    and time.time() - self.last_click_time < 2):
+                return True, rgb_feature
             self.logger.info("find " + rgb_feature)
             if rgb_feature == "activity_choose-buff":
                 choose_buff(self)
@@ -332,6 +335,13 @@ def match_any_img_feature(self: Baas_thread, featureList: list[typing.Union[tupl
         if match_img_feature(self, img_feature):
             return True
     return False
+
+
+MAIN_PAGE_BUS_BUTTON = {
+    'CN': (1195, 576),
+    'JP': (1200, 640),
+    'Global': (1200, 640),
+}
 
 
 # pop-ups that only appear once

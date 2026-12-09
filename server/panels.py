@@ -281,6 +281,20 @@ PANELS = [
         ],
     },
     {
+        'id': 'finalRestriction', 'name': '制约解除决战', 'page': 'config',
+        'tip': '赛季开放时自动挑战更高层数。选择复制通关编队会覆盖第 1 栏的第 1 个预设。',
+        'groups': [
+            _group('编队',
+                   _field('final_restriction_rls_employ_formation_method', '编队方式', 'select',
+                          options=[{'value': 'default', 'label': '当前编队'},
+                                   {'value': 'copy_clear_unit', 'label': '复制通关编队'}]),
+                   _field('final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count',
+                          '复制编队允许缺少的学生数', 'number', min=0, max=10),
+                   _field('final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count',
+                          '通关编队最多刷新次数', 'number', min=0)),
+        ],
+    },
+    {
         'id': 'totalForceFightPriority', 'name': '总力战', 'page': 'config',
         'tip': '总力战期间自动打总力战',
         'groups': [

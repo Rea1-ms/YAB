@@ -29,6 +29,9 @@ class Config:
     createTime: str
     last_refresh_config_time: str
     alreadyCreateTime: str
+    final_restriction_rls_employ_formation_method: str
+    final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count: int
+    final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count: int
     totalForceFightDifficulty: str
     hardPriority: str
     unfinished_hard_tasks: list
@@ -101,6 +104,7 @@ class Config:
     drill_enable_sweep: bool
     new_event_enable_state: str
     ap: dict
+    final_restriction_rls: dict
     creditpoints: dict
     pyroxene: dict
     tactical_challenge_coin: dict
