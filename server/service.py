@@ -1,3 +1,5 @@
+import asyncio
+import concurrent.futures
 import json
 import os
 import shutil
@@ -20,12 +22,12 @@ from core.paths import profiles_dir
 from server.hub import Hub
 
 
-def config_path(name, require_exists=True):
+def config_path(name, require_exists=True, *, base=None):
     if (not isinstance(name, str) or not name or name != name.strip()
             or name in ('.', '..') or name.endswith('.')
             or any(c in name for c in '/\\:') or any(ord(c) < 32 for c in name)):
         raise ValueError('配置目录名称不合法')
-    base = profiles_dir().resolve()
+    base = (base if base is not None else profiles_dir()).resolve()
     path = (base / name).resolve()
     if path.parent != base:
         raise ValueError('配置目录必须位于配置根目录内')
@@ -89,6 +91,9 @@ class BaasService:
         self._desktop_update_pending = False
         self.config_errors = {}
         self.listener = None
+        from core.paths import data_path
+        from server.plugins.manager import PluginManager
+        self.plugins = PluginManager(data_path('plugins').parent, self, profile_root=profiles_dir())
 
     def report_config_error(self, config, error):
         self.config_errors[config] = error
@@ -231,7 +236,7 @@ class BaasService:
     def start(self, config):
         return self._launch(config)
 
-    def _launch(self, config, task=None):
+    def _launch(self, config, task=None, *, plugin=None):
         self._usable_profile(config)
         if not self.ocr_ready:
             raise RuntimeError('OCR 尚未初始化完成，请稍候')
@@ -244,7 +249,10 @@ class BaasService:
                 return
             t = self._create_thread(config)
             cancelled = threading.Event()
-            worker = threading.Thread(target=self._run, args=(config, t, task, cancelled),
+            args = (config, t, task, cancelled)
+            if plugin is not None:
+                args += (plugin,)
+            worker = threading.Thread(target=self._run, args=args,
                                       daemon=True, name=f'baas-{config}')
             self.threads[config] = t
             self.workers[config] = worker
@@ -259,17 +267,26 @@ class BaasService:
                 self._stop_events.pop(config, None)
                 raise
 
-    def _run(self, config, t, task, cancelled):
+            if plugin is not None:
+                return worker
+
+    def _run(self, config, t, task, cancelled, plugin=None):
+        result = error = None
         try:
             if cancelled.is_set():
                 return
             if not t.init_all_data():
+                error = RuntimeError('设备初始化失败')
                 self.hub.log(config, 3, 'Initialization Failed')
                 return
             if cancelled.is_set():
                 t.send('stop')
                 return
-            if task is None:
+            if plugin is not None:
+                handler, _ = plugin
+                self._set_state(config, current=task)
+                result = handler(t)
+            elif task is None:
                 self.hub.log(config, 1, 'Starting YAB...')
                 t.send('start')
             else:
@@ -277,6 +294,7 @@ class BaasService:
                 self.hub.log(config, 1, f'Run task: {task}')
                 t.send('solve', task)
         except Exception as e:
+            error = e
             self.hub.log(config, 3, f'Script error: {e}')
         finally:
             with self._control_lock:
@@ -284,6 +302,14 @@ class BaasService:
                     self._set_state(config, running=False, button='启动', current='', waiting=[])
                     self.threads.pop(config, None)
                     self._stop_events.pop(config, None)
+            if plugin is not None:
+                _, outcome = plugin
+                if cancelled.is_set():
+                    outcome.cancel()
+                elif error is not None:
+                    outcome.set_exception(error)
+                else:
+                    outcome.set_result(result)
 
     def stop(self, config):
         config_path(config)
@@ -299,6 +325,65 @@ class BaasService:
 
     def run_task(self, config, task):
         return self._launch(config, task)
+
+    # ---------- plugin actions ----------
+
+    async def run_plugin_device_task(self, config_id: str, task_name: str, set_log=None):
+        """Run an allowed task and follow the exact owned thread until it exits."""
+        from server.plugins.errors import PluginError
+        from server.plugins.schema import DEVICE_TASKS
+
+        if task_name not in DEVICE_TASKS:
+            raise PluginError("UNSUPPORTED_TASK", "Device task is not supported by the plugin host.")
+        return await self._run_plugin_owned_task(config_id, task_name, handler=lambda worker: worker.send("solve", task_name))
+
+    async def run_plugin_automation(self, config_id: str, plugin_id: str, action_id: str, settings: dict, set_log=None, *, inputs=None):
+        from server.plugins.automation import (
+            AUTO_PUSH_STAGE_KEYS, HOST_ACTIONS, run_auto_push, run_hoard, scan_hoard_mail, validate_auto_settings,
+        )
+        from server.plugins.hoard_plan import build_hoard_plan, public_hoard_plan
+        from server.plugins.errors import require
+        require(action_id in HOST_ACTIONS.get(plugin_id, ()), "UNSUPPORTED_AUTOMATION", "Host automation is not supported.")
+        if plugin_id == "baas.hoard-ap":
+            if action_id == "plan":
+                return public_hoard_plan(build_hoard_plan(settings, mailbox_snapshot=(inputs or {}).get("mailbox_snapshot")))
+            if action_id == "scan_mail":
+                # Scanning has no target-time prerequisite, but is a real device
+                # operation and acquires precisely the same ownership gate.
+                handler = lambda baas: scan_hoard_mail(baas, settings)
+            else:
+                plan = build_hoard_plan({**settings, "mail": []})
+                require(plan["executable"], "MANUAL_STEP_REQUIRED", "Complete the explicitly manual premium purchases before starting.")
+                # Client snapshots are forecasts only. The executor scans again.
+                handler = lambda baas: run_hoard(baas, settings)
+        else:
+            stage_key = AUTO_PUSH_STAGE_KEYS.get(action_id)
+            if stage_key is not None and inputs and stage_key in inputs:
+                settings = {**settings, stage_key: inputs[stage_key]}
+            validate_auto_settings(settings, action_id)
+            handler = lambda baas: run_auto_push(baas, action_id, settings)
+        return await self._run_plugin_owned_task(config_id, plugin_id + ":" + action_id, handler=handler)
+
+
+    async def _run_plugin_owned_task(self, config_id, task_name, *, handler):
+        from server.plugins.errors import PluginError
+        outcome = concurrent.futures.Future()
+        with self._control_lock:
+            if self._busy(config_id):
+                raise PluginError('DEVICE_BUSY', '配置正在运行，请先停止')
+            owner = self._launch(config_id, task_name, plugin=(handler, outcome))
+        future = asyncio.wrap_future(outcome)
+        try:
+            result = await asyncio.shield(future)
+        except asyncio.CancelledError:
+            with self._control_lock:
+                if self.workers.get(config_id) is owner and owner.is_alive():
+                    self.stop(config_id)
+            await asyncio.gather(future, return_exceptions=True)
+            raise
+        if result is False or result is None:
+            raise PluginError('DEVICE_TASK_FAILED', '设备任务未完成')
+        return result if isinstance(result, dict) else {'task': task_name, 'completed': True}
 
     # ---------- config management ----------
 
@@ -341,7 +426,7 @@ class BaasService:
         with self._control_lock:
             if name.casefold() == 'default_config':
                 raise ValueError('default_config 不允许删除')
-            if self._busy(name):
+            if self._busy(name) or self.plugins.active_jobs(name):
                 raise ValueError('配置正在运行，请先停止')
             shutil.rmtree(path)
             self.hub.push_full('ConfigScan')

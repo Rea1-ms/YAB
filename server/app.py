@@ -186,11 +186,17 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             params = await request.json()
             if not isinstance(params, dict) or params.get('action') not in ('prepare', 'cancel', 'status'):
                 raise ValueError('更新操作不合法')
-            return JSONResponse(await asyncio.to_thread(service.desktop_update, params['action']))
+            result = await asyncio.to_thread(service.desktop_update, params['action'])
+            if params['action'] == 'prepare':
+                await service.plugins.stop_all()
+                result = await asyncio.to_thread(service.desktop_update, 'status')
+            return JSONResponse(result)
         except ValueError as error:
             return JSONResponse({'error': str(error)}, status_code=400)
 
+    from server.plugins.api import plugin_endpoint
     routes = [
+        Route('/api/plugins/{command}', plugin_endpoint(service), methods=['POST']),
         WebSocketRoute('/api/ws', ws_server.endpoint),
         Route('/api/health', health),
         Route('/api/desktop-update', desktop_update, methods=['POST']),
@@ -207,7 +213,10 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         bootstrap_configs(service)
         service.hub.push_full('ConfigScan')
         service.init_ocr(derive_ocr_needed())
-        yield
+        try:
+            yield
+        finally:
+            await service.plugins.stop_all()
 
     token = os.environ.get('BAAS_WEBUI_TOKEN', '') if access_token is None else access_token
     return Starlette(routes=routes, lifespan=lifespan,
