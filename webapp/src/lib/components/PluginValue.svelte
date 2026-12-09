@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Switch from './Switch.svelte';
   import PluginValue from './PluginValue.svelte';
   import { locale, t } from '../i18n';
   import { label, initialValue, type Field, type Values } from '../plugins';
@@ -13,8 +14,11 @@
     title: string;
     value: unknown;
     required?: boolean;
-    onchange: (next: unknown) => void;
+    onchange: (next: unknown, typing?: boolean) => void;
   } = $props();
+  const id = $props.id();
+  const hint = $derived(field.description ? id + '-hint' : undefined);
+  const toggle = $derived(field.type === 'null' || (field.type === 'boolean' && !field.enum));
   const rows = $derived(Array.isArray(value) ? value : []);
   const object = $derived((value && typeof value === 'object' ? value : {}) as Values);
   function move(index: number, step: number) {
@@ -25,13 +29,35 @@
 </script>
 
 {#if field.type === 'object' || field.type === 'array'}
-  <fieldset>
-    <legend>{title}</legend>
-    {#if value === undefined}
-      <button class="mini" type="button" onclick={() => onchange(initialValue(field))}>
-        {$t('添加')}
-      </button>
-    {:else}
+  <div class="group" role="group" aria-labelledby={id} aria-describedby={hint}>
+    <div class="group-header">
+      <strong {id}>{title}</strong>
+      <div class="buttons">
+        {#if value === undefined}
+          <button class="mini" type="button" onclick={() => onchange(initialValue(field))}>
+            {$t('添加')}
+          </button>
+        {:else}
+          {#if field.type === 'array' && field.items}
+            <button
+              class="mini"
+              type="button"
+              disabled={rows.length >= (field.maxItems ?? 256)}
+              onclick={() => onchange([...rows, initialValue(field.items!)])}
+            >
+              {$t('添加')}
+            </button>
+          {/if}
+          {#if !required && field.default === undefined}
+            <button class="mini" type="button" onclick={() => onchange(undefined)}>
+              {$t('清空')}
+            </button>
+          {/if}
+        {/if}
+      </div>
+    </div>
+    {#if field.description}<p class="hint" id={hint}>{label(field.description, $locale)}</p>{/if}
+    {#if value !== undefined}
       {#if field.type === 'object'}
         {#each Object.entries(field.properties ?? {}) as [key, child] (key)}
           <PluginValue
@@ -39,7 +65,7 @@
             title={label(child.title, $locale) || key}
             value={object[key]}
             required={field.required?.includes(key)}
-            onchange={(v) => onchange({ ...object, [key]: v })}
+            onchange={(v, typing) => onchange({ ...object, [key]: v }, typing)}
           />
         {/each}
       {:else if field.items}
@@ -48,8 +74,13 @@
             <PluginValue
               field={field.items}
               title={label(field.items.title, $locale) || String(i + 1)}
+              required
               value={row}
-              onchange={(v) => onchange(rows.map((r, j) => (i === j ? v : r)))}
+              onchange={(v, typing) =>
+                onchange(
+                  rows.map((r, j) => (i === j ? v : r)),
+                  typing,
+                )}
             />
             <div class="buttons">
               <button
@@ -81,104 +112,110 @@
             </div>
           </div>
         {/each}
-        <button
-          class="mini"
-          type="button"
-          disabled={rows.length >= (field.maxItems ?? 256)}
-          onclick={() => onchange([...rows, initialValue(field.items!)])}
-        >
-          {$t('添加')}
-        </button>
-      {/if}
-      {#if !required && field.default === undefined}
-        <button class="mini" type="button" onclick={() => onchange(undefined)}>{$t('清空')}</button>
       {/if}
     {/if}
-    {#if field.description}<small>{label(field.description, $locale)}</small>{/if}
-  </fieldset>
+  </div>
 {:else}
-  <label>
-    <span>{title}</span>
-    {#if field.type === 'null'}
-      <input
-        type="checkbox"
-        checked={value === null}
-        disabled={required}
-        onchange={(e) => onchange(e.currentTarget.checked ? null : undefined)}
-      />
-    {:else if field.enum}
-      <select
-        class="input"
-        {required}
-        value={value === undefined ? '' : String(value)}
-        onchange={(e) => onchange(field.enum!.find((v) => String(v) === e.currentTarget.value))}
-      >
-        {#if !required || value === undefined}<option value=""></option>{/if}
-        {#each field.enum as option (option)}<option value={String(option)}>
-            {String(option)}
-          </option>{/each}
-      </select>
-    {:else if field.type === 'boolean'}
-      <input
-        type="checkbox"
-        checked={value === true}
-        onchange={(e) => onchange(e.currentTarget.checked)}
-      />
-    {:else if field.type === 'number' || field.type === 'integer'}
-      <input
-        type="number"
-        class="input"
-        {required}
-        min={field.minimum}
-        max={field.maximum}
-        step={field.type === 'integer' ? 1 : 'any'}
-        value={value === undefined ? '' : Number(value)}
-        oninput={(e) =>
-          onchange(e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber)}
-      />
-    {:else}
-      <input
-        class="input"
-        {required}
-        minlength={field.minLength}
-        maxlength={field.maxLength}
-        value={String(value ?? '')}
-        oninput={(e) =>
-          onchange(
-            e.currentTarget.value || (!required && field.default === undefined ? undefined : ''),
-          )}
-      />
-    {/if}
-    {#if field.description}<small>{label(field.description, $locale)}</small>{/if}
-  </label>
+  <div
+    class="form-field"
+    class:switch-field={toggle}
+    class:short-number-field={field.type === 'number' || field.type === 'integer'}
+  >
+    <div>
+      <label class="form-field-label" for={id}>{title}</label>
+      {#if field.description}<p class="hint" id={hint}>{label(field.description, $locale)}</p>{/if}
+    </div>
+    <div class="form-field-control">
+      {#if toggle}
+        <Switch
+          {id}
+          label={title}
+          descriptionId={hint}
+          checked={field.type === 'null' ? value === null : value === true}
+          disabled={field.type === 'null' && required}
+          onchange={(checked) =>
+            onchange(field.type === 'null' ? (checked ? null : undefined) : checked)}
+        />
+      {:else if field.enum}
+        <select
+          {id}
+          aria-describedby={hint}
+          class="input"
+          {required}
+          value={value === undefined ? '' : String(value)}
+          onchange={(e) => onchange(field.enum!.find((v) => String(v) === e.currentTarget.value))}
+        >
+          {#if !required || value === undefined}<option value=""></option>{/if}
+          {#each field.enum as option (option)}<option value={String(option)}>
+              {String(option)}
+            </option>{/each}
+        </select>
+      {:else if field.type === 'number' || field.type === 'integer'}
+        <input
+          type="number"
+          {id}
+          aria-describedby={hint}
+          class="input"
+          {required}
+          min={field.minimum}
+          max={field.maximum}
+          step={field.type === 'integer' ? 1 : 'any'}
+          value={value === undefined ? '' : Number(value)}
+          oninput={(e) =>
+            onchange(
+              e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber,
+              true,
+            )}
+        />
+      {:else}
+        <input
+          {id}
+          aria-describedby={hint}
+          class="input"
+          {required}
+          minlength={field.minLength}
+          maxlength={field.maxLength}
+          value={String(value ?? '')}
+          oninput={(e) =>
+            onchange(
+              e.currentTarget.value || (!required && field.default === undefined ? undefined : ''),
+              true,
+            )}
+        />
+      {/if}
+    </div>
+  </div>
 {/if}
 
 <style>
-  label,
-  fieldset {
-    display: grid;
-    min-width: 0;
-    gap: 0.45rem;
-    margin: 0.75rem 0;
+  .form-field,
+  .group {
+    border-top: 1px solid var(--border);
   }
-  fieldset {
-    border: 1px solid var(--border);
-    border-radius: 0.5rem;
-    padding: 0.7rem;
+  .group {
+    padding-block: 10px;
   }
-  small {
-    opacity: 0.75;
-  }
-  input[type='checkbox'],
-  button {
-    justify-self: start;
-  }
-  .buttons {
+  .group-header,
+  .buttons,
+  .item {
     display: flex;
-    gap: 0.4rem;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .group-header {
+    justify-content: space-between;
+    font-size: 13px;
   }
   .item {
-    padding-left: 0.6rem;
-    border-left: 2px solid var(--border);
+    padding-block: 6px;
+    padding-inline-start: 12px;
+  }
+  .item > :global(.form-field),
+  .item > :global(.group) {
+    flex: 1 1 11rem;
+  }
+  .item > :global(.form-field) {
+    border: 0;
   }
 </style>

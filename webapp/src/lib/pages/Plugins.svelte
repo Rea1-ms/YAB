@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { createAutoSave } from '../auto-save';
+  import { toast } from '../toast';
+  import Switch from '../components/Switch.svelte';
   import PageLayout from '../components/PageLayout.svelte';
   import PluginFields from '../components/PluginFields.svelte';
   import { t, locale } from '../i18n';
@@ -23,6 +26,9 @@
   let jobs = $state<Job[]>([]),
     error = $state(''),
     busy = $state(false);
+  let saves = createAutoSave();
+  let settingsForm = $state<HTMLFormElement>();
+  let fileInput: HTMLInputElement;
   const action = $derived(tool?.actions.find((a) => a.id === actionId));
   function request<T>(cmd: string, data: Values = {}) {
     return pluginRequest<T>(cmd, { ...data, config_id: dir });
@@ -40,6 +46,8 @@
     }
   }
   async function select(p?: Plugin, desired?: string) {
+    await saves.flush();
+    saves = createAutoSave();
     tool = p;
     settings = undefined;
     actionId = p?.actions.find((a) => a.id === desired)?.id ?? p?.actions[0]?.id ?? '';
@@ -69,6 +77,7 @@
     void guarded(() => reload(target?.plugin, target?.action));
     void poll();
     return () => {
+      void saves.flush();
       stopped = true;
       clearTimeout(timer);
     };
@@ -80,8 +89,13 @@
       !window.confirm($t('此外部插件可以使用当前系统账号的权限运行代码。确认信任并启用？'))
     )
       return;
-    await request('enable', { plugin_id: p.id, enabled: !p.enabled, trust_code: trust });
-    await reload(p.id, actionId);
+    const updated = await request<Plugin>('enable', {
+      plugin_id: p.id,
+      enabled: !p.enabled,
+      trust_code: trust,
+    });
+    tool = updated;
+    catalog.plugins = catalog.plugins.map((item) => (item.id === updated.id ? updated : item));
   }
   async function install(file?: File) {
     if (!file) return;
@@ -90,6 +104,7 @@
   }
   async function remove(p: Plugin) {
     if (!window.confirm($t('卸载会移除此插件及所有配置中的插件设置。继续？'))) return;
+    await saves.flush();
     await request('uninstall', { plugin_id: p.id });
     await reload();
   }
@@ -100,23 +115,36 @@
     const h = Array.from(b, (n) => n.toString(16).padStart(2, '0')).join('');
     return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
   }
-  function save(e: SubmitEvent) {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    void guarded(async () => {
-      if (tool && settings)
-        settings = await request<Settings>('save', {
-          plugin_id: tool.id,
-          revision: settings.revision,
-          values: readFields(form),
+  function save(values: Values, typing = false) {
+    if (!tool || !settings || !settingsForm) return;
+    const pluginId = tool.id;
+    const configId = dir;
+    const current = settings;
+    const form = settingsForm;
+    async function persist() {
+      if (!form.reportValidity()) return false;
+      try {
+        const saved = await pluginRequest<Settings>('save', {
+          config_id: configId,
+          plugin_id: pluginId,
+          revision: current.revision,
+          values,
         });
-    });
+        current.revision = saved.revision;
+        return true;
+      } catch (e) {
+        toast('error', e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    }
+    if (typing) saves.schedule(persist);
+    else void saves.commit(persist);
   }
   function run(e: SubmitEvent) {
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     void guarded(async () => {
-      if (!tool || !action) return;
+      if (!tool || !action || !(await saves.flush(true))) return;
       await request('run', {
         plugin_id: tool.id,
         action_id: action.id,
@@ -128,10 +156,15 @@
   }
 </script>
 
-<PageLayout title="插件" wide>
-  <div class="tools">
-    <label class="btn">
-      {$t('安装插件包')}<input
+<PageLayout title="插件" maxWidth={1180}>
+  {#snippet actions()}
+    <div class="tools">
+      <button class="btn" disabled={busy} onclick={() => fileInput.click()}>
+        {$t('安装插件包')}
+      </button>
+      <input
+        hidden
+        bind:this={fileInput}
         type="file"
         accept=".zip"
         disabled={busy}
@@ -141,26 +174,28 @@
           void guarded(() => install(file));
         }}
       />
-    </label>
-    <button class="btn" disabled={busy} onclick={() => guarded(() => reload(tool?.id, actionId))}>
-      {$t('刷新')}
-    </button>
-  </div>
+      <button class="btn" disabled={busy} onclick={() => guarded(() => reload(tool?.id, actionId))}>
+        {$t('刷新')}
+      </button>
+    </div>
+  {/snippet}
   {#if error}<p role="alert">{error}</p>{/if}
   {#each catalog.errors as problem (problem)}<p role="alert">
       {problem.plugin_id ?? ''}
       {problem.message}
     </p>{/each}
   <div class="workspace">
-    <nav aria-label={$t('插件')}>
+    <nav class="card" aria-label={$t('插件')}>
       {#each catalog.plugins as p (p.id)}
         <button
           class="btn tool"
-          class:chosen={tool?.id === p.id}
+          aria-current={tool?.id === p.id ? 'true' : undefined}
           disabled={busy}
-          onclick={() => guarded(() => select(p))}
+          onclick={() => tool?.id !== p.id && guarded(() => select(p))}
         >
-          <strong>{label(p.name, $locale)}</strong><small>
+          <span class="dot" class:enabled={p.enabled}></span><strong>
+            {label(p.name, $locale)}
+          </strong><small class="dim">
             {p.enabled ? $t('已启用') : $t('未启用')}
           </small>
         </button>
@@ -168,32 +203,47 @@
     </nav>
     {#if tool}
       {@const p = tool}
-      <section class="card">
-        <h2>{label(p.name, $locale)}</h2>
-        <p>{label(p.description, $locale)}</p>
-        <small>{p.id} · {p.version} · {p.source === 'builtin' ? $t('内置') : $t('外部')}</small>
-        <div class="tools">
-          <button
-            class="btn"
-            disabled={busy || p.state === 'error'}
-            onclick={() => guarded(() => enable(p))}
-          >
-            {p.enabled ? $t('停用') : $t('启用')}
-          </button>
-          {#if p.source === 'external'}<button
-              class="btn"
-              disabled={busy}
-              onclick={() => guarded(() => remove(p))}
-            >
-              {$t('卸载')}
-            </button>{/if}
-        </div>
+      <section class="card settings-card detail">
+        <header class="detail-head">
+          <div class="intro">
+            <div class="identity">
+              <h2>{label(p.name, $locale)}</h2>
+              <span class="tag">{p.version}</span>
+              <span class="tag">{p.source === 'builtin' ? $t('内置') : $t('外部')}</span>
+            </div>
+            <p class="hint">{label(p.description, $locale)}</p>
+            <small class="dim mono">{p.id}</small>
+          </div>
+          <div class="tools">
+            <Switch
+              label="启用"
+              checked={p.enabled}
+              disabled={busy || p.state === 'error'}
+              onchange={() => guarded(() => enable(p))}
+            />
+            {#if p.source === 'external'}<button
+                class="btn"
+                disabled={busy}
+                onclick={() => guarded(() => remove(p))}
+              >
+                {$t('卸载')}
+              </button>{/if}
+          </div>
+        </header>
         {#if p.error}<p role="alert">{p.error.message}</p>{/if}
         {#if settings && Object.keys(p.settings_schema.properties ?? {}).length}
-          {#key settings}<form onsubmit={save}>
+          {#key settings}<form
+              bind:this={settingsForm}
+              onsubmit={(e) => {
+                e.preventDefault();
+                void saves.flush(true);
+              }}
+              onfocusout={() => void saves.flush()}
+            >
               <h3>{$t('插件设置')}</h3>
-              <PluginFields schema={p.settings_schema} values={settings.values} />
-              <button class="btn" disabled={busy}>{$t('保存')}</button>
+              <div inert={busy}>
+                <PluginFields schema={p.settings_schema} values={settings.values} onedit={save} />
+              </div>
             </form>{/key}
         {/if}
         {#if action && p.enabled}
@@ -206,96 +256,153 @@
                   </option>{/each}
               </select>
             </label>
-            {#key action}<p>{label(action.description, $locale)}</p>
+            {#key action}<p class="hint">{label(action.description, $locale)}</p>
               <PluginFields schema={action.input_schema} />{/key}
-            <button class="btn" disabled={busy}>{$t('运行')}</button>
+            <footer>
+              <button class="btn primary" disabled={busy}>
+                {$t('运行')}
+              </button>
+            </footer>
           </form>
         {/if}
       </section>
     {/if}
+    {#if jobs.length}
+      <section class="card settings-card history">
+        <h2>{$t('插件任务')}</h2>
+        {#each jobs as job (job.id)}
+          {@const p = catalog.plugins.find((p) => p.id === job.plugin_id)}
+          <details open={active(job)}>
+            <summary>
+              {label(p?.name, $locale) || job.plugin_id} · {label(
+                p?.actions.find((a) => a.id === job.action_id)?.name,
+                $locale,
+              ) || job.action_id} · {$t(
+                {
+                  queued: '等待中',
+                  running: '运行中',
+                  succeeded: '已完成',
+                  failed: '失败',
+                  cancelled: '已取消',
+                }[job.state] ?? job.state,
+              )}
+            </summary>
+            {#if active(job)}<button
+                class="btn"
+                disabled={busy}
+                onclick={() =>
+                  guarded(async () => {
+                    await request('cancel', { job_id: job.id });
+                    await history();
+                  })}
+              >
+                {$t('取消')}
+              </button>{/if}
+            {#if job.error}<p role="alert">{job.error.message}</p>{/if}
+            {#if job.result !== undefined}<pre>{JSON.stringify(job.result, null, 2)}</pre>{/if}
+          </details>
+        {/each}
+      </section>
+    {/if}
   </div>
-  {#if jobs.length}
-    <section class="card">
-      <h2>{$t('插件任务')}</h2>
-      {#each jobs as job (job.id)}
-        {@const p = catalog.plugins.find((p) => p.id === job.plugin_id)}
-        <details open={active(job)}>
-          <summary>
-            {label(p?.name, $locale) || job.plugin_id} · {label(
-              p?.actions.find((a) => a.id === job.action_id)?.name,
-              $locale,
-            ) || job.action_id} · {$t(
-              {
-                queued: '等待中',
-                running: '运行中',
-                succeeded: '已完成',
-                failed: '失败',
-                cancelled: '已取消',
-              }[job.state] ?? job.state,
-            )}
-          </summary>
-          {#if active(job)}<button
-              class="btn"
-              disabled={busy}
-              onclick={() =>
-                guarded(async () => {
-                  await request('cancel', { job_id: job.id });
-                  await history();
-                })}
-            >
-              {$t('取消')}
-            </button>{/if}
-          {#if job.error}<p role="alert">{job.error.message}</p>{/if}
-          {#if job.result !== undefined}<pre>{JSON.stringify(job.result, null, 2)}</pre>{/if}
-        </details>
-      {/each}
-    </section>
-  {/if}
 </PageLayout>
 
 <style>
-  .tools {
+  .tools,
+  .identity {
     display: flex;
+    align-items: center;
+    gap: 8px;
     flex-wrap: wrap;
-    gap: 0.6rem;
-    margin: 0.75rem 0;
-  }
-  .tools label {
-    position: relative;
-    cursor: pointer;
-  }
-  .tools input[type='file'] {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    width: 100%;
-    cursor: pointer;
   }
   .workspace {
     display: grid;
-    grid-template-columns: minmax(11rem, 1fr) minmax(0, 3fr);
-    gap: 1rem;
+    grid-template-columns: 250px minmax(0, 880px);
+    gap: var(--page-card-gap) 20px;
     align-items: start;
   }
   nav {
     display: grid;
-    gap: 0.4rem;
+    gap: 2px;
+    padding: 6px;
   }
   .tool {
     display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
     text-align: start;
-    justify-items: start;
+    gap: 8px;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 9px 10px;
   }
-  .chosen {
-    outline: 2px solid var(--accent);
+  .tool strong {
+    overflow-wrap: anywhere;
   }
-  section {
-    padding: 1rem;
-    margin-bottom: 1rem;
+  .tool[aria-current='true'] {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 18%, transparent);
   }
-  form,
+  .dot {
+    width: 7px;
+    height: 7px;
+    background: var(--faint);
+    border-radius: 50%;
+  }
+  .dot.enabled {
+    background: var(--ok);
+  }
+  .detail {
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .detail-head,
+  form {
+    padding: clamp(14px, 2vw, 20px);
+  }
+  .detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .identity h2 {
+    margin: 0;
+  }
+  .tag {
+    color: var(--muted);
+    font-size: 11px;
+    border-radius: 4px;
+    padding: 2px 6px;
+    background: var(--panel2);
+  }
+  .intro {
+    min-width: 0;
+    display: grid;
+    gap: 5px;
+  }
+  form {
+    border-top: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 14px;
+    margin: 0 0 8px;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .history {
+    grid-column: 2;
+  }
+  details + details {
+    border-top: 1px solid var(--border);
+  }
   details {
-    margin-top: 1rem;
+    padding-block: 8px;
   }
   pre {
     overflow: auto;
@@ -303,12 +410,15 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  small {
-    opacity: 0.75;
-  }
-  @media (max-width: 720px) {
+  @container (max-width:720px) {
     .workspace {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    nav {
+      grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    }
+    .history {
+      grid-column: 1;
     }
   }
 </style>

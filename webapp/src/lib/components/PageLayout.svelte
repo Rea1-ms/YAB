@@ -9,6 +9,7 @@
     maxWidth = 1440,
     fill = false,
     viewport = $bindable<HTMLDivElement>(),
+    actions,
     navigation,
     children,
   }: {
@@ -18,6 +19,7 @@
     maxWidth?: number;
     fill?: boolean;
     viewport?: HTMLDivElement;
+    actions?: Snippet;
     navigation?: Snippet;
     children: Snippet;
   } = $props();
@@ -32,8 +34,9 @@
     style:--page-max-width={maxWidth + 'px'}
   >
     {#if title}
-      <header class="section-header">
+      <header class="section-header" class:with-actions={!!actions}>
         <h1>{$t(title)}</h1>
+        {@render actions?.()}
         {@render navigation?.()}
       </header>
     {/if}
@@ -73,6 +76,13 @@
     z-index: 2;
     background: var(--bg);
     padding: var(--page-padding) 0 12px;
+  }
+  .with-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .section-header h1 {
     margin: 0;

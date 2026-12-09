@@ -3,8 +3,16 @@
   import PluginValue from './PluginValue.svelte';
   import { locale } from '../i18n';
   import { initialValue, label, type Field, type Values } from '../plugins';
-  let { schema, values = {} }: { schema: Field; values?: Values } = $props();
-  // The surrounding form remounts for each settings revision and action.
+  let {
+    schema,
+    values = {},
+    onedit,
+  }: {
+    schema: Field;
+    values?: Values;
+    onedit?: (values: Values, typing?: boolean) => void;
+  } = $props();
+  // The surrounding form remounts when loading plugin settings or selecting an action.
   let draft = $state<Values>(
     untrack(() =>
       Object.fromEntries(
@@ -27,8 +35,9 @@
     title={label(field.title, $locale) || key}
     value={draft[key]}
     required={schema.required?.includes(key)}
-    onchange={(v) => {
+    onchange={(v, typing) => {
       draft[key] = v;
+      onedit?.($state.snapshot(draft), typing);
     }}
   />
 {/each}
