@@ -1,0 +1,6 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="YAB · 01 启动core" type="PowerShellRunType" factoryName="PowerShell" folderName="YAB" scriptUrl="$PROJECT_DIR$/.idea/yab-tasks.ps1" scriptParameters="-Task web" commandOptions="-NoLogo -NoProfile" workingDirectory="$PROJECT_DIR$" executablePath="pwsh.exe">
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>
