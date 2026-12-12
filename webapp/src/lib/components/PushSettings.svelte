@@ -46,6 +46,7 @@
   const extraDrafts = $derived(draft?.extraParams ?? savedChannels.map(extraParams));
   let expandedParams = $state<boolean[]>([]);
   const id = $props.id();
+  const completionHelpId = `${id}-completion-help`;
   let testing = $state<number | null>(null);
   const busy = $derived(testing !== null);
 
@@ -194,11 +195,12 @@
         id={key}
         checked={Boolean(args[key])}
         {label}
+        descriptionId={key === 'push_after_completion' ? completionHelpId : undefined}
         onchange={(value) => void setConfigValue(dir, key, value)}
       />
     </div>
   {/each}
-  <p class="hint">
+  <p class="dim completion-hint" id={completionHelpId}>
     {$t(
       '完成后推送包括一轮日常任务完成，以及剧情推进、活动一键执行中的单次任务完成；手动停止不会发送完成通知。',
     )}
@@ -362,6 +364,11 @@
   .group-heading {
     font-size: 14px;
     margin: 6px 0 4px;
+  }
+  .completion-hint {
+    margin: 0;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
   }
   .channel-heading {
     margin-top: 16px;
