@@ -42,12 +42,10 @@ def start_simulator_classic(simulator_type : str, multi_instance=None , return_s
                 return ["not_launched",get_simulator_port(simulator_type, multi_instance)]
         else:
             return get_simulator_port(simulator_type, multi_instance)
-    if simulator_type in ["mumu", "mumu_global"]:
-        if multi_instance == None:
+    if simulator_type in ("mumu", "mumu_global"):
+        if multi_instance is None:
             multi_instance = 0
-        if return_status == True:
-            mumu_control_api_backend(simulator_type, multi_instance, "start")
-            return [mumu_control_api_backend(simulator_type, multi_instance, 'get_launch_status'), get_simulator_port(simulator_type, multi_instance)]
-        else:
-            mumu_control_api_backend(simulator_type, multi_instance, 'start')
-            return get_simulator_port(simulator_type, multi_instance)
+        address = mumu_control_api_backend(simulator_type, multi_instance, "start")
+        if return_status:
+            return [mumu_control_api_backend(simulator_type, multi_instance, "get_launch_status"), address]
+        return address
