@@ -822,6 +822,113 @@
         ]
       }
     },
+    "global_play_notice": {
+      "path": "global_play_notice.png",
+      "sha256": "94b77c4ea4028135f8005e1c645820dbf88487a1d950e9cd81c71ff2240bfa6a",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "客户端强制更新",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_retries_only_visible_update_then_stops_on_repeat_notice"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-142349-544.png，仅保留区域 (350, 132, 930, 588)，其余遮盖"
+      }
+    },
+    "global_play_update": {
+      "path": "global_play_update.png",
+      "sha256": "23fcf882e7dbfd062e336ad6e3af8fa09b86aee6f3d7b32aa86907856324c05b",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "商店更新按钮",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_retries_only_visible_update_then_stops_on_repeat_notice",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_timeout_never_clicks_unverified_store_controls"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-142404-626.png，仅保留区域 (20, 150, 618, 516)，其余遮盖"
+      }
+    },
+    "global_play_pending": {
+      "path": "global_play_pending.png",
+      "sha256": "8af6d11ef54151a78cbf431bb4e45c0fcd575ee25c034e81a9ba1305a7b23de4",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "商店等待下载",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_retries_only_visible_update_then_stops_on_repeat_notice"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-142410-857.png，仅保留区域 (20, 150, 618, 516)，其余遮盖"
+      }
+    },
+    "global_play_ready": {
+      "path": "global_play_ready.png",
+      "sha256": "ce0fb964bebcc29330abb948736d0c0f3ab64fc3a12ac9a9cbb4b8b445844b94",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "商店可启动",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_retries_only_visible_update_then_stops_on_repeat_notice"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-142503-767.png，仅保留区域 (20, 150, 618, 516)，其余遮盖"
+      }
+    },
+    "global_play_maintenance": {
+      "path": "global_play_maintenance.png",
+      "sha256": "e0af9f4777638162a7f6de994900b43124c136854939c3a991d8cf7b28be7c28",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "服务器维护",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-205817-761.png，仅保留区域 (350, 132, 930, 588)，其余遮盖"
+      }
+    },
+    "global_play_ready_again": {
+      "path": "global_play_ready_again.png",
+      "sha256": "ce0fb964bebcc29330abb948736d0c0f3ab64fc3a12ac9a9cbb4b8b445844b94",
+      "size": [
+        1280,
+        720
+      ],
+      "scene": "再次进入商店可启动",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_google_play_captures"
+      ],
+      "source": {
+        "description": "用户提供的 Scrcpy-20261208-205826-623.png，仅保留区域 (20, 150, 618, 516)，其余遮盖"
+      }
+    },
     "global_dive_into_ocean_home": {
       "path": "global_dive_into_ocean_home.png",
       "sha256": "a58c7a3d79043362488578babff526fe4727b079964ef3772ff6957088b7306e",

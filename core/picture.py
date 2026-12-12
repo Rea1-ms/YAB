@@ -8,8 +8,7 @@ from requests.exceptions import RequestException
 
 from core import color, image
 from core.color import match_rgb_feature
-from core.exception import FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
-from module.main_story import set_acc_and_auto
+from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
 
 if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
@@ -47,7 +46,7 @@ def co_detect(
             tentative_x (int, optional): X-coordinate for tentative clicks.
             tentative_y (int, optional): Y-coordinate for tentative clicks.
             max_fail_cnt (int, optional): The count of recognition failures before performing a tentative click.
-            pop_ups_rgb_reactions (dict, optional): Possible RGB features for pop-ups and their corresponding click positions.
+            pop_ups_rgb_reactions (dict, optional): Map RGB features to click positions or callbacks taking the worker.
             pop_ups_img_reactions (dict, optional): Possible image features for pop-ups and their corresponding click positions.
             time_out (int, optional): Timeout(second(s)) for the detection process.
             check_pkg_interval (int, optional): Interval(second(s)) for checking the current package.
@@ -64,6 +63,9 @@ def co_detect(
             str: The name of the detected end feature.
     """
 
+    # Loading the task package also imports tasks that need this module's constants.
+    from module import google_play_update
+
     # Initialize variables
     fail_cnt = 0
     self.last_click_time = 0
@@ -79,6 +81,7 @@ def co_detect(
     if type(img_ends) is not list:
         img_ends = [img_ends]
 
+    play_handled = False
     while self.flag_run:
         current_time = time.time()
         if skip_first_screenshot:
@@ -88,6 +91,19 @@ def co_detect(
         # time out check
         if current_time - start_time > time_out:
             raise FunctionCallTimeout("Co_detect function timeout reached.")
+
+        if google_play_update.supported(self):
+            if google_play_update.dialog(self, 'client-maintenance'):
+                raise GameUnderMaintenance('游戏正在维护')
+            if (google_play_update.dialog(self, 'client-update-notice')
+                    or google_play_update.listing(self)):
+                if play_handled:
+                    raise RequestHumanTakeOver('返回游戏后仍要求商店更新，请检查客户端版本。')
+                google_play_update.handle(self)
+                skip_first_screenshot = True
+                play_handled = True
+                feature_last_appear_time = time.time()
+                continue
 
         # package check
         if self.is_android_device:
@@ -247,22 +263,13 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
     }
     if pop_ups_rgb_reactions is not None:
         common_pop_ups.update(pop_ups_rgb_reactions)
-    for rgb_feature, click in common_pop_ups.items():
+    for rgb_feature, reaction in common_pop_ups.items():
         if color.match_rgb_feature(self, rgb_feature):
             self.logger.info("Found pop-ups RGB feature: " + rgb_feature)
-            if rgb_feature == "fighting_feature":
-                self.logger.info("Detected battle entry. Waiting for auto-battle to complete.")
-                set_acc_and_auto(self)
-                common_task_img_reactions = {
-                    "normal_task_mission-operating-task-info-notice": (995, 101),
-                    "normal_task_end-turn": (890, 162),
-                    "normal_task_teleport-notice": (886, 162),
-                    'normal_task_present': (640, 519),
-                    "normal_task_fight-confirm": (1171, 670),
-                }
-                img_ends = "normal_task_task-operating-feature"
-                co_detect(self, None, None, img_ends, common_task_img_reactions, True)
-                self.set_screenshot_interval(1)
+            if callable(reaction):
+                reaction(self)
+                return True, rgb_feature
+            click = reaction
             if click[0] >= 0 and click[1] >= 0:
                 self.click(click[0], click[1])
                 self.last_click_time = time.time()
@@ -351,11 +358,13 @@ GAME_ONE_TIME_POP_UPS = {
         'main_page_news2': (1142, 104),
         'main_page_item-expire': (925, 119),
         'main_page_renewal-month-card': (927, 109),
-        'draw-card-point-exchange-to-stone-piece-notice': (933, 155)
+        'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     },
     'JP': {
         'main_page_news': (1142, 104),
-        'draw-card-point-exchange-to-stone-piece-notice': (933, 155)
+        'main_page_account-transfer-notice': (1006, 138),
+        'main_page_fieldwork-notice': (1117, 190),
+        'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     },
     'Global': {
         'main_page_news': (1239, 50),
@@ -364,6 +373,6 @@ GAME_ONE_TIME_POP_UPS = {
         'main_page_Failed-to-convert-errorResponse': (641, 511),
         'main_page_Failed-to-receive-Platform-Steam-GetEntitlementsAsJsonArray': (641, 511),
         'main_page_Failed-to-request-prices': (641, 511),
-        'draw-card-point-exchange-to-stone-piece-notice': (933, 155)
+        'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     }
 }

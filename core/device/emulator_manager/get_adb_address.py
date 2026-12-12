@@ -1,5 +1,3 @@
-import json
-
 from .mumu_manager_api import mumu_control_api_backend
 ### adb_port_scanner ###
 from .bluestacks_module import get_bluestacks_nxt_adb_port
@@ -24,24 +22,8 @@ def get_simulator_port(simulator_type : str, multi_instance : str):
         else:
             raise FileNotFoundError('simulators not founded')
 
-    elif simulator_type == "mumu" or simulator_type == "mumu_global":
-        def get_mumu_adb_info(multi_instance):
-            import subprocess
-            exe_path = mumu_control_api_backend(simulator_type, 0, "get_manager_path")
-            if exe_path:
-                cmd = f'{exe_path} adb -v {multi_instance}'
-                proc = subprocess.run(cmd, universal_newlines=True, capture_output=True, encoding="utf-8")
-                adb_info = json.loads(proc.stdout)
-                try:
-                    return f"{adb_info['adb_host']}:{adb_info['adb_port']}"
-                except:
-                    return f"127.0.0.1:{int(multi_instance)*32+16384}"
-        if multi_instance == None:
-            multi_instance = 0
-        if int(multi_instance) <= 1536:
-            return get_mumu_adb_info(multi_instance)
-        else:
-            raise ValueError('INVALID_INPUT')
+    elif simulator_type in ("mumu", "mumu_global"):
+        return mumu_control_api_backend(simulator_type, multi_instance, "get_adb_address")
 
     elif simulator_type == "yeshen":
         multi_instance = int(multi_instance)

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from core import image, picture, color
 from core.image import swipe_search_target_str
-from module import main_story
+from module import battle
 
 if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
@@ -75,7 +75,7 @@ def to_hard_event(self, skip_first_screenshot=False):
     rgb_ends = ['event_hard']
     rgb_reactions = {
         "event_normal": (1064, 165),
-        "main_page": (1198, 580),
+        "main_page": picture.MAIN_PAGE_BUS_BUTTON[self.server],
         "level_up": (640, 200),
     }
     img_reactions = {
@@ -103,7 +103,7 @@ def to_normal_event(self: Baas_thread, skip_first_screenshot=False):
     rgb_ends = ['event_normal']
     rgb_reactions = {
         "event_hard": (805, 165),
-        "main_page": (1198, 580),
+        "main_page": picture.MAIN_PAGE_BUS_BUTTON[self.server],
         "level_up": (640, 200),
     }
     img_reactions = {
@@ -265,6 +265,21 @@ def end_turn(self):
     picture.co_detect(self, img_ends=img_ends, img_reactions=img_reactions, skip_first_screenshot=True)
 
 
+def _handle_move_battle(self):
+    self.logger.info("Detected battle entry. Waiting for auto-battle to complete.")
+    battle.set_acc_and_auto(self)
+    img_reactions = {
+        "normal_task_mission-operating-task-info-notice": (995, 101),
+        "normal_task_end-turn": (890, 162),
+        "normal_task_teleport-notice": (886, 162),
+        "normal_task_present": (640, 519),
+        "normal_task_fight-confirm": (1171, 670),
+    }
+    picture.co_detect(self, img_ends="normal_task_task-operating-feature",
+                      img_reactions=img_reactions, skip_first_screenshot=True)
+    self.set_screenshot_interval(1)
+
+
 def wait_over(self):
     self.logger.info("Wait until move available")
     img_ends = "normal_task_mission-operating-task-info-notice"
@@ -275,7 +290,7 @@ def wait_over(self):
         'normal_task_present': (640, 519),
     }
     picture.co_detect(self, None, None, img_ends, img_reactions,
-                      True, pop_ups_rgb_reactions={"fighting_feature": (-1, -1)},
+                      True, pop_ups_rgb_reactions={"fighting_feature": _handle_move_battle},
                       pop_ups_img_reactions={"activity_choose-buff": (644, 570)})
 
 
@@ -388,7 +403,7 @@ def run_task_action(self, actions):
             description += f"Retreating fight {action['retreat'][1:]}\n"
             fight_counts = action['retreat'][0]
             for current_fight_index in range(0, fight_counts):
-                main_story.auto_fight(self)
+                battle.auto_fight(self)
                 if current_fight_index + 1 in action['retreat'][1:]:
                     retreat(self)
                 handle_task_pop_ups(self, False)

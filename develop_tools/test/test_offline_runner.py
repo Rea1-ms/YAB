@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
@@ -33,6 +35,13 @@ from develop_tools.test_output import RETENTION_SECONDS, archive_test_results, n
 
 
 class OfflineRunnerTests(unittest.TestCase):
+    def test_picture_import_does_not_initialize_game_tasks(self):
+        check = 'import sys\nfrom core import picture\nassert "module.main_story" not in sys.modules'
+        subprocess.run(
+            [sys.executable, '-B', '-c', check],
+            cwd=ROOT, check=True, timeout=30,
+        )
+
     def test_default_collection_excludes_interactive_emulator_tests(self):
         ids = [case.id() for case in select_cases()]
         self.assertEqual(len(ids), len(set(ids)))

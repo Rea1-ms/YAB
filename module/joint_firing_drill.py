@@ -1,7 +1,7 @@
 from core import picture, image
 from core.color import match_rgb_feature
 from core.image import compare_rgb
-from module.main_story import auto_fight
+from module.battle import auto_fight
 
 
 def implement(self):
@@ -21,10 +21,10 @@ def to_joint_firing_menu(self):
     drill_position = {
         "CN": (1002, 439),
         "Global": (1002, 439),
-        "JP": (901, 577)
+        "JP": (1002, 439)
     }
     rgb_possibles = {
-        "main_page": (1195, 570),
+        "main_page": picture.MAIN_PAGE_BUS_BUTTON[self.server],
         "reward_acquired": (640, 100)
     }
     img_ends = [("drill_select-drill-menu", 0.95)]

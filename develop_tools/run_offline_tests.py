@@ -27,7 +27,7 @@ from develop_tools.test_output import RESULTS, local_directory, main as archive_
 
 SUITES = {
     'popups': ('develop_tools.test.test_main_page_popups',),
-    'recognition': ('develop_tools.test.test_task_recognition',),
+    'recognition': ('develop_tools.test.test_task_recognition', 'develop_tools.test.test_lobby_and_bus_coords'),
     'activity': ('develop_tools.test.test_current_activity', 'develop_tools.test.test_activity_mission_challenge'),
     'restriction': ('develop_tools.test.test_final_restriction_rls',),
     'shop': ('develop_tools.test.test_shop_selection',),

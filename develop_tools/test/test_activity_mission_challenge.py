@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from module import explore_activity_mission as explore_activity_mission_entry
-from module import main_story
+from module import battle
 from module.activities import activity_utils
 from module.explore_tasks import task_utils
 from core import color, picture
@@ -288,7 +288,7 @@ class ActivityMissionChallengeTests(unittest.TestCase):
                 side_effect=lambda self_, plot: states[opened["num"]],
             ),
             patch.object(activity_utils, "execute_grid_task", side_effect=fake_execute_grid_task),
-            patch.object(main_story, "auto_fight", return_value=None),
+            patch.object(battle, "auto_fight", return_value=None),
         ):
             self.assertTrue(activity_utils.explore_activity_challenge(baas))
 

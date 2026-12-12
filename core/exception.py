@@ -22,6 +22,10 @@ class RequestHumanTakeOver(Exception):
         super().__init__(self.message)
 
 
+class GameUnderMaintenance(Exception):
+    """The server has confirmed maintenance; defer scheduled tasks."""
+
+
 class PackageIncorrect(Exception):
     """
         every 20s core.picture.co_detect func didn't match a feature it will check the package through adb.

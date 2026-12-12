@@ -435,7 +435,7 @@ async function checkNavigation() {
       ['config-daily', ['咖啡厅', '日程', '自动制造', '自动清好友白名单']],
       ['config-shops', ['商店购买', '竞技场商店购买']],
       ['config-sweep', ['主线清除体力', '扫荡及购买券设置']],
-      ['config-battle', ['竞技场', '总力战', '战术综合测试']],
+      ['config-battle', ['竞技场', '制约解除决战', '总力战', '战术综合测试']],
     ]) {
       await click('[aria-controls=' + id + ']');
       assert.deepEqual(await run('Array.from(document.querySelectorAll(".config-page [role=tabpanel]:not([hidden]) .head .name"), item => item.textContent)'), expected);
@@ -690,6 +690,8 @@ async function checkNavigation() {
       && document.querySelector('${results} [aria-current=true]').textContent.trim() === '[2001:db8::5]:5555'`);
     await setViewport(360, 640);
     await until('document.querySelectorAll(".device-results li").length === 3');
+    // Enable the legacy browser update form in this service's isolated working directory.
+    await fs.writeFile(path.join(scratch, 'setup.toml'), '[General]\nget_remote_sha_method = "github"\n');
     await click('.global-nav a[href="#/update"]');
     await until('!!document.querySelector(".doc-frame")');
     assert.equal(await run(`(() => {
@@ -698,6 +700,25 @@ async function checkNavigation() {
       const reader = document.querySelector('.help-reader').getBoundingClientRect();
       return files.bottom <= reader.top && page.scrollWidth <= page.clientWidth;
     })()`), true, 'the reader stacks without horizontal overflow in a narrow window');
+    await until('document.querySelector("#upd-sha")?.value === "github"');
+    for (const width of [1280, 960, 520, 360]) {
+      await setViewport(width);
+      assert.equal(await run(`(() => {
+        const page = document.querySelector('.update-page');
+        const titles = Array.from(document.querySelectorAll('.settings-card h2'));
+        const fields = Array.from(document.querySelectorAll('.settings-card .form-field'));
+        return page.scrollWidth <= page.clientWidth && titles.length === 2 && fields.length === 2
+          && !document.querySelector('#upd-cdk')
+          && !Array.from(document.querySelectorAll('#upd-sha option')).some(option => /mirror/i.test(option.value))
+          && titles.every(title => getComputedStyle(title).color === getComputedStyle(title.closest('.settings-card')).color && getComputedStyle(title).fontSize === '15px')
+          && fields.every(field => {
+            const label = field.querySelector('label').getBoundingClientRect();
+            const control = field.querySelector('.input').getBoundingClientRect();
+            return label.bottom <= control.top && label.left === control.left
+              && Math.abs(control.right - field.getBoundingClientRect().right) <= 1;
+          });
+      })()`), true, `browser update form layout at ${width}px`);
+    }
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

@@ -11,7 +11,7 @@ from core.color import rgb_in_range
 from core.exception import FunctionCallTimeout
 from core.geometry.parallelogram import Parallelogram
 from core.picture import GAME_ONE_TIME_POP_UPS, MAIN_PAGE_BUS_BUTTON, co_detect
-from module.main_story import set_acc_and_auto
+from module.battle import set_acc_and_auto
 
 FINAL_RESTRICTION_RLS_CLEAR_UNIT_ROW_COUNT = 4
 FINAL_RESTRICTION_RLS_FRONT_STUDENT_CNT = 6

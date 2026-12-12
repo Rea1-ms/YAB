@@ -1,11 +1,7 @@
-import os
-from core.paths import profiles_dir
-
-DEVICE_CONFIG_PATH = str(profiles_dir()) + os.sep
-
 from .auto_scan_simulator import auto_scan_simulators as auto_scan
 from .auto_scan_simulator import auto_search_adb_address as autosearch
 from .bluestacks_module import return_bluestacks_type
+from .device_config import DEVICE_CONFIG_PATH
 from .device_config import device_config as config_write
 from .device_config import load_data as load_dict
 from .device_display import convert_display_name

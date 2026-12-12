@@ -10,7 +10,23 @@ ANDROID_PATH = {
 NEMU_CLIENT_PATH = ["shell", "sdk", "external_renderer_ipc.dll"]
 
 
+def _query_adb_address(exe_path, instance):
+    command = [exe_path, "adb", "-v", str(instance)]
+    result = subprocess.run(command, capture_output=True, encoding="utf-8")
+    info = json.loads(result.stdout)
+    try:
+        return f"{info['adb_host']}:{info['adb_port']}"
+    except (KeyError, TypeError):
+        return f"127.0.0.1:{int(instance) * 32 + 16384}"
+
+
 def mumu_control_api_backend(simulator_type, multi_instance_number=0, operation="start"):
+    if operation in ("start", "get_adb_address"):
+        if multi_instance_number is None:
+            multi_instance_number = 0
+        if int(multi_instance_number) > 1536:
+            raise ValueError("INVALID_INPUT")
+
     if os.name == 'nt':
         try:
             import winreg
@@ -67,12 +83,10 @@ def mumu_control_api_backend(simulator_type, multi_instance_number=0, operation=
             except:
                 return f"{info['errcode']}, {info['errmsg']}"
 
-        if operation == "start":
-            # 使用mumumanager控制模拟器开启与关闭
-            from .get_adb_address import get_simulator_port
-            command = [exe_path, "control", "-v", str(multi_instance_number), "launch"]
-            subprocess.run(command)
-            return get_simulator_port("mumu", str(multi_instance_number))
+        if operation in ("start", "get_adb_address"):
+            if operation == "start":
+                subprocess.run([exe_path, "control", "-v", str(multi_instance_number), "launch"])
+            return _query_adb_address(exe_path, multi_instance_number)
         elif operation == "stop":
             command = [exe_path, "control", "-v", str(multi_instance_number), "shutdown"]
             subprocess.run(command)

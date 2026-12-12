@@ -79,6 +79,33 @@ class CurrentActivityTests(unittest.TestCase):
         self.assertEqual(data['mission'], ['mystic', 'burst'] * 6)
         self.assertEqual(data['sweep_ap_cost_mission'], [0] + [10] * 4 + [15] * 4 + [20] * 4)
 
+    def test_mission_attempt_is_not_repeated(self):
+        worker = SimpleNamespace(flag_run=True, logger=Mock(), to_main_page=Mock())
+        data = {'mission': ['burst', 'mystic'], 'total_story': 1}
+        with (patch.object(activity_utils, 'get_stage_data', return_value=data),
+              patch.object(activity_utils, 'to_activity'),
+              patch.object(activity_utils, 'to_mission_task_info') as select,
+              patch.object(activity_utils, 'inspect_activity_task_state',
+                           side_effect=[(state, None, 'no-challenge') for state in ('no-pass', 'pass', 'no-pass', 'no-pass')]),
+              patch.object(activity_utils, 'start_mission') as start):
+            self.assertTrue(activity_utils.explore_activity_mission(worker))
+            self.assertEqual(start.call_args_list, [call(worker, 'burst'), call(worker, 'mystic')])
+            self.assertEqual([c.args[1] for c in select.call_args_list], [1, 1, 2, 2])
+
+    def test_story_and_mission_stop_at_ap_purchase(self):
+        worker = SimpleNamespace(flag_run=True, logger=Mock(), to_main_page=Mock())
+        data = {'mission': ['burst'], 'total_story': 1}
+        for region in ('story', 'mission'):
+            with (self.subTest(region=region), patch.object(activity_utils, 'get_stage_data', return_value=data),
+                  patch.object(activity_utils, 'to_activity') as navigate,
+                  patch.object(activity_utils, f'to_{region}_task_info'),
+                  patch.object(activity_utils, 'inspect_activity_task_state', return_value=('no-pass', None, 'no-challenge')),
+                  patch.object(activity_utils, 'check_sweep_availability', return_value='no-pass'),
+                  patch.object(activity_utils.picture, 'co_detect', return_value='purchase_ap_notice') as detect):
+                self.assertTrue(getattr(activity_utils, f'explore_activity_{region}')(worker))
+                navigate.assert_called_once_with(worker, region, True)
+                self.assertIn('purchase_ap_notice', detect.call_args.args[3])
+
     def test_pancake_rerun_historical_stage_data(self):
         data = activity_utils.get_stage_data(SimpleNamespace(current_game_activity=PANCAKE_RERUN))
         self.assertEqual(data['total_story'], 8)

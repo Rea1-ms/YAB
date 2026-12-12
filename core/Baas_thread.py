@@ -24,7 +24,7 @@ from core.device.connection import Connection
 from core.device.emulator_manager import process_api
 from core.device.uiautomator2_client import BAAS_U2_Initer, __atx_agent_version__
 from core.device.uiautomator2_client import U2Client
-from core.exception import RequestHumanTakeOver, FunctionCallTimeout, PackageIncorrect, LogTraceback
+from core.exception import GameUnderMaintenance, RequestHumanTakeOver, FunctionCallTimeout, PackageIncorrect, LogTraceback
 from core.notification import toast
 from core.pushkit import push
 from core.scheduler import Scheduler
@@ -454,7 +454,12 @@ class Baas_thread:
                 self.button_signal.emit("启动")
             self.flag_run = False
         elif msg == "solve":
-            result = self.solve(task)
+            try:
+                result = self.solve(task)
+            except GameUnderMaintenance:
+                if self.flag_run:
+                    self.defer_for_maintenance()
+                return False
             if result and self.flag_run and task in SINGLE_RUN_COMPLETION_TASKS:
                 push(self.logger, self.config, task_name=SINGLE_RUN_COMPLETION_TASKS[task])
             return result
@@ -472,67 +477,85 @@ class Baas_thread:
         try:
             self.logger.info("-------------- Start Scheduler ----------------")
             self._game_closed = False
+            retry_at = 0
             while self.flag_run:
-                nextTask = self.scheduler.heartbeat()  # get next task
-                if nextTask:
-                    self.task_finish_to_main_page = True
-                    self.daily_config_refresh()
-                    if time.time() - self.last_refresh_u2_time > 10800:
-                        self.solve('refresh_uiautomator2')
-                    if self._game_closed:
-                        self.logger.info("Game was closed during wait, relaunch it for the due task")
-                        if not self.solve('restart'):
-                            self.signal_stop()
-                            return
-                        self._game_closed = False
-                    self.genScheduleLog(nextTask)
-
-                    task_with_log_info = []
-                    for task in nextTask['pre_task']:
-                        task_with_log_info.append((task, 'pre_task'))
-                    task_with_log_info.append((nextTask['current_task'], 'current_task'))
-                    for task in nextTask['post_task']:
-                        task_with_log_info.append((task, 'post_task'))
-
-                    currentTaskNextTime = 0
-                    for task, task_type in task_with_log_info:
-                        if not self.flag_run:
-                            break
-                        flg = False
-                        self.logger.info(f"{task_type}: [ {task} ] start")
-                        if task_type == 'current_task':
-                            flg = True
-                            self.next_time = 0
-                        if not self.solve(task):
-                            self.signal_stop()
-                            return
-                        if flg:
-                            currentTaskNextTime = self.next_time
-
+                try:
+                    self._run_schedule(retry_at)
+                except GameUnderMaintenance:
                     if self.flag_run:
-                        next_tick = self.scheduler.systole(nextTask['current_task'], currentTaskNextTime)
-                        self.logger.info(nextTask['current_task'] + " next_time : " + str(next_tick))
-                    else:
-                        self.logger.info("YAB Exited, Reason : Human Take Over")
-                        self.signal_stop()
-                else:
-                    if self.task_finish_to_main_page:
-                        if self._game_closed:
-                            # game was closed during wait, nothing to return to
-                            self.task_finish_to_main_page = False
-                        else:
-                            self.logger.info("all activities finished, return to main page")
-                            push(self.logger, self.config)
-                            self.to_main_page()
-                            self.main_page_update_data()
-                            self.task_finish_to_main_page = False
-                    self.scheduler.update_valid_task_queue()
-                    time.sleep(1)
-                    if self.flag_run:  # allow user to stop script before then action
-                        self.handle_then()
-        except Exception as e:
+                        retry_at = self.defer_for_maintenance()
+        except Exception:
             self.logger.error(traceback.format_exc())
-            return
+
+    def defer_for_maintenance(self):
+        retry_at = self.scheduler.defer_for_maintenance()
+        self.logger.warning("游戏正在维护，一小时内到期的任务已延至 " + str(datetime.fromtimestamp(retry_at)))
+        self.task_finish_to_main_page = False
+        self._game_closed = self.close_game()
+        return retry_at
+
+    def _run_schedule(self, retry_at):
+        while self.flag_run:
+            if time.time() < retry_at:
+                time.sleep(1)
+                continue
+            nextTask = self.scheduler.heartbeat()  # get next task
+            if nextTask:
+                self.task_finish_to_main_page = True
+                self.daily_config_refresh()
+                if time.time() - self.last_refresh_u2_time > 10800:
+                    self.solve('refresh_uiautomator2')
+                if self._game_closed:
+                    self.logger.info("Game was closed during wait, relaunch it for the due task")
+                    if not self.solve('restart'):
+                        self.signal_stop()
+                        return
+                    self._game_closed = False
+                self.genScheduleLog(nextTask)
+
+                task_with_log_info = []
+                for task in nextTask['pre_task']:
+                    task_with_log_info.append((task, 'pre_task'))
+                task_with_log_info.append((nextTask['current_task'], 'current_task'))
+                for task in nextTask['post_task']:
+                    task_with_log_info.append((task, 'post_task'))
+
+                currentTaskNextTime = 0
+                for task, task_type in task_with_log_info:
+                    if not self.flag_run:
+                        break
+                    flg = False
+                    self.logger.info(f"{task_type}: [ {task} ] start")
+                    if task_type == 'current_task':
+                        flg = True
+                        self.next_time = 0
+                    if not self.solve(task):
+                        self.signal_stop()
+                        return
+                    if flg:
+                        currentTaskNextTime = self.next_time
+
+                if self.flag_run:
+                    next_tick = self.scheduler.systole(nextTask['current_task'], currentTaskNextTime)
+                    self.logger.info(nextTask['current_task'] + " next_time : " + str(next_tick))
+                else:
+                    self.logger.info("YAB Exited, Reason : Human Take Over")
+                    self.signal_stop()
+            else:
+                if self.task_finish_to_main_page:
+                    if self._game_closed:
+                        # game was closed during wait, nothing to return to
+                        self.task_finish_to_main_page = False
+                    else:
+                        self.logger.info("all activities finished, return to main page")
+                        push(self.logger, self.config)
+                        self.to_main_page()
+                        self.main_page_update_data()
+                        self.task_finish_to_main_page = False
+                self.scheduler.update_valid_task_queue()
+                time.sleep(1)
+                if self.flag_run:
+                    self.handle_then()
 
     def genScheduleLog(self, task):
         self.logger.info("Scheduler : {")
@@ -567,6 +590,8 @@ class Baas_thread:
                 self.logger.info("Retry Task " + activity + " " + str(i))
             try:
                 return func_dict[activity](self)
+            except GameUnderMaintenance:
+                raise
             except FunctionCallTimeout:
                 if not self.flag_run:
                     return True
@@ -613,6 +638,8 @@ class Baas_thread:
             try:
                 func_dict['restart'](self)
                 return True
+            except GameUnderMaintenance:
+                raise
             except RequestHumanTakeOver:
                 return False
             except Exception as e:
@@ -639,6 +666,8 @@ class Baas_thread:
             try:
                 func_dict['restart'](self)
                 return True
+            except GameUnderMaintenance:
+                raise
             except Exception as e:
                 pass
         return False
@@ -660,7 +689,7 @@ class Baas_thread:
             'main_page_daily-attendance': (640, 360),
             'main_page_item-expire': (925, 119),
             'main_page_skip-notice': (762, 507),
-            'draw-card-point-exchange-to-stone-piece-notice': (933, 155),
+            'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155),
             'normal_task_fight-end-back-to-main-page': (511, 662),
             "main_page_enter-existing-fight": (514, 501),
             'main_page_login-feature': (640, 360),
@@ -675,6 +704,7 @@ class Baas_thread:
             "normal_task_sweep-complete": (643, 585),
             "normal_task_start-sweep-notice": (887, 164),
             "normal_task_unlock-notice": (887, 164),
+            "normal_task_help": (1017, 131),
             'normal_task_skip-sweep-complete': (643, 506),
             "normal_task_charge-challenge-counts": (887, 164),
             "purchase_ap_notice": (919, 165),
@@ -732,6 +762,8 @@ class Baas_thread:
                 'main_page_news': (1142, 104),
                 'main_page_attendance-reward': (642, 489),
                 'main_page_download-additional-resources': (769, 535),
+                'main_page_account-transfer-notice': (1006, 138),
+                'main_page_fieldwork-notice': (1117, 190),
             },
             'Global': {
                 'main_page_news': (1239, 50),
@@ -875,7 +907,7 @@ class Baas_thread:
     def get_creditpoints(self, is_main_page=False):
         if is_main_page:
             region = {
-                'CN': (699, 20, 832, 52),
+                'CN': (671, 20, 819, 52),
                 'Global': (671, 20, 819, 52),
                 'JP': (700, 26, 847, 44)
             }
