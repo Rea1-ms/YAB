@@ -7,10 +7,18 @@ from unittest.mock import ANY, Mock
 import numpy as np
 
 from core.Baas_thread import Baas_thread
-from module import lesson
+from module import cafe_reward, lesson
 
 
 class TaskRecognitionTests(unittest.TestCase):
+    def test_invitation_timer_retries_unreadable_values(self):
+        worker = Mock()
+        worker.ocr.get_region_res.side_effect = ['', '1::0', '00:01:02']
+        self.assertEqual(cafe_reward.get_invitation_ticket_next_time(worker), 62)
+        self.assertEqual(worker.update_screenshot_array.call_count, 2)
+        worker.ocr.get_region_res.side_effect = ['25:00:00', '01:60:01', '01:01:60']
+        self.assertIsNone(cafe_reward.get_invitation_ticket_next_time(worker))
+
     def ap_worker(self, reading):
         worker = object.__new__(Baas_thread)
         worker.server = 'Global'
