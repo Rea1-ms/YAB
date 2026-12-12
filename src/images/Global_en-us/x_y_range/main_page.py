@@ -1,6 +1,12 @@
 prefix = "main_page"
 path = "main_page"
 x_y_range = {
+    'play-ready': (118, 428, 230, 472),
+    'play-update': (118, 418, 230, 460),
+    'play-listing': (36, 182, 340, 272),
+    'client-confirm': (550, 474, 732, 534),
+    'client-maintenance': (466, 290, 816, 378),
+    'client-update-notice': (466, 290, 816, 378),
     'get-character': (800, 183, 1094, 219),
     'bus': (107, 9, 240, 40),
     'quick-home': (1215, 5, 1255, 42),

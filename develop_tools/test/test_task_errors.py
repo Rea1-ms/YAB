@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from core.Baas_thread import SINGLE_RUN_COMPLETION_TASKS, Baas_thread
-from core.exception import FunctionCallTimeout, PackageIncorrect, RequestHumanTakeOver
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, PackageIncorrect, RequestHumanTakeOver
 
 
 class TaskErrorTests(unittest.TestCase):
@@ -19,6 +19,57 @@ class TaskErrorTests(unittest.TestCase):
         worker.connection.get_current_package.return_value = worker.package_name
         worker.config = SimpleNamespace(push_after_error=False, push_after_completion=False)
         return worker
+
+    def test_maintenance_reschedules_only_enabled_supported_tasks_in_window(self):
+        from core.scheduler import Scheduler
+        from pathlib import Path
+
+        events = [
+            {'func_name': name, 'enabled': enabled, 'next_tick': tick}
+            for name, enabled, tick in [('due', True, 0), ('soon', True, 4500), ('later', True, 4700),
+                                        ('off', False, 500), ('unsupported', True, 100)]
+        ]
+        with patch.object(Scheduler, '_read_config'):
+            scheduler = Scheduler(None, Path('.'), supported_tasks={'due', 'soon', 'later', 'off'})
+        with patch('core.scheduler.time.time', return_value=1000), patch(
+                'core.scheduler.update_events', side_effect=lambda path, edit: edit(events)) as save:
+            self.assertEqual(scheduler.defer_for_maintenance(), 4600)
+        self.assertEqual([event['next_tick'] for event in events], [4600, 4600, 4700, 500, 100])
+        save.assert_called_once()
+
+    def test_maintenance_skips_post_task_and_retries_after_an_hour(self):
+        from develop_tools.test.offline_support import ReplayClock
+
+        worker = self.worker()
+        clock = ReplayClock()
+        worker.last_refresh_u2_time = clock.time()
+        worker.daily_config_refresh = Mock()
+        worker.close_game = Mock(return_value=True)
+        worker.scheduler = Mock()
+        worker.scheduler.defer_for_maintenance.return_value = clock.time() + 3600
+        worker.scheduler.heartbeat.return_value = {'current_task': 'task', 'pre_task': [], 'post_task': ['post']}
+        observed = []
+
+        def run_task(_worker):
+            observed.append(clock.time())
+            if len(observed) == 1:
+                raise GameUnderMaintenance()
+            return True
+
+        def finish(_worker):
+            worker.signal_stop()
+            return True
+
+        restart = Mock(return_value=True)
+        worker.handle_then = Mock()
+        with patch('core.Baas_thread.time', clock), patch.dict(
+                'core.Baas_thread.func_dict', {'task': run_task, 'post': finish, 'restart': restart}):
+            worker.thread_starter()
+        self.assertEqual(observed, [1000, 4600])
+        worker.scheduler.defer_for_maintenance.assert_called_once()
+        restart.assert_called_once_with(worker)
+        worker.scheduler.systole.assert_not_called()
+        worker.handle_then.assert_not_called()
 
     def test_stopped_task_is_not_executed(self):
         worker = self.worker()

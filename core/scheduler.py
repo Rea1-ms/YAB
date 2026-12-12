@@ -1,3 +1,4 @@
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -99,6 +100,28 @@ class Scheduler:
                                 event['next_tick'] = time.time() + 86400
                     event['next_tick'] = self._commit_change(task_name, previous_tick, int(event['next_tick']))
                     return datetime.fromtimestamp(event['next_tick'])
+
+    def defer_for_maintenance(self):
+        retry_at = math.ceil(time.time()) + 3600
+
+        def edit(events):
+            changed = False
+            for event in events:
+                if self.supported_tasks is not None and event['func_name'] not in self.supported_tasks:
+                    continue
+                if event['enabled'] and event['next_tick'] < retry_at:
+                    event['next_tick'] = retry_at
+                    changed = True
+            return changed
+
+        update_events(self.event_config_path, edit)
+        self._current_task = None
+        self._currentTaskDisplay = None
+        self._valid_task_queue.clear()
+        self._waitingTaskDisplayQueue.clear()
+        if self.update_signal is not None:
+            self.update_signal.emit(["游戏维护中"])
+        return retry_at
 
     def heartbeat(self):
         """

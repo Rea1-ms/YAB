@@ -1,14 +1,21 @@
 import time
 from datetime import datetime
 
+from module import google_play_update
+
 
 def implement(self):
     if not self.is_android_device:
         return True
     cur_package = self.u2.app_current()['package']
+    if cur_package == google_play_update.STORE and google_play_update.supported(self):
+        self.update_screenshot_array()
+        if google_play_update.listing(self):
+            google_play_update.handle(self)
+            self.to_main_page()
+            return True
     if cur_package != self.package_name:
-        if cur_package != self.package_name:
-            self.logger.warning("APP NOT RUNNING current package: " + cur_package)
+        self.logger.warning("APP NOT RUNNING current package: " + cur_package)
         start(self)
         return True
     self.logger.info("CHECK RESTART")

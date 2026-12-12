@@ -13,9 +13,10 @@ from core.Baas_thread import Baas_thread
 
 # isort: split
 from core import image, picture, position
-from core.exception import OcrInternalError, RequestHumanTakeOver
+from core.exception import GameUnderMaintenance, OcrInternalError, RequestHumanTakeOver
 from develop_tools.test.offline_support import FrameReplay, ReplayClock, load_fixture
 from module import collect_daily_free_power as free_power
+from module import google_play_update, restart
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIERS = ('Global_en-us', 'Global_zh-tw', 'Global_ko-kr')
@@ -141,6 +142,62 @@ class MainPagePopupTests(unittest.TestCase):
               patch('core.Baas_thread.np.random.uniform', return_value=0)):
             self.assertTrue(worker.init_image_resource())
             yield worker
+
+    def test_google_play_captures(self):
+        names = ('notice', 'update', 'pending', 'ready', 'maintenance', 'ready_again')
+        notice, update, pending, ready, maintenance, ready_again = (
+            load_fixture('global_play_' + name) for name in names)
+        for ratio in (0.5, 1, 2):
+            frames = [notice, notice, update, update, pending, pending, ready, maintenance]
+            with (self.subTest(ratio=ratio), self.android_worker(frames, ratio) as worker,
+                  patch.object(google_play_update, 'time', self.clock)):
+                worker.connection.get_current_package.side_effect = lambda: (
+                    google_play_update.STORE if 2 <= worker.replay.index <= 6 else worker.package_name)
+                with self.assertRaisesRegex(GameUnderMaintenance, '正在维护'):
+                    worker.to_main_page()
+                worker.u2.app_start.assert_called_once_with(worker.package_name, worker.activity_name)
+                actions = [(a['frame'], a['position']) for a in worker.replay.actions]
+                self.assertEqual(actions, [(0, [int(640 * ratio), int(505 * ratio)]),
+                                           (2, [int(174 * ratio), int(439 * ratio)])])
+
+        home = self.frame('home')
+        with (self.android_worker([ready_again, home, home]) as worker,
+              patch.object(google_play_update, 'time', self.clock)):
+            worker.u2.app_current.return_value = {'package': google_play_update.STORE}
+            worker.connection.get_current_package.side_effect = [google_play_update.STORE, worker.package_name]
+            self.assertTrue(restart.implement(worker))
+            worker.u2.app_start.assert_called_once_with(worker.package_name, worker.activity_name)
+            self.assertFalse(worker.replay.actions)
+
+    def test_google_play_timeout_never_clicks_unverified_store_controls(self):
+        frame = load_fixture('global_play_update')
+        other_game = frame.copy()
+        other_game[160:286, 26:360] = 0
+        with (self.android_worker([other_game] * 3) as worker,
+              patch.object(google_play_update, 'time', self.clock)):
+            worker.replay.step = 150
+            worker.connection.get_current_package.return_value = google_play_update.STORE
+            worker.update_screenshot_array()
+            with self.assertRaisesRegex(RequestHumanTakeOver, '超时'):
+                google_play_update.handle(worker)
+            self.assertFalse(worker.replay.actions)
+            worker.u2.app_start.assert_not_called()
+
+    def test_google_play_retries_only_visible_update_then_stops_on_repeat_notice(self):
+        update = load_fixture('global_play_update')
+        pending = load_fixture('global_play_pending')
+        ready = load_fixture('global_play_ready')
+        notice = load_fixture('global_play_notice')
+        frames = [update] * 6 + [pending] * 5 + [ready, notice]
+        with (self.android_worker(frames) as worker,
+              patch.object(google_play_update, 'time', self.clock)):
+            worker.connection.get_current_package.side_effect = lambda: (
+                worker.package_name if worker.replay.index == len(frames) - 1 else google_play_update.STORE)
+            with self.assertRaisesRegex(RequestHumanTakeOver, '仍要求商店更新'):
+                worker.to_main_page()
+            self.assertEqual([(a['frame'], a['position']) for a in worker.replay.actions],
+                             [(0, [174, 439]), (4, [174, 439])])
+            worker.u2.app_start.assert_called_once()
 
     def login_frames(self, kind):
         return [self.frame('launch'), self.frame('checked')] if kind == 'launch' else [self.frame(kind)]

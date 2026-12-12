@@ -8,7 +8,8 @@ from requests.exceptions import RequestException
 
 from core import color, image
 from core.color import match_rgb_feature
-from core.exception import FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
+from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
+from module import google_play_update
 from module.main_story import set_acc_and_auto
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ def co_detect(
     if type(img_ends) is not list:
         img_ends = [img_ends]
 
+    play_handled = False
     while self.flag_run:
         current_time = time.time()
         if skip_first_screenshot:
@@ -88,6 +90,19 @@ def co_detect(
         # time out check
         if current_time - start_time > time_out:
             raise FunctionCallTimeout("Co_detect function timeout reached.")
+
+        if google_play_update.supported(self):
+            if google_play_update.dialog(self, 'client-maintenance'):
+                raise GameUnderMaintenance('游戏正在维护')
+            if (google_play_update.dialog(self, 'client-update-notice')
+                    or google_play_update.listing(self)):
+                if play_handled:
+                    raise RequestHumanTakeOver('返回游戏后仍要求商店更新，请检查客户端版本。')
+                google_play_update.handle(self)
+                skip_first_screenshot = True
+                play_handled = True
+                feature_last_appear_time = time.time()
+                continue
 
         # package check
         if self.is_android_device:
