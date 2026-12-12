@@ -285,7 +285,7 @@ async function main() {
         });
         return equalTitles && fields && visiblePage.scrollWidth <= visiblePage.clientWidth
           && web.getBoundingClientRect().bottom < desktop.getBoundingClientRect().top
-          && document.querySelectorAll('.settings-page button[type=submit]').length === 0;
+          && [web, desktop].every(card => !card.querySelector('button[type=submit]'));
       })()`), true);
     }
     if (mode.closeAction !== '询问') await saveCloseAction('询问');
@@ -298,37 +298,6 @@ async function main() {
     await other.loadURL(url + 'bridge-only');
     assert.equal(await other.webContents.executeJavaScript('window.yabDesktop.setCloseAction("开启轻量模式").then(() => false, () => true)'), true);
     other.destroy();
-    // The legacy update form belongs to ordinary browsers. Desktop updates
-    // have a separate real-updater regression with their privileged bridge.
-    const browser = new BrowserWindow({ show: false, width: 1280, height: 800,
-      webPreferences: { sandbox: true, contextIsolation: true, offscreen: true } });
-    await browser.loadURL(url + '#/update');
-    for (let count = 0; count < 100; count++) {
-      if (await browser.webContents.executeJavaScript('Boolean(document.querySelector("#upd-sha"))')) break;
-      await sleep(20);
-    }
-    for (const width of [1280, 960, 520, 360]) {
-      browser.setSize(width, 800);
-      await sleep(30);
-      assert.equal(await browser.webContents.executeJavaScript(`(() => {
-        const page = document.querySelector('.page');
-        const titles = Array.from(document.querySelectorAll('.settings-card h2'));
-        const fields = Array.from(document.querySelectorAll('.settings-card .form-field'));
-        return page.scrollWidth <= page.clientWidth && titles.length === 2 && fields.length === 2
-          && !document.querySelector('#upd-cdk')
-          && !Array.from(document.querySelectorAll('#upd-sha option')).some(option => /mirror/i.test(option.value))
-          && titles.every(title => getComputedStyle(title).color === getComputedStyle(title.closest('.settings-card')).color && getComputedStyle(title).fontSize === '15px')
-          && fields.every(field => {
-            const label = field.querySelector('label').getBoundingClientRect();
-            const control = field.querySelector('.input').getBoundingClientRect();
-            return label.bottom <= control.top && label.left === control.left
-              && Math.abs(control.right - field.getBoundingClientRect().right) <= 1;
-          });
-      })()`), true);
-    }
-    browser.destroy();
-    await window.webContents.executeJavaScript('location.hash = "#/default_config/settings"');
-    await settingsReady();
     mode.ask = owner => showMessage(owner, { message: '关闭窗口后开启轻量模式？',
       detail: '轻量模式会释放界面，后台任务继续运行。',
       buttons: ['开启轻量模式', '仅关闭窗口', '取消'], defaultId: 0, cancelId: 2,

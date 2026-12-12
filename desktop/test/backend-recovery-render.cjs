@@ -63,14 +63,15 @@ async function main() {
   await window.loadURL(`${url}/#/account/home`);
   await until('document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
   await until('document.querySelector(".log-body")?.textContent.includes("模拟任务已启动")');
-  const healthyStatus = 'document.querySelectorAll(\'.side-status [data-tone="ok"] .visually-hidden\').length === 2';
+  const status = (tone, label) => `document.querySelector('.side-status button[data-tone="${tone}"][aria-label="${label}"]') !== null`;
+  const healthyStatus = status('ok', '后端服务已连接') + ' && ' + status('ok', 'OCR已就绪');
   await until(healthyStatus);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(scratch, 'starts.json'), 'utf8')), ['account', 'second']);
   await new Promise(resolve => { backend.once('exit', resolve); backend.kill(); });
   const recovering = recovery.recover({ code: 3221225477, signal: null }, 'isolated backend exit');
   await until('document.querySelector(".run-toggle")?.textContent.trim() === "启动" && document.querySelector(".run-toggle").disabled');
-  await until('document.querySelector(\'.side-status [data-tone="error"] .status-label\')?.textContent.trim() === "后端服务断开，重连中…"');
-  assert.equal(await run('document.querySelector(\'.side-status [data-tone="unknown"] .status-label\')?.textContent.trim()'), '后端未连接，OCR状态未知');
+  await until(status('error', '后端服务断开，重连中…'));
+  assert.equal(await run(status('unknown', '后端未连接，OCR状态未知')), true);
   await until('document.querySelector(".log-body")?.textContent.includes("3221225477")');
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   release();
