@@ -1249,6 +1249,7 @@ test('the packaged extraction template keeps builder retries and drives the real
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
       assert.equal(patched.replace('  !insertmacro yabUninstallDataPage\n', '')
+        .replace('    !insertmacro yabBindUpdateFinish\n', '')
         .replace('    !ifdef BUILD_UNINSTALLER\n      !insertmacro yabRequireUninstallRegistration\n    !endif\n', ''), original);
       assert.match(patched, /!insertmacro yabUninstallDataPage\n  !insertmacro MUI_UNPAGE_INSTFILES/);
     } else if (entry.name === 'multiUser.nsh') {
@@ -1364,7 +1365,7 @@ SectionEnd
   assert.match(report, /Retry selected\. Attempting direct extraction\./);
 });
 
-test('silent updates select only the originating registered installation', {
+test('desktop updates keep the originating installation and show progress before relaunching', {
   skip: process.platform !== 'win32',
 }, async t => {
   const compiler = await nsisCompiler();
@@ -1398,6 +1399,11 @@ Var admin
 Var differentAccount
 Var report
 !define isUpdated '$updated == 1'
+!macro _isForceRun _a _b _t _f
+  @{StdUtils.TestParameter} $R9 "force-run"
+  StrCmp $R9 "true" '@{_t}' '@{_f}'
+!macroend
+!define isForceRun '"" isForceRun ""'
 !define UAC_IsInnerInstance '$inner == 1'
 !define UAC_IsAdmin '$admin == 1'
 !define UAC_SYNCREGISTERS 1
@@ -1408,9 +1414,7 @@ Var report
     Call :@{name}
   @{endif}
 !macroend
-!include "${path.resolve(__dirname, '../installer-pages.nsh')}"
-!include "${path.resolve(__dirname, '../installer-update-scope.nsh')}"
-!include "${path.resolve(__dirname, '../installer-data.nsh')}"
+!include "${path.resolve(__dirname, '../installer.nsh')}"
 !macro UAC_RunElevated
   SetErrorLevel 5
   Quit
@@ -1424,14 +1428,24 @@ Var report
 !macroend
 !macro handleUninstallResult ROOT
 !macroend
+Function StartApp
+  ReadEnvStr $0 YAB_TEST_SCOPE_REPORT
+  FileOpen $report $0 a
+  FileSeek $report 0 END
+  FileWriteUTF16LE $report "|relaunch"
+  FileClose $report
+FunctionEnd
 Name "YAB update scope test"
 OutFile "${executable}"
 RequestExecutionLevel user
-SilentInstall silent
-LangString yabDirectoryNotWritable 1033 "Cannot write to $INSTDIR"
-Function yabInitTheme
-FunctionEnd
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro yabBindUpdateFinish
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE SimpChinese
+!insertmacro customHeader
 Function .onInit
+  StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
+  Call yabInitTheme
   ReadEnvStr $perUserInstallationFolder YAB_TEST_USER_DIR
   ReadEnvStr $perMachineInstallationFolder YAB_TEST_MACHINE_DIR
   ReadEnvStr $inner YAB_TEST_INNER
@@ -1453,6 +1467,12 @@ Section
   FileOpen $report $0 w
   FileWriteUTF16LE $report "$installMode|$hasPerMachineInstallation|$INSTDIR"
   ${migration[0]}
+  @{ifNot} @{Silent}
+    FindWindow $0 "#32770" "" $HWNDPARENT
+    GetDlgItem $1 $0 0x7F11
+    System::Call 'user32::IsWindowVisible(p r1)i.r2'
+    FileWriteUTF16LE $report "|progress=$2"
+  @{endif}
   FileClose $report
 SectionEnd
 `.replaceAll('@{', '${'));
@@ -1464,7 +1484,7 @@ SectionEnd
   await Promise.all([personal, machine, protectedDir].map(folder => fs.mkdir(folder)));
   await fs.writeFile(path.join(protectedDir, 'YAB.exe'), 'previous version');
   denyDirectoryWrites(protectedDir, currentAccountSid());
-  for (const [name, userDir, machineDir, target, inner, updated, expected, differentAccount = 0, admin = 0] of [
+  for (const [name, userDir, machineDir, target, inner, updated, expected, differentAccount = 0, admin = 0, progress = ''] of [
     ['personal', personal, machine, personal, 0, 1, `CurrentUser|0|${personal}`],
     ['personal-protected', protectedDir, machine, protectedDir, 0, 1, 2],
     ['machine', personal, machine, machine, 0, 1, 5],
@@ -1474,6 +1494,9 @@ SectionEnd
     ['personal-inner', personal, machine, personal, 1, 1, null],
     ['old-personal', personal, '', '', 0, 1, `CurrentUser|0|${personal}`],
     ['old-machine', '', machine, '', 0, 1, `all|1|${machine}`, 0, 1],
+    ['app-personal', personal, machine, personal, 0, 1, `CurrentUser|0|${personal}|progress=1|relaunch`, 0, 0, 'visible'],
+    ['app-machine-inner', personal, machine, machine, 1, 1, `all|1|${machine}|progress=1|relaunch`, 1, 1, 'visible'],
+    ['app-legacy', personal, machine, personal, 0, 1, `CurrentUser|0|${personal}|progress=1|relaunch`, 0, 0, 'legacy'],
     ['missing-target', personal, machine, '', 0, 1, null],
     ['unknown-target', personal, machine, scratch, 0, 1, null],
     ['same-target', personal, personal, personal, 0, 1, null],
@@ -1483,7 +1506,9 @@ SectionEnd
     ['manual-other-account', personal, '', '', 1, 0, 'all|1|', 1],
   ]) {
     const report = path.join(scratch, `result-${name}.txt`);
-    const args = updated ? ['--updated', '/S', '--force-run'] : ['/S'];
+    const args = updated ? ['--updated'] : [];
+    if (progress !== 'visible') args.push('/S');
+    if (progress) args.push('--force-run');
     if (target) args.push(`/D=${target}`);
     const result = spawnSync(executable, args, {
       windowsHide: true, timeout: 10000, env: {

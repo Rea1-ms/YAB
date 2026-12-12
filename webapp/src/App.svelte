@@ -8,6 +8,7 @@
   import Schedule from './lib/pages/Schedule.svelte';
   import ConfigPage from './lib/pages/Config.svelte';
   import Settings from './lib/pages/Settings.svelte';
+  import Plugins from './lib/pages/Plugins.svelte';
   import Advanced from './lib/pages/Advanced.svelte';
   import UpdatePage from './lib/pages/Update.svelte';
 
@@ -88,6 +89,8 @@
           <Schedule {dir} />
         {:else if page === 'config'}
           <ConfigPage {dir} />
+        {:else if page === 'plugins'}
+          <Plugins {dir} />
         {:else}
           <Advanced {dir} />
         {/if}

@@ -104,6 +104,8 @@ uv run python -m server --host 0.0.0.0 --port 22267
 
 ## 开发
 
+五个内置插件、外部插件的安装与启用、任务记录和主页设置见[插件说明](docs/usage_doc/plugins.md)。
+
 网页弹窗、应用图标、商店漏识别和配置生效时机的维护说明，见 [网页与商店维护](docs/develop_doc/webui_shop_maintenance.md)。
 
 日常使用按上面的源码启动方式就可以。修改网页时，可以把前后端分开启动。

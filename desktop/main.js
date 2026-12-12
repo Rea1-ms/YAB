@@ -491,7 +491,7 @@ async function configureDesktopUpdates() {
     journal: disabledReason ? undefined : journal,
     settingsFile: path.join(desktopConfigRoot, 'desktop-update.json'),
     updater: nativeUpdater,
-    prepare: async targetVersion => {
+    prepare: async (targetVersion, downloadFallback) => {
       if (quitting || !backend?.healthy || backendRecovery.snapshot().recovering) throw new Error('后端尚未就绪，请稍后重试');
       if (BrowserWindow.getAllWindows().some(window => window !== mainWindow)) throw new Error('请先关闭其他设置窗口再安装更新');
       desktopUpdateBusy = true;
@@ -504,7 +504,7 @@ async function configureDesktopUpdates() {
         status = await updateBackendRequest('status');
       }
       await writeRecord(journal, { status: 'pending', currentVersion: app.getVersion(),
-        targetVersion, createdAt: new Date().toISOString() });
+        targetVersion, createdAt: new Date().toISOString(), ...(downloadFallback ? { downloadFallback } : {}) });
       await killBackendTree(true);
       updateBackendStopped = true;
     },

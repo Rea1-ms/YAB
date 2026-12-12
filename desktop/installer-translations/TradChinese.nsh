@@ -15,6 +15,7 @@ ${LangFileString} yabDirectoryNotWritable "無法寫入安裝目錄：$INSTDIR$\
 ${LangFileString} yabDataTitle "應用程式資料"
 ${LangFileString} yabUninstallLocationLabel "移除位置"
 ${LangFileString} yabUnregisteredUninstall "在要求的範圍內找不到 YAB 的安裝記錄，無法確定要移除的目錄。"
+${LangFileString} yabUnregisteredUpdate "無法確認目前 YAB 的安裝位置。請直接開啟安裝程式進行更新。"
 ${LangFileString} yabDataSubtitle "選擇移除後是否保留設定和執行資料。"
 ${LangFileString} yabKeepData "保留應用程式資料（建議）"
 ${LangFileString} yabKeepDataText "保留設定、記錄和執行資料，重新安裝後可繼續使用。$\r$\n$\r$\n取消勾選將清除發起解除安裝的帳戶使用的預設資料，包括該帳戶的安裝內資料、使用者資料和舊版共用資料。其他帳戶的資料會保留。"

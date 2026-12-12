@@ -69,6 +69,11 @@
     !endif
     Function .onInstSuccess
       YabInstallUI::Complete /NOUNLOAD "$(yabInstalled)"
+      !ifdef isForceRun
+        ${if} $yabUpdateProgress == 1
+          Call StartApp
+        ${endif}
+      !endif
     FunctionEnd
   !endif
   !ifdef BUILD_UNINSTALLER

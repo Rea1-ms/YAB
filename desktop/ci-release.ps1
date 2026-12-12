@@ -98,15 +98,17 @@ $previousToken = $env:GH_TOKEN
 try {
     if ($uploadToken) { $env:GH_TOKEN = $uploadToken }
     # 列表接口包含当前登录可见的草稿，分页查询可区分没有草稿与请求失败。
-    $releaseFilter = ".[] | select(.tag_name == `"$Tag`") | {id, draft, html_url}"
+    $releaseFilter = ".[] | select(.tag_name == `"$Tag`") | {id, draft, html_url, body}"
     $matches = @(gh api --hostname github.com --paginate "repos/$repo/releases?per_page=100" --jq $releaseFilter)
     if ($LASTEXITCODE -ne 0) { throw '读取 GitHub 发行列表失败。请查看 gh 的错误，并核对远程构建账户的登录或上传密钥。' }
     if ($matches.Count -gt 1) { throw "找到多份使用 $Tag 的发行，请核对 GitHub 发行列表。" }
+    $notesFile = Join-Path $PSScriptRoot 'release-notes' "$Tag.md"
+    $hasNotes = (Test-Path -LiteralPath $notesFile -PathType Leaf) -and
+        -not [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesFile -Raw -Encoding utf8))
     if ($matches.Count -eq 0) {
         $paths = $files.FullName
-        $notesFile = Join-Path $PSScriptRoot 'release-notes' "$Tag.md"
         $notesArgs = @('--generate-notes')
-        if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+        if ($hasNotes) {
             $notesArgs = @('--notes-file', $notesFile)
         }
         gh release create $Tag @paths --repo "github.com/$repo" --verify-tag --draft @notesArgs
@@ -118,6 +120,15 @@ try {
     if (-not $release.draft) {
         Write-Host "该版本已发布：$($release.html_url)"
         return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($release.body)) {
+        if ($hasNotes) {
+            gh release edit $Tag --repo "github.com/$repo" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "补写 $Tag 草稿的发行说明失败。" }
+        } else {
+            Write-Warning "发行草稿正文为空，当前标签缺少非空的发行说明：$notesFile"
+        }
     }
 
     $assets = @{}

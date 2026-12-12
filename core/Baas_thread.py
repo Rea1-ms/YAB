@@ -63,6 +63,7 @@ func_dict = {
     'explore_activity_mission': module.explore_activity_mission.implement,
     'dailyGameActivity': module.dailyGameActivity.implement,
     'friend': module.friend.implement,
+    'final_restriction_rls': module.final_restriction_rls.implement,
     'joint_firing_drill': module.joint_firing_drill.implement,
     'pass': module.collect_pass_reward.implement,
     'collect_daily_free_power': module.collect_daily_free_power.implement
@@ -351,7 +352,7 @@ class Baas_thread:
             self.identifier = self.server
             if self.server == "Global":
                 self.identifier += "_" + self.ocr_language
-                # dynamic init Global server ocr language
+            if self.ocr is not None and self.ocr_language is not None:
                 self.ocr.init_baas_model(self)
                 self.ocr.test_models([self.ocr_language], self.logger)
             self.logger.info("--------Device Init Finished----------")
@@ -363,7 +364,7 @@ class Baas_thread:
 
     def get_ocr_language(self):
         self.logger.info("Get OCR Language.")
-        self.ocr_language = "None"
+        self.ocr_language = None
         if self.is_android_device:
             self._get_android_device_ocr_language()
         else: # pc platform
@@ -371,7 +372,7 @@ class Baas_thread:
                 self.ocr_language = "ja-jp"
             elif self.server == "Global":
                 self._get_host_ocr_language()
-        self.logger.info("Ocr Language : " + self.ocr_language)
+        self.logger.info(f"Ocr Language : {self.ocr_language}")
 
     def _get_host_ocr_language(self):
         path = os.path.join(os.getenv('LOCALAPPDATA'), '..', 'LocalLow', 'Nexon Games', 'Blue Archive', 'DeviceOption')
@@ -650,6 +651,7 @@ class Baas_thread:
         img_reactions = {
             # 'normal_task_fight-pause': (908, 508),
             # 'normal_task_retreat-notice': (768, 507),
+            'main_page_net-work-unstable': (767, 501),
             'main_page_game-download-resource-notice': (761, 504),
             'main_page_game-download-resource-notice2': (761, 504),
             'main_page_game-download-resource-notice3': (761, 504),
@@ -704,6 +706,17 @@ class Baas_thread:
             'plot_skip-plot-button': (1208, 116),
             'plot_skip-plot-notice': (770, 519),
             'activity_fight-success-confirm': (640, 663),
+            'final_restriction_rls_fail-confirm': (772, 658),
+            "final_restriction_rls_formation-overwrite-success-notice": (640, 503),
+            "final_restriction_rls_formation-overwrite-notice": (517, 574),
+            "final_restriction_rls_formation-overwrite-menu": (1222, 99),
+            "final_restriction_rls_copy-clear-unit-student-unavailable-notice": (517, 498),
+            "final_restriction_rls_reward-details": (1126, 109),
+            "final_restriction_rls_clear-unit-menu": (1104, 135),
+            "final_restriction_rls_best-record": (640, 537),
+            'activity_task-info': (1128, 141),
+            'normal_task_challenge-menu': (640, 490),
+            'main_story_episode-info': (917, 161),
             "total_assault_reach-season-highest-record": (640, 528),
             "total_assault_total-assault-info": (1165, 107),
             "cafe_cafe-reward-status": (985, 147),
@@ -729,6 +742,7 @@ class Baas_thread:
         img_reactions.update(**update[self.server])
         rgb_possibles = {
             'relationship_rank_up': (640, 360),
+            'story_spoiler_warning': (508, 658),
             'area_rank_up': (640, 100),
             'level_up': (640, 200),
             'reward_acquired': (640, 100),

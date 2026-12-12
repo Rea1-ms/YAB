@@ -109,18 +109,21 @@ function prepareInstallerProgress(release) {
   const projectDataPolicy = uninstaller.slice(0, uninstaller.indexOf(dataStart)) + uninstaller.slice(uninstaller.indexOf(registryStart));
   fs.writeFileSync(path.join(includeDir, 'uninstaller.nsh'), uninstallerWithTheme(projectDataPolicy));
   const assistedInstaller = fs.readFileSync(path.join(templateRoot, 'assistedInstaller.nsh'), 'utf8');
-  fs.writeFileSync(path.join(includeDir, 'assistedInstaller.nsh'), withUninstallNavigation(assistedInstaller));
+  fs.writeFileSync(path.join(includeDir, 'assistedInstaller.nsh'), withInstallerNavigation(assistedInstaller));
   return includeDir;
 }
 
-function withUninstallNavigation(source) {
+function withInstallerNavigation(source) {
   const anchor = '  !insertmacro MUI_UNPAGE_INSTFILES';
   if (source.split(anchor).length !== 2) throw new Error('卸载器模板已变化，需要检查数据确认页');
+  const finish = '    !insertmacro MUI_PAGE_FINISH';
+  if (source.split(finish).length !== 2) throw new Error('安装器模板已变化，需要检查更新完成页');
   // Test registration before command-line scope flags can manufacture a match,
   // and before setInstallModePerAllUsers can prompt for elevation.
   const parameters = '    ${GetParameters} $R0';
   if (source.split(parameters).length !== 2) throw new Error('卸载器模板已变化，需要检查安装登记读取位置');
   return source.replace(anchor, '  !insertmacro yabUninstallDataPage\n' + anchor)
+    .replace(finish, '    !insertmacro yabBindUpdateFinish\n' + finish)
     .replace(parameters, '    !ifdef BUILD_UNINSTALLER\n      !insertmacro yabRequireUninstallRegistration\n    !endif\n' + parameters);
 }
 

@@ -229,6 +229,19 @@ EVENT_DEFAULT_CONFIG = """
     "post_task": []
   },
   {
+    "enabled": false,
+    "priority": 13,
+    "interval": 0,
+    "daily_reset": [[20, 0, 0]],
+    "next_tick": 0,
+    "event_name": "制约解除决战",
+    "func_name": "final_restriction_rls",
+    "disabled_time_range": [],
+    "pre_task": [],
+    "post_task": []
+  },
+
+  {
     "enabled": true,
     "priority": 14,
     "interval": 0,
@@ -364,6 +377,9 @@ DEFAULT_CONFIG = """
     "createTime": "3",
     "last_refresh_config_time": "0",
     "alreadyCreateTime": "0",
+    "final_restriction_rls_employ_formation_method": "default",
+    "final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count": 0,
+    "final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count": 10,
     "totalForceFightDifficulty": "NORMAL",
     "hardPriority": "1-1-1",
     "unfinished_hard_tasks": [],
@@ -501,6 +517,13 @@ DEFAULT_CONFIG = """
         "count": -1,
         "max": -1,
         "time": 0
+    },
+    "final_restriction_rls": {
+        "open": "",
+        "next_open_time": -1,
+        "start_time": -1,
+        "end_time": -1,
+        "passed_stage": -1
     },
     "creditpoints": {
         "count": -1,
@@ -3563,7 +3586,7 @@ STATIC_DEFAULT_CONFIG = '''
     },
     "current_game_activity": {
         "CN": "SayBing",
-        "Global": "PandemicHazardAMiraclePancake",
+        "Global": "DiveIntoOcean",
         "JP": "HighlanderRailroadExplosionIncident"
     },
     "dailyGameActivity": {

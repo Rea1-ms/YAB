@@ -133,13 +133,19 @@ async function checkNavigation() {
     });
     const hover = (x, y) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await until('document.querySelectorAll(".side-indicator[data-tone=ok]").length === 2');
-    const backendDot = await run('document.querySelector(".side-indicator").getBoundingClientRect().toJSON()');
+    const [backendDot, ocrDot] = await run(`Array.from(document.querySelectorAll('.status-dot'),
+      dot => dot.getBoundingClientRect().toJSON())`);
+    assert.equal(backendDot.x, ocrDot.x, 'the status dots share a column');
+    assert.ok(backendDot.bottom < ocrDot.top, 'the service status is above the OCR status');
     await hover(backendDot.x + backendDot.width / 2, backendDot.y + backendDot.height / 2);
     await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "后端服务已连接"');
     assert.equal(await run(`(() => {
       const tip = document.querySelector('.status-tooltip:popover-open').getBoundingClientRect();
-      return tip.top >= ${backendDot.y + backendDot.height} && tip.left >= 0 && tip.right <= innerWidth;
-    })()`), true, 'the status tooltip fits below its dot');
+      const status = document.querySelector('.side-status').getBoundingClientRect();
+      return tip.left >= status.right && tip.right <= innerWidth;
+    })()`), true, 'the status tooltip fits beside both indicators');
+    await hover(ocrDot.x + ocrDot.width / 2, ocrDot.y + ocrDot.height / 2);
+    await until('document.querySelector(".status-tooltip:popover-open")?.textContent.trim() === "OCR已就绪"');
     await hover(0, 0);
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await key('Tab', 9);

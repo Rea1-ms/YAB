@@ -1,4 +1,15 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { navigate } from '../router';
+  import {
+    label,
+    pluginRequest,
+    selectedTool,
+    type Catalog,
+    type Plugin,
+    type Settings,
+  } from '../plugins';
+  import { locale } from '../i18n';
   import { api } from '../api';
   import { desktopBackend } from '../backend';
   import AssetBar from '../components/AssetBar.svelte';
@@ -33,6 +44,47 @@
   const entries = $derived(
     [...$logStore, ...$desktopBackend.logs].sort((a, b) => a.t - b.t).slice(-500),
   );
+
+  const defaultSections = ['tasks', 'assets', 'logs', 'shortcuts'];
+  let sections = $state(defaultSections);
+  let tools = $state<Plugin[]>([]);
+  let showTasks = $state(true),
+    showAssets = $state(true),
+    showShortcuts = $state(true),
+    showEdit = $state(false);
+  function openTool(plugin: string, action?: string) {
+    selectedTool.set({ dir, plugin, action });
+    navigate(dir, 'plugins');
+  }
+  onMount(() => {
+    const controller = new AbortController();
+    async function loadLayout() {
+      const catalog = await pluginRequest<Catalog>(
+        'catalog',
+        { config_id: dir },
+        controller.signal,
+      );
+      tools = catalog.plugins.filter((p) => p.enabled);
+      if (!tools.some((p) => p.id === 'baas.home-editor')) return;
+      const { values } = await pluginRequest<Settings>(
+        'settings',
+        { config_id: dir, plugin_id: 'baas.home-editor' },
+        controller.signal,
+      );
+      const order = Array.isArray(values.section_order)
+        ? values.section_order.filter((item) => defaultSections.includes(item))
+        : [];
+      sections = [...new Set([...order, ...defaultSections])];
+      showAssets = values.assets_visible !== false;
+      showTasks = values.tasks_visible !== false;
+      showShortcuts = values.shortcuts_visible !== false;
+      showEdit = values.show_edit_entry !== false;
+    }
+    void loadLayout().catch((e) => {
+      if (!controller.signal.aborted) toast('error', String(e));
+    });
+    return () => controller.abort();
+  });
 
   function readAssetsHidden(): boolean {
     try {
@@ -92,7 +144,7 @@
   </ul>
 {/snippet}
 
-<PageLayout className="home-page" wide fill>
+{#snippet taskCard()}
   <section class="card run-card" aria-label={$t('任务控制')}>
     <div class="run-head">
       <div class="run-status" role="status">
@@ -175,10 +227,34 @@
       </form>
     </div>
   </section>
+{/snippet}
 
-  <AssetBar {dir} id={assetsId} visible={!assetsHidden} />
-
-  <RunLog {entries} />
+<PageLayout className="home-page" wide fill>
+  {#if showEdit}<div>
+      <button type="button" class="mini" onclick={() => openTool('baas.home-editor')}>
+        {$t('编辑主页')}
+      </button>
+    </div>{/if}
+  {#each sections as section (section)}
+    {#if section === 'tasks' && showTasks}{@render taskCard()}
+    {:else if section === 'assets' && showAssets}<AssetBar
+        {dir}
+        id={assetsId}
+        visible={!assetsHidden || !showTasks}
+      />
+    {:else if section === 'logs'}<RunLog {entries} />
+    {:else if section === 'shortcuts' && showShortcuts}
+      {#each tools as tool (tool.id)}
+        {#each tool.contributions?.home ?? [] as card (card.id)}
+          <div>
+            <button type="button" class="btn" onclick={() => openTool(tool.id, card.action_id)}>
+              {label(card.title, $locale)}
+            </button>
+          </div>
+        {/each}
+      {/each}
+    {/if}
+  {/each}
 </PageLayout>
 
 <style>

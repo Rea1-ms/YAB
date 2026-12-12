@@ -39,6 +39,7 @@ export interface DesktopUpdateState {
   currentVersion: string;
   latestVersion: string;
   variant: 'offline' | 'lite' | 'lite-system';
+  downloadMode: '' | 'differential' | 'full';
   percent: number;
   transferred: number;
   total: number;

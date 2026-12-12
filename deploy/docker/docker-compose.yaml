@@ -16,12 +16,14 @@ services:
     shm_size: 256m
     restart: unless-stopped
     volumes:
+      - yab_plugins:/app/plugins
       - yab_config:/app/config
       - yab_ocr_config:/app/core/ocr/baas_ocr_client/bin/config
       - yab_ocr_output:/app/core/ocr/baas_ocr_client/bin/output
       - yab_adb:/home/yab/.android
 
 volumes:
+  yab_plugins:
   yab_config:
   yab_ocr_config:
   yab_ocr_output:

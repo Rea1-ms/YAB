@@ -20,3 +20,4 @@ webapp/dist/
 # dev tools
 develop_tools/out/
 /.cache/
+/plugins/

@@ -35,6 +35,9 @@
     error: 'OCR初始化失败',
     unknown: '后端未连接，OCR状态未知',
   };
+  const ocrShortLabel = $derived(
+    ocrTone === 'warning' ? $t('初始化中') : ocrTone === 'error' ? $t('识别失败') : undefined,
+  );
 </script>
 
 <aside class="sidebar">
@@ -48,10 +51,12 @@
       <StatusIndicator
         tone={$connected ? 'ok' : 'error'}
         label={$t($connected ? '后端服务已连接' : '后端服务断开，重连中…')}
+        shortLabel={$connected ? undefined : $t('重连中')}
       />
       <StatusIndicator
         tone={ocrTone}
         label={$t(ocrLabels[ocrTone])}
+        shortLabel={ocrShortLabel}
         detail={ocrTone === 'error' ? $meta?.ocr_error : undefined}
       />
     </div>
@@ -135,13 +140,13 @@
     letter-spacing: 1px;
   }
   .brand-copy {
-    min-width: 0;
+    flex: none;
   }
   .brand-ver {
     font-size: 11px;
     color: var(--muted);
     font-family: var(--mono);
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
   .nav {
     display: flex;
@@ -209,19 +214,21 @@
     outline-offset: -2px;
   }
   .side-status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px 0;
+    display: grid;
+    gap: 2px;
     margin-inline-start: auto;
-    min-width: 0;
     font-size: 12px;
     line-height: 1.4;
   }
   @media (max-width: 860px) {
     .sidebar {
       width: 178px;
+    }
+    .brand {
+      gap: 8px;
+    }
+    .side-status {
+      font-size: 11px;
     }
   }
   @media (max-width: 620px) {
@@ -238,7 +245,6 @@
       border-bottom: 1px solid var(--border);
     }
     .brand {
-      gap: 8px;
       max-inline-size: 40vw;
     }
     .logo {
@@ -264,9 +270,6 @@
     }
     .global-nav {
       grid-column: 3;
-    }
-    .side-status {
-      justify-content: flex-start;
     }
   }
 </style>
