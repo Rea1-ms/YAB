@@ -3,7 +3,7 @@ import time
 import numpy as np
 
 from core import color, picture
-from module import main_story
+from module import battle
 
 
 def implement(self):
@@ -94,7 +94,7 @@ def fight_difficulty_x(self, level, y_for_x=0):
             to_total_assault(self, True)
             return "NO_TICKETS"
         enter_fight(self)
-        main_story.auto_fight(self, True if i == 0 else False)
+        battle.auto_fight(self, True if i == 0 else False)
         res = get_fight_result(self)
         to_total_assault(self, True)
         if res == "total_assault_battle-lost-confirm":
@@ -121,7 +121,7 @@ def finish_existing_total_assault_task(self):
                     break
                 self.logger.info("CONTINUE with FORMATION " + str(j + 1))
                 enter_fight(self)
-                main_story.auto_fight(self, True)
+                battle.auto_fight(self, True)
                 res = get_fight_result(self)
                 to_total_assault(self, True)
                 if res == "total_assault_battle-lost-confirm":

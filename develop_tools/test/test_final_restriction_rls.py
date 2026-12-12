@@ -12,7 +12,7 @@ from core.exception import FunctionCallTimeout
 from core.geometry.parallelogram import Parallelogram
 from core.image import check_geometry_pixels
 from module import final_restriction_rls as frr
-from module import main_story
+from module import battle
 from core import picture
 
 
@@ -335,25 +335,25 @@ class FinalRestrictionTests(unittest.TestCase):
             for key, value in expected.items():
                 assert rf[key] == value, f"{srv}.json mismatch for {key}: {rf.get(key)}"
 
-    def test_main_story_get_acceleration_and_get_auto_reject_white_flash(self):
+    def test_battle_get_acceleration_and_get_auto_reject_white_flash(self):
         def _baas(frame):
             return SimpleNamespace(ratio=1.0, latest_img_array=frame)
 
         # Pure-white intro flashes must NOT be misclassified as 1x
-        assert main_story.get_acceleration(_baas(_make_battle_hud_frame((255, 255, 255), (216, 217, 214)))) == -1
-        assert main_story.get_acceleration(_baas(_make_battle_hud_frame((255, 255, 227), (215, 215, 212)))) == -1
+        assert battle.get_acceleration(_baas(_make_battle_hud_frame((255, 255, 255), (216, 217, 214)))) == -1
+        assert battle.get_acceleration(_baas(_make_battle_hud_frame((255, 255, 227), (215, 215, 212)))) == -1
         # Settled 1x / 2x / 3x
-        assert main_story.get_acceleration(_baas(_make_battle_hud_frame((220, 222, 226), (210, 212, 215)))) == 1
-        assert main_story.get_acceleration(_baas(_make_battle_hud_frame((118, 235, 253), (211, 214, 214)))) == 2
-        assert main_story.get_acceleration(_baas(_make_battle_hud_frame((255, 219, 32), (207, 210, 212)))) == 3
+        assert battle.get_acceleration(_baas(_make_battle_hud_frame((220, 222, 226), (210, 212, 215)))) == 1
+        assert battle.get_acceleration(_baas(_make_battle_hud_frame((118, 235, 253), (211, 214, 214)))) == 2
+        assert battle.get_acceleration(_baas(_make_battle_hud_frame((255, 219, 32), (207, 210, 212)))) == 3
 
         # Auto OFF (B <= 234), Auto ON (B <= 150), and off->on white flash (B >= 235 -> ON, never OFF)
-        assert main_story.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (212, 214, 218)))) == 0
-        assert main_story.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (245, 220, 120)))) == 1
-        assert main_story.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (245, 248, 250)))) == 1
-        assert main_story.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (100, 100, 100), (245, 248, 250)))) == 1
+        assert battle.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (212, 214, 218)))) == 0
+        assert battle.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (245, 220, 120)))) == 1
+        assert battle.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (245, 248, 250)))) == 1
+        assert battle.get_auto(_baas(_make_battle_hud_frame((255, 219, 32), (100, 100, 100), (245, 248, 250)))) == 1
 
-    def test_main_story_set_acc_and_auto_closed_loop_and_timeout(self):
+    def test_battle_set_acc_and_auto_closed_loop_and_timeout(self):
         # Closed-loop through real picture.co_detect:
         # Speed: white flash (0 clicks) -> 1x (click) -> 2x (click) -> 3x (done)
         # Auto:  off (click) -> off->on white flash (0 clicks!) -> on (done)
@@ -387,7 +387,7 @@ class FinalRestrictionTests(unittest.TestCase):
         self.patch_attribute(picture, "match_img_feature", lambda self, *a, **k: False)
         self.patch_attribute(picture, "deal_with_pop_ups", lambda self, *a, **k: False)
 
-        res = main_story.set_acc_and_auto(baas)
+        res = battle.set_acc_and_auto(baas)
         assert res == "fight_auto_on"
         assert clicks == [
             (1, 1254, 610),
@@ -402,16 +402,16 @@ class FinalRestrictionTests(unittest.TestCase):
         def _raise_timeout(*a, **k):
             raise FunctionCallTimeout("Co_detect function timeout reached.")
 
-        self.patch_attribute(main_story.picture, "co_detect", _raise_timeout)
-        assert main_story.set_acc(baas_to, time_out=5) is None
-        assert main_story.set_auto(baas_to, time_out=5) is None
+        self.patch_attribute(picture, "co_detect", _raise_timeout)
+        assert battle.set_acc(baas_to, time_out=5) is None
+        assert battle.set_auto(baas_to, time_out=5) is None
         assert len([m for lvl, m in timeout_logger.messages if lvl == "warning"]) == 2
 
         # Short-circuit: if set_acc exits on battle-end image, set_auto is skipped
         calls = []
-        self.patch_attribute(main_story, "set_acc", lambda self, **k: (calls.append("set_acc"), "normal_task_fight-confirm")[1])
-        self.patch_attribute(main_story, "set_auto", lambda self, **k: (calls.append("set_auto"), "fight_auto_on")[1])
-        assert main_story.set_acc_and_auto(baas_to) == "normal_task_fight-confirm"
+        self.patch_attribute(battle, "set_acc", lambda self, **k: (calls.append("set_acc"), "normal_task_fight-confirm")[1])
+        self.patch_attribute(battle, "set_auto", lambda self, **k: (calls.append("set_auto"), "fight_auto_on")[1])
+        assert battle.set_acc_and_auto(baas_to) == "normal_task_fight-confirm"
         assert calls == ["set_acc"]
 
     def test_enter_battle_registers_fighting_ready_with_pause_button(self):

@@ -1,7 +1,7 @@
 from core import picture, image
 from core.color import match_rgb_feature
 from core.image import compare_rgb
-from module.main_story import auto_fight
+from module.battle import auto_fight
 
 
 def implement(self):

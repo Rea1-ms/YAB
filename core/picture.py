@@ -9,8 +9,6 @@ from requests.exceptions import RequestException
 from core import color, image
 from core.color import match_rgb_feature
 from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
-from module import google_play_update
-from module.main_story import set_acc_and_auto
 
 if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
@@ -48,7 +46,7 @@ def co_detect(
             tentative_x (int, optional): X-coordinate for tentative clicks.
             tentative_y (int, optional): Y-coordinate for tentative clicks.
             max_fail_cnt (int, optional): The count of recognition failures before performing a tentative click.
-            pop_ups_rgb_reactions (dict, optional): Possible RGB features for pop-ups and their corresponding click positions.
+            pop_ups_rgb_reactions (dict, optional): Map RGB features to click positions or callbacks taking the worker.
             pop_ups_img_reactions (dict, optional): Possible image features for pop-ups and their corresponding click positions.
             time_out (int, optional): Timeout(second(s)) for the detection process.
             check_pkg_interval (int, optional): Interval(second(s)) for checking the current package.
@@ -64,6 +62,9 @@ def co_detect(
         Returns:
             str: The name of the detected end feature.
     """
+
+    # Loading the task package also imports tasks that need this module's constants.
+    from module import google_play_update
 
     # Initialize variables
     fail_cnt = 0
@@ -262,22 +263,13 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
     }
     if pop_ups_rgb_reactions is not None:
         common_pop_ups.update(pop_ups_rgb_reactions)
-    for rgb_feature, click in common_pop_ups.items():
+    for rgb_feature, reaction in common_pop_ups.items():
         if color.match_rgb_feature(self, rgb_feature):
             self.logger.info("Found pop-ups RGB feature: " + rgb_feature)
-            if rgb_feature == "fighting_feature":
-                self.logger.info("Detected battle entry. Waiting for auto-battle to complete.")
-                set_acc_and_auto(self)
-                common_task_img_reactions = {
-                    "normal_task_mission-operating-task-info-notice": (995, 101),
-                    "normal_task_end-turn": (890, 162),
-                    "normal_task_teleport-notice": (886, 162),
-                    'normal_task_present': (640, 519),
-                    "normal_task_fight-confirm": (1171, 670),
-                }
-                img_ends = "normal_task_task-operating-feature"
-                co_detect(self, None, None, img_ends, common_task_img_reactions, True)
-                self.set_screenshot_interval(1)
+            if callable(reaction):
+                reaction(self)
+                return True, rgb_feature
+            click = reaction
             if click[0] >= 0 and click[1] >= 0:
                 self.click(click[0], click[1])
                 self.last_click_time = time.time()

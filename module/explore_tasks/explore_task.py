@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from core import color, image, picture
-from module import main_story
+from module import battle
 from module.explore_tasks.task_utils import to_mission_info, execute_grid_task, get_challenge_state, \
     employ_units, get_stage_data, convert_team_config, to_region, to_hard_event, to_normal_event
 
@@ -220,7 +220,7 @@ def explore_normal_task(self: Baas_thread, force: bool = False):
                     self.logger.error(f"Skipping task {task_name} due to employ team error.")
                     continue
 
-                main_story.auto_fight(self)
+                battle.auto_fight(self)
             elif self.config.explore_task_use_simple_mode:
                 # to formation menu
                 img_reactions = {
@@ -234,12 +234,12 @@ def explore_normal_task(self: Baas_thread, force: bool = False):
                     self.logger.error(f"Skipping task {task_name} due to employ team error.")
                     continue
 
-                main_story.auto_fight(self)
+                battle.auto_fight(self)
             else:
                 if not execute_grid_task(self, task_data):
                     self.logger.error(f"Skipping task {task_name} due to error.")
                     continue
-                main_story.auto_fight(self)
+                battle.auto_fight(self)
                 if self.config.manual_boss:
                     self.click(1235, 41)
             # skip unlocking animation by switching
@@ -331,7 +331,7 @@ def explore_hard_task(self: Baas_thread, force: bool = False):
                     self.logger.error(f"Skipping task {task_name} due to error.")
                     continue
 
-            main_story.auto_fight(self)
+            battle.auto_fight(self)
             if self.config.manual_boss:
                 self.click(1235, 41)
             # skip unlocking animation by switching

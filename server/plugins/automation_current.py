@@ -90,7 +90,7 @@ def push_current_stage(baas) -> bool:
     from core import image, picture
     from module.explore_tasks.explore_task import need_fight, extract_first_team, set_explore_task_mode
     from module.explore_tasks.task_utils import convert_team_config, employ_units, execute_grid_task, get_stage_data, to_normal_event, to_hard_event
-    from module.main_story import auto_fight
+    from module.battle import auto_fight
     seen = set()
     empty_pages = 0
     # Establish the page identity before clicking a label or an entry button.

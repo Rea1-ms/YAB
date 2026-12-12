@@ -3,6 +3,7 @@ from __future__ import annotations
 import unicodedata
 
 from core.image import compare_image
+from module import battle
 from module.explore_tasks.task_utils import *
 
 _SSS_STATE_LABELS = {
@@ -514,7 +515,7 @@ def explore_activity_challenge(self):
                 self.to_main_page()
                 to_activity(self, "challenge", True)
                 continue
-            main_story.auto_fight(self)
+            battle.auto_fight(self)
             if self.config.manual_boss:
                 self.click(1235, 41)
             to_activity(self, "mission", True)
@@ -575,7 +576,7 @@ def start_mission(self, attribute_str: str):
     }
     employ_units(self, self.config.choose_team_method, fake_task_data, convert_team_config(self))
     start_fight(self, 1)
-    main_story.auto_fight(self)
+    battle.auto_fight(self)
     return "fight_complete"
 
 
@@ -618,7 +619,7 @@ def start_story(self):
     if res in ("formation_edit1", "activity_unit-formation", "activity_formation",
                "activity_self-formation", "plot_formation", "plot_self-formation"):
         start_fight(self, 1)
-        main_story.auto_fight(self)
+        battle.auto_fight(self)
         return "fight_complete"
     return res
 

@@ -1,16 +1,63 @@
-"""Exercise AP parsing and lesson sampling without a game client."""
+"""Exercise task recognition without a game client."""
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock
+from unittest.mock import ANY, Mock, patch
 
 import numpy as np
 
 from core.Baas_thread import Baas_thread
-from module import cafe_reward, lesson
+from core import picture
+from module import battle, cafe_reward, lesson, main_story
+from module.explore_tasks import task_utils
 
 
 class TaskRecognitionTests(unittest.TestCase):
+    def test_grid_move_resumes_after_battle_and_confirmation(self):
+        frames = iter(['reward_acquired', 'fighting_feature', 'normal_task_fight-confirm',
+                       'normal_task_task-operating-feature', 'normal_task_mission-operating-task-info-notice'])
+        events = []
+        worker = SimpleNamespace(
+            flag_run=True, is_android_device=False, server='CN', logger=Mock(), frame=next(frames),
+            click=lambda x, y: events.append(('click', x, y)),
+            set_screenshot_interval=lambda seconds: events.append(('interval', seconds)),
+        )
+        worker.update_screenshot_array = lambda: setattr(worker, 'frame', next(frames))
+
+        def matches(worker, feature, *args):
+            return feature == worker.frame
+
+        with (
+            patch.object(picture.color, 'wait_loading'),
+            patch.object(picture.color, 'match_rgb_feature', matches),
+            patch.object(picture, 'match_img_feature', matches),
+            patch.object(picture.image, 'compare_image', matches),
+            patch.object(battle, 'set_acc_and_auto', lambda w: events.append(('battle', w.frame))),
+        ):
+            task_utils.wait_over(worker)
+
+        self.assertEqual(events, [
+            ('click', 640, 100), ('battle', 'fighting_feature'), ('click', 1171, 670), ('interval', 1),
+        ])
+        self.assertEqual(worker.frame, 'normal_task_mission-operating-task-info-notice')
+
+    def test_auto_fight_only_changes_settings_on_battle_entry(self):
+        self.assertIs(main_story.auto_fight, battle.auto_fight)
+        for feature, enabled, expected in (
+            ('fighting_feature', True, 1),
+            ('fighting_feature', False, 0),
+            ('normal_task_fight-confirm', True, 0),
+        ):
+            with (
+                self.subTest(feature=feature, enabled=enabled),
+                patch.object(picture, 'co_detect', return_value=feature),
+                patch.object(battle, 'set_acc_and_auto') as configure,
+            ):
+                worker = Mock()
+                battle.auto_fight(worker, enabled)
+                self.assertEqual(worker.update_screenshot_array.call_count, expected)
+                self.assertEqual(configure.call_count, expected)
+
     def test_invitation_timer_retries_unreadable_values(self):
         worker = Mock()
         worker.ocr.get_region_res.side_effect = ['', '1::0', '00:01:02']
