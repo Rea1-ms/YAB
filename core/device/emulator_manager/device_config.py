@@ -3,9 +3,12 @@ import os
 import re
 import uuid
 
-from . import DEVICE_CONFIG_PATH
+from core.paths import profiles_dir
+
 from .get_adb_address import get_simulator_port
 from .preprocessing_name import preprocess_name
+
+DEVICE_CONFIG_PATH = str(profiles_dir()) + os.sep
 
 # 定义一个字典来存储UUID和对应的输入
 data = {}
