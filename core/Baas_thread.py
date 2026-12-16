@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 from dataclasses import fields
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
@@ -984,59 +984,44 @@ class Baas_thread:
 
     def daily_config_refresh(self):
         now = datetime.now()
-        hour = now.hour
         last_refresh = datetime.fromtimestamp(self.config.last_refresh_config_time)
-        last_refresh_hour = last_refresh.hour
-        daily_reset = 4 - (self.server == 'JP' or self.server == 'Global')
-        if now.day == last_refresh.day and now.year == last_refresh.year and now.month == last_refresh.month and \
-                ((hour < daily_reset and last_refresh_hour < daily_reset) or (
-                        hour >= daily_reset and last_refresh_hour >= daily_reset)):
+        offset = timedelta(hours=3 if self.server in ('JP', 'Global') else 4)
+        if (now - offset).date() == (last_refresh - offset).date():
             return
-        else:
-            self.config.last_refresh_config_time = time.time()
-            self.config_set.set("last_refresh_config_time", time.time())
-            self.refresh_create_time()
-            self.refresh_common_tasks()
-            self.refresh_hard_tasks()
-            self.logger.info("daily config refreshed")
 
-    def refresh_create_time(self):
-        self.config.alreadyCreateTime = 0
-        self.config_set.set("alreadyCreateTime", 0)
-        self.config_set.config.alreadyCreateTime = 0
+        # Save the marker and progress together so a failed write can be retried.
+        daily = {
+            "last_refresh_config_time": now.timestamp(),
+            "alreadyCreateTime": 0,
+            "unfinished_normal_tasks": self._sweep_tasks(self.config.mainlinePriority, True),
+            "unfinished_hard_tasks": self._sweep_tasks(self.config.hardPriority, False),
+        }
+        self.config_set.set_fields(daily)
+        for key, value in daily.items():
+            setattr(self.config, key, value)
+        self.logger.info("daily config refreshed")
 
-    def refresh_common_tasks(self):
+    def _sweep_tasks(self, priority, normal):
         from module.explore_tasks.sweep_task import read_task
-        temp = self.config.mainlinePriority
-        self.config.unfinished_normal_tasks = []
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
+
+        tasks = []
+        for task in priority.split(',') if isinstance(priority, str) else priority:
             if isinstance(task, str):
                 task = task.strip()
                 if not task:
                     continue
             try:
-                self.config.unfinished_normal_tasks.append(read_task(task, True))
+                tasks.append(read_task(task, normal))
             except Exception as e:
-                self.logger.error(e.__str__())
+                self.logger.error(str(e))
+        return tasks
+
+    def refresh_common_tasks(self):
+        self.config.unfinished_normal_tasks = self._sweep_tasks(self.config.mainlinePriority, True)
         self.config_set.set("unfinished_normal_tasks", self.config.unfinished_normal_tasks)
 
     def refresh_hard_tasks(self):
-        from module.explore_tasks.sweep_task import read_task
-        self.config.unfinished_hard_tasks = []
-        temp = self.config.hardPriority
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                self.config.unfinished_hard_tasks.append(read_task(task, False))
-            except Exception as e:
-                self.logger.error(e.__str__())
+        self.config.unfinished_hard_tasks = self._sweep_tasks(self.config.hardPriority, False)
         self.config_set.set("unfinished_hard_tasks", self.config.unfinished_hard_tasks)
 
     def handle_then(self):
