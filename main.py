@@ -25,6 +25,7 @@ class Main:
             self.init_error = self.init_error or '识别服务初始化失败'
             return False
         if not self.init_static_config():
+            self.ocr.client.stop_server()
             self.init_error = '静态配置初始化失败'
             return False
         self.logger.info("-- All Data Initialization Complete Script ready--")
@@ -41,7 +42,6 @@ class Main:
 
         try:
             self.ocr = ocr.Baas_ocr(logger=self.logger, ocr_needed=self.ocr_needed)
-            self.ocr.client.start_server()
             return True
         except Exception as e:
             self.init_error = str(e)

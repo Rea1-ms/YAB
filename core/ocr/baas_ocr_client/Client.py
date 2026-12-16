@@ -1,4 +1,7 @@
+import atexit
 import os
+import threading
+import psutil
 import cv2
 import sys
 import json
@@ -60,7 +63,9 @@ class BaasOcrClient:
         if not os.path.exists(self.exe_path):
             raise FileNotFoundError("Didn't find ocr server executable.")
         self.config = ServerConfig()
-        self.server_process = None
+        self._child = None
+        self._lock = threading.RLock()
+        self._ready = False
         self.clear_log()
 
     # clear log since time_distance days ago
@@ -110,49 +115,97 @@ class BaasOcrClient:
         url = self.config.base_url + "/disable_thread_pool"
         return requests.post(url)
 
-    def start_server(self):
-        if self.server_process is not None:
-            return
-        # chmod +x BAAS_ocr_server
-        if sys.platform == "linux":
-            subprocess.run(["chmod", "+x", self.exe_path])
-        try:
-            self.server_process = subprocess.Popen(
-                self.exe_path,
-                cwd=self.runtime_folder_path(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-                text=True
-            )
-        except Exception:
-            self.server_process = subprocess.Popen(
-                [self.exe_path],
-                cwd=self.runtime_folder_path(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-                text=True
-            )
-        # wait for server start
-        for _ in range(0, 30):
-            try:
-                ret = requests.get(self.config.base_url)
-                if ret.status_code == 200:
-                    break
-            except requests.exceptions.ConnectionError as e:
-                if _ == 29:
-                    raise RuntimeError("Fail to start ocr server. " + e.__str__())
-                time.sleep(0.1)
+    START_TIMEOUT = 30
 
-    def stop_server(self):
-        self.server_process.stdin.write("exit\n")
-        self.server_process.stdin.flush()
-        return_code = self.server_process.wait(10)
-        if return_code != 0:
-            raise RuntimeError("Fail to stop server.")
-        self.server_process.stdin.close()
-        self.server_process = None
+    @property
+    def server_process(self):
+        return self._child
+
+    def start_server(self):
+        with self._lock:
+            if self._child is not None:
+                if self._child.poll() is None:
+                    if self._ready:
+                        return
+                    raise RuntimeError("上次识别子进程尚未退出")
+                self.stop_server()
+            if self.config.host not in ('localhost', '127.0.0.1'):
+                raise RuntimeError("托管识别服务仅支持本机回环地址")
+            if sys.platform == "linux":
+                subprocess.run(["chmod", "+x", self.exe_path], check=True)
+            self._child = subprocess.Popen(
+                self.exe_path, cwd=self.runtime_folder_path(),
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                text=True,
+            )
+            atexit.register(self.stop_server)
+            try:
+                self._wait_for_server()
+                self._ready = True
+            except BaseException:
+                self.stop_server(timeout=0.5)
+                raise
+
+    def _owns_listener(self):
+        # The free-port check before spawn cannot rule out a competing listener.
+        try:
+            process = psutil.Process(self._child.pid)
+            connections = getattr(process, 'net_connections', None) or process.connections
+            return any(c.status == psutil.CONN_LISTEN and c.laddr.port == self.config.port
+                       and c.laddr.ip in ('127.0.0.1', '0.0.0.0') for c in connections('tcp4'))
+        except psutil.NoSuchProcess:
+            return False
+
+    def _wait_for_server(self):
+        deadline = time.monotonic() + self.START_TIMEOUT
+        url = f'http://127.0.0.1:{self.config.port}'
+        with requests.Session() as session:
+            session.trust_env = False
+            while time.monotonic() < deadline:
+                code = self._child.poll()
+                if code is not None:
+                    raise RuntimeError(f"识别子进程提前退出，退出码 {code}")
+                if self._owns_listener():
+                    try:
+                        with session.get(url, timeout=(0.2, 0.3), allow_redirects=False, stream=True) as response:
+                            # The bundled native server has no GET / route. Models are tested next.
+                            if (response.status_code in (200, 404) and self._owns_listener()
+                                    and self._child.poll() is None):
+                                return
+                    except requests.RequestException:
+                        pass
+                time.sleep(0.05)
+        raise RuntimeError(f"等待识别子进程监听端口 {self.config.port} 并就绪超时")
+
+    def stop_server(self, timeout=10):
+        with self._lock:
+            child = self._child
+            if child is None:
+                return
+            self._ready = False
+            if child.poll() is None:
+                try:
+                    child.stdin.write("exit\n")
+                    child.stdin.flush()
+                except (OSError, ValueError):
+                    timeout = 0
+                for action, delay in ((None, timeout), (child.terminate, 2), (child.kill, 2)):
+                    try:
+                        if action and child.poll() is None:
+                            action()
+                        child.wait(timeout=delay)
+                        break
+                    except (subprocess.TimeoutExpired, OSError):
+                        continue
+                if child.poll() is None:
+                    raise RuntimeError(f"识别子进程 {child.pid} 未退出，保留进程以便重试")
+            try:
+                child.stdin.close()
+            except (OSError, ValueError):
+                pass
+            self._child = None
+            atexit.unregister(self.stop_server)
 
     def init_model(self, language: list[str], gpu_id=-1, num_thread=4, EnableCpuMemoryArena=False):
         url = self.config.base_url + "/init_model"

@@ -99,9 +99,13 @@ class Baas_ocr:
         self.client = Client.BaasOcrClient()
         self._detect_usable_port()
         self.client.start_server()
-        self.enable_thread_pool(4)
-        self.init_model(ocr_needed)
-        self.test_models(ocr_needed)
+        try:
+            self.enable_thread_pool(4)
+            self.init_model(ocr_needed)
+            self.test_models(ocr_needed)
+        except BaseException:
+            self.client.stop_server()
+            raise
 
     def _detect_usable_port(self):
         port = self.client.config.port
