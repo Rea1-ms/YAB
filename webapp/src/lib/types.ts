@@ -46,6 +46,7 @@ export interface LogEntry {
 
 /** State topic：运行状态 */
 export interface RuntimeState {
+  runtime_device?: string | null;
   running: boolean;
   button: string;
   current: string;

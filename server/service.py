@@ -85,7 +85,7 @@ class BaasService:
         self.ocr_error = None
         self.threads = {}  # config -> Baas_thread
         self.workers = {}  # config -> threading.Thread
-        self.states = {}  # config -> dict(running, button, current, waiting)
+        self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
         self._stop_events = {}
         self._desktop_update_pending = False
@@ -149,13 +149,15 @@ class BaasService:
     def get_state(self, config):
         config_path(config, require_exists=False)
         with self._control_lock:
-            return self.states.setdefault(
-                config, {'running': False, 'button': '启动', 'current': '', 'waiting': []})
+            return self.states.setdefault(config, {
+                'running': False, 'button': '启动', 'current': '', 'waiting': [], 'runtime_device': None,
+            }).copy()
 
     def _set_state(self, config, **patch):
         with self._control_lock:
             state = self.get_state(config)
             state.update(patch)
+            self.states[config] = state
             self.hub.push(f'State:{config}', 'full', dict(state))
 
     def _busy(self, config):
@@ -204,9 +206,11 @@ class BaasService:
         with self._control_lock:
             worker = self.workers.get(config)
             if state == '启动' and worker is not None and worker.is_alive():
-                self._set_state(config, running=True, button='停止', current='正在停止')
+                self._set_state(config, running=True, button='停止', current='正在停止', runtime_device=None)
+            elif state == '停止':
+                self._set_state(config, button=state, running=True)
             else:
-                self._set_state(config, button=state, running=(state == '停止'))
+                self._set_state(config, button=state, running=False, runtime_device=None)
 
     def _on_update(self, config, tasks):
         tasks = list(tasks)
@@ -225,13 +229,23 @@ class BaasService:
         from core.config.config_set import ConfigSet
         # a fresh Baas_thread per start, same as the old GUI (unique hash name)
         name = f'{config}-{time.time_ns()}'
-        return self.main.get_thread(
+        task = None
+
+        def owned(handler):
+            def emit(*args):
+                with self._control_lock:
+                    if task is not None and self.threads.get(config) is task:
+                        handler(config, *args)
+            return _Signal(emit)
+
+        task = self.main.get_thread(
             ConfigSet(config), name=name,
-            logger_signal=_Signal(lambda level, msg: self._on_log(config, level, msg)),
-            button_signal=_Signal(lambda state: self._on_button(config, state)),
-            update_signal=_Signal(lambda tasks: self._on_update(config, tasks)),
-            exit_signal=_Signal(lambda code: self._on_exit(config, code)),
+            logger_signal=owned(self._on_log),
+            button_signal=owned(self._on_button),
+            update_signal=owned(self._on_update),
+            exit_signal=owned(self._on_exit),
         )
+        return task
 
     def start(self, config):
         return self._launch(config)
@@ -257,11 +271,11 @@ class BaasService:
             self.threads[config] = t
             self.workers[config] = worker
             self._stop_events[config] = cancelled
-            self._set_state(config, running=True, button='停止', current='初始化', waiting=[])
+            self._set_state(config, running=True, button='停止', current='初始化', waiting=[], runtime_device=None)
             try:
                 worker.start()
             except Exception:
-                self._set_state(config, running=False, button='启动', current='', waiting=[])
+                self._set_state(config, running=False, button='启动', current='', waiting=[], runtime_device=None)
                 self.threads.pop(config, None)
                 self.workers.pop(config, None)
                 self._stop_events.pop(config, None)
@@ -272,13 +286,32 @@ class BaasService:
 
     def _run(self, config, t, task, cancelled, plugin=None):
         result = error = None
+        initialized = False
+        confirmed = None
+
+        def report_device(serial):
+            nonlocal confirmed
+            with self._control_lock:
+                if self.threads.get(config) is not t or cancelled.is_set():
+                    return
+                state = self.get_state(config)
+                if state['current'] == '正在停止' or not state['running']:
+                    return
+                confirmed = serial
+                if initialized and state['runtime_device'] != serial:
+                    self._set_state(config, runtime_device=serial)
+
         try:
+            t.device_signal = _Signal(report_device)
             if cancelled.is_set():
                 return
             if not t.init_all_data():
                 error = RuntimeError('设备初始化失败')
                 self.hub.log(config, 3, 'Initialization Failed')
                 return
+            with self._control_lock:
+                initialized = True
+                report_device(confirmed)
             if cancelled.is_set():
                 t.send('stop')
                 return
@@ -299,7 +332,7 @@ class BaasService:
         finally:
             with self._control_lock:
                 if self.threads.get(config) is t:
-                    self._set_state(config, running=False, button='启动', current='', waiting=[])
+                    self._set_state(config, running=False, button='启动', current='', waiting=[], runtime_device=None)
                     self.threads.pop(config, None)
                     self._stop_events.pop(config, None)
             if plugin is not None:
@@ -319,8 +352,8 @@ class BaasService:
             if cancelled is not None:
                 cancelled.set()
             if t is not None:
+                self._set_state(config, running=True, button='停止', current='正在停止', runtime_device=None)
                 t.send('stop')
-                self._set_state(config, running=True, button='停止', current='正在停止')
                 self.hub.log(config, 1, 'Stop requested by user')
 
     def run_task(self, config, task):

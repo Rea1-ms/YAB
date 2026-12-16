@@ -90,6 +90,28 @@ class AdbDeviceTests(unittest.TestCase):
         with self.assertRaises(RequestHumanTakeOver):
             connection.detect_device()
 
+    def test_only_confirmed_serial_is_published(self):
+        connection = self.connection()
+        signal = connection.device_signal = Mock()
+        with patch('core.device.connection.connect_device', return_value={'serial': 'USB123', 'state': 'device'}):
+            connection.adb_connect()
+        signal.emit.assert_called_with('USB123')
+        connection.set_serial('USB456')
+        signal.emit.assert_called_with(None)
+        signal.reset_mock()
+        with patch('core.device.connection.connect_device', side_effect=RuntimeError('offline')), \
+                self.assertRaises(RequestHumanTakeOver):
+            connection.adb_connect()
+        self.assertEqual(signal.emit.call_args_list, [call(None)])
+
+    def test_adb_server_reset_invalidates_confirmed_device(self):
+        connection = self.connection()
+        signal = connection.device_signal = Mock()
+        with patch.object(adb_devices.adb, 'server_kill') as kill:
+            connection.kill_adb()
+        kill.assert_called_once_with()
+        signal.emit.assert_called_once_with(None)
+
     def test_task_connection_failure_stops_initialization(self):
         connection = self.connection()
         with patch('core.device.connection.connect_device', side_effect=RuntimeError('offline')), \

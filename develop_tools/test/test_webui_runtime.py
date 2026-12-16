@@ -86,6 +86,91 @@ class WorkerTests(ScratchTest):
         self.addCleanup(finish)
         return task
 
+    def test_runtime_device_push_reconnect_and_stop(self):
+        task = self.task(block_init=True)
+        self.service.start('account')
+        self.assertTrue(task.initializing.wait(2))
+        initial = self.service.get_state('account')
+        self.assertIsNone(initial['runtime_device'])
+        task.device_signal.emit('192.0.2.1:5555')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        task.release.set()
+        self.service.workers['account'].join(2)
+        pushes = [v['runtime_device'] for t, op, v in self.service.hub.messages
+                  if t == 'State:account' and op == 'full']
+        self.assertIn('192.0.2.1:5555', pushes)
+        self.assertIsNone(pushes[-1])
+        self.assertIsNone(initial['runtime_device'])
+
+        current = self.task()
+        self.service.start('account')
+        self.assertTrue(current.executing.wait(2))
+        current.device_signal.emit('USB123')
+        task.device_signal.emit('stale')
+        self.assertEqual(self.service.get_state('account')['runtime_device'], 'USB123')
+        self.assertIsNone(self.service.get_state('default_config')['runtime_device'])
+        current.device_signal.emit(None)
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        current.device_signal.emit('USB456')
+        self.assertEqual(self.service.get_state('account')['runtime_device'], 'USB456')
+        self.service.stop('account')
+        current.device_signal.emit('late')
+        self.assertEqual(self.service.get_state('account')['current'], '正在停止')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+
+    def test_failed_init_and_script_exception_discard_device(self):
+        for success in (False, True):
+            task = self.task()
+
+            def initialize():
+                task.device_signal.emit('USB123')
+                return success
+
+            task.init_all_data = initialize
+            task.send = Mock(side_effect=RuntimeError('failure'))
+            self.service.start('account')
+            self.service.workers['account'].join(2)
+            task.device_signal.emit('stale')
+            self.assertIsNone(self.service.get_state('account')['runtime_device'])
+            self.assertFalse(self.service.get_state('account')['running'])
+            if not success:
+                self.assertFalse(any(v['runtime_device'] for _, _, v in self.service.hub.messages))
+
+    def test_concurrent_workers_publish_independent_device_snapshots(self):
+        tasks = {name: FakeTask(self.service, name) for name in ('account', 'default_config')}
+        self.service._create_thread = tasks.__getitem__
+        for name, task in tasks.items():
+            self.service.run_task(name, 'mail')
+            self.addCleanup(self.service.workers[name].join, 2)
+            self.addCleanup(task.release.set)
+            self.assertTrue(task.executing.wait(2))
+            task.device_signal.emit('USB-' + name)
+        self.service.stop('account')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        self.assertEqual(self.service.get_state('default_config')['runtime_device'], 'USB-default_config')
+
+    def test_old_worker_signals_cannot_change_new_run(self):
+        self.service.main = Mock()
+        self.service.main.get_thread.side_effect = lambda *args, **kw: FakeTask(self.service, 'account')
+        with patch('core.config.config_set.ConfigSet'):
+            self.service.start('account')
+            old = self.service.threads['account']
+            old.release.set()
+            self.service.workers['account'].join(2)
+            signals = self.service.main.get_thread.call_args.kwargs
+            self.service.start('account')
+            current = self.service.threads['account']
+            self.addCleanup(self.service.workers['account'].join, 2)
+            self.addCleanup(current.release.set)
+            self.assertTrue(current.executing.wait(2))
+            current.device_signal.emit('USB123')
+            before = dict(self.service.get_state('account'))
+            signals['update_signal'].emit(['stale'])
+            signals['button_signal'].emit('启动')
+            signals['exit_signal'].emit(0)
+            old.device_signal.emit(None)
+            self.assertEqual(self.service.get_state('account'), before)
+
     def test_single_task_cannot_replace_active_scheduler(self):
         task = self.task()
         self.service.start('account')
@@ -115,9 +200,12 @@ class WorkerTests(ScratchTest):
         task = self.task(block_init=True)
         self.service.start('account')
         self.assertTrue(task.initializing.wait(2))
+        task.device_signal.emit('USB123')
         self.service.stop('account')
+        task.device_signal.emit('late')
         task.release.set()
         self.service.workers['account'].join(2)
+        self.assertFalse(any(v['runtime_device'] for _, _, v in self.service.hub.messages))
         self.assertNotIn('start', task.commands)
         self.assertNotIn('solve', task.commands)
         self.assertFalse(self.service.get_state('account')['running'])
