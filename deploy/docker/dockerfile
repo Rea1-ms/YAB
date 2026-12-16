@@ -61,7 +61,8 @@ COPY --chown=1000:1000 deploy/docker/entrypoint.sh deploy/docker/healthcheck.py 
 COPY --from=prepare --chown=1000:1000 /opt/ocr/BAAS_ocr_server /opt/ocr/*.so* ./core/ocr/baas_ocr_client/bin/
 COPY --from=prepare --chown=1000:1000 /opt/ocr/resource/ ./core/ocr/baas_ocr_client/bin/resource/
 COPY --from=webapp --chown=1000:1000 /build/webapp/dist/ ./webapp/dist/
-RUN python -c "import json, tomllib; from pathlib import Path; metadata = tomllib.loads(Path('pyproject.toml').read_text()); Path('distribution.json').write_text(json.dumps({'format': 1, 'version': metadata['project']['version']}))" && \
+RUN python core/ocr/baas_ocr_client/bundle_files.py && \
+    python -c "import json, tomllib; from pathlib import Path; metadata = tomllib.loads(Path('pyproject.toml').read_text()); Path('distribution.json').write_text(json.dumps({'format': 1, 'version': metadata['project']['version']}))" && \
     install -d -o yab -g yab /app/plugins /app/config /home/yab/.android \
     /app/core/ocr/baas_ocr_client/bin/config /app/core/ocr/baas_ocr_client/bin/output && \
     chown yab:yab /app && \

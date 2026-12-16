@@ -131,7 +131,7 @@ class BaasOcrClient:
                 self.stop_server()
             if self.config.host not in ('localhost', '127.0.0.1'):
                 raise RuntimeError("托管识别服务仅支持本机回环地址")
-            if sys.platform == "linux":
+            if sys.platform == "linux" and not os.access(self.exe_path, os.X_OK):
                 subprocess.run(["chmod", "+x", self.exe_path], check=True)
             self._child = subprocess.Popen(
                 self.exe_path, cwd=self.runtime_folder_path(),

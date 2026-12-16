@@ -24,8 +24,12 @@ class LightweightBundleTest(unittest.TestCase):
         for file in ('main.py', 'webui.py', 'pyproject.toml', 'uv.lock', 'LICENSE', 'README.md',
                      'server/__main__.py', 'webapp/dist/index.html',
                      'core/ocr/baas_ocr_client/bin/BAAS_ocr_server.exe',
-                     'core/ocr/baas_ocr_client/bin/resource/model.onnx'):
+                     'core/ocr/baas_ocr_client/bin/resource/ocr_models/model.onnx',
+                     'core/ocr/baas_ocr_client/bin/resource/global_setting.json',
+                     'core/ocr/baas_ocr_client/bin/resource/static.json'):
+            (self.root / file).parent.mkdir(parents=True, exist_ok=True)
             (self.root / file).write_text(file, encoding='utf-8')
+        (self.root / BUNDLE.OCR / 'resource/ocr_models/configs.txt').write_text('model.onnx')
         (self.root / 'desktop/package.json').write_text('{"version":"0.0.1"}', encoding='utf-8')
         (self.root / 'desktop/python-version').write_text('3.11.14', encoding='utf-8')
         self.uv = self.scratch / 'uv.exe'
@@ -59,7 +63,11 @@ class LightweightBundleTest(unittest.TestCase):
         for directory, manifest in ((first, bundled), (second, system)):
             self.assertFalse((directory / 'toolkit/python').exists())
             self.assertFalse((directory / 'wheels').exists())
-            self.assertIn('app/core/ocr/baas_ocr_client/bin/resource/model.onnx', manifest['files'])
+            self.assertIn('app/core/ocr/baas_ocr_client/bin/ocr-files.json', manifest['files'])
+            payload = directory / 'app' / BUNDLE.OCR
+            checked = json.loads((payload / 'ocr-files.json').read_text())
+            model = 'resource/ocr_models/model.onnx'
+            self.assertEqual(checked[model], BUNDLE.sha256(payload / model))
             self.assertIn('build-constraints.txt', manifest['files'])
             for name, digest in manifest['files'].items():
                 self.assertEqual(BUNDLE.sha256(directory / name), digest)

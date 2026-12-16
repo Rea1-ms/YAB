@@ -36,8 +36,16 @@ OCR 已使用[C++重构](https://github.com/pur1fying/BAAS_Cpp), 作为BAAS的�
         ```
     4. ocr可执行程序安装目录:
         ```shell
-        /core/ocr/baas_ocr_server/bin
+        /core/ocr/baas_ocr_client/bin
         ```
+## 识别资源校验
+
+源码启动时，先按本地提交检查识别程序、运行库和资源目录中受版本管理的文件。即使版本相同或远端检查失败，也可以从本地对象恢复缺件或损坏的文件。用户配置、日志和未跟踪的文件保留原样。自定义设置放在配置目录，资源目录内受版本管理的默认设置会随版本恢复。
+
+准备好全部替换文件后再写入，失败时还原。仓库元数据损坏、无法还原或遇到同名非托管文件时会提示原因。请先备份现场，不要清空整个目录。
+
+桌面发行和容器在构建时生成 ocr-files.json（识别资源校验清单）。运行时只核对内置资源，缺少清单、程序或模型，或内容损坏时会停止初始化，不会在线补件。
+
 ## 预编译版本(Prebuild Version)
 1. **BAAS_ocr_server**使用github-action自动构建在不同操作系统的可执行程序, 并推送至[github仓库](https://github.com/pur1fying/BAAS_Cpp_prebuild)
 2. **BAAS**使用core/ocr/baas_ocr_client/server_installer.py自动 **安装/更新** 最新的可执行程序

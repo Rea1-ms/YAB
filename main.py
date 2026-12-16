@@ -34,13 +34,6 @@ class Main:
     def init_ocr(self):
         try:
             check_git(self.logger)
-        except Exception:
-            self.logger.error("OCR Update Failed.")
-            import traceback
-            self.logger.error(traceback.format_exc())
-            self.logger.info("Try to Start OCR Server Without Update.")
-
-        try:
             self.ocr = ocr.Baas_ocr(logger=self.logger, ocr_needed=self.ocr_needed)
             return True
         except Exception as e:

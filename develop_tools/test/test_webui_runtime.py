@@ -539,7 +539,10 @@ class DistributionTests(ScratchTest):
             with self.subTest(platform=platform):
                 directory = self.scratch / platform
                 directory.mkdir()
-                (directory / executable).write_bytes(b'packaged executable')
+                from develop_tools.test.test_ocr_resources import populate
+                from core.ocr.baas_ocr_client.bundle_files import write_manifest
+                populate(directory, executable)
+                write_manifest(directory, executable)
                 with patch.object(server_installer, 'SERVER_BIN_DIR', str(directory)), \
                         patch.object(server_installer, 'is_distribution', return_value=True), \
                         patch.object(server_installer.sys, 'platform', platform), \
