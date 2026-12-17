@@ -39,6 +39,10 @@ class Shortcuts(unittest.IsolatedAsyncioTestCase):
             await send({'action': 'list', 'padding': 'x' * 4096}, 413)
             await send({'action': 'list', 'path': '..'}, 400)
             ids = await send({'action': 'list'})
+            with patch('server.service.config_path', side_effect=PermissionError):
+                unknown = await send({'action': 'list'})
+                self.assertIsNone(unknown['b'])
+            self.assertEqual(await send({'action': 'list'}), ids)
             toggle = {'action': 'toggle', 'dir': 'b', 'id': ids['b']}
             await send(dict(toggle, dir='a'), 409)
             await send(dict(toggle, dir='same'), 409)
@@ -68,3 +72,10 @@ class Shortcuts(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 service.toggle_shortcut('a', ids['a'])
             stop.assert_called_once_with('a')
+
+    def test_loopback_validation(self):
+        from server.security import is_loopback
+        for host in ['localhost', '127.0.0.1', '127.0.0.2', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.2']:
+            self.assertTrue(is_loopback(host), host)
+        for host in ['::', '0.0.0.0', '127.1', '127.0.0.1.invalid', '::ffff:192.0.2.2', '192.0.2.2']:
+            self.assertFalse(is_loopback(host), host)

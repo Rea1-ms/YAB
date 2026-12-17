@@ -41,7 +41,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { randomBytes } = require('crypto');
-const { readWebSettings, probePort } = require('./webui.cjs');
+const { readWebSettings, probePort, isLoopback } = require('./webui.cjs');
 const { spawn } = require('child_process');
 const { desktopLocations, migrateDesktopData, copyExistingFile, prepareRuntime, recordRuntime } = require('./runtime.cjs');
 const { loadRuntimeSettings } = require('./runtime-settings.cjs');
@@ -121,7 +121,7 @@ const hotkeys = SMOKE_MODE ? null : require('./hotkeys.cjs').attachHotkeys({
   ipcMain, registry: require('electron').globalShortcut, filename: path.join(dataPath, 'hotkeys.json'),
   getWindow: () => mainWindow, pageUrl: mainPageUrl,
   ready: () => backend?.healthy && !backendExit && !quitting && !desktopUpdateBusy
-    && ['127.0.0.1', '::1', 'localhost'].includes(connectHost),
+    && isLoopback(connectHost),
   request: body => desktopRequest('/api/desktop-shortcuts', body),
   failed: () => diagnostic(2, '全局快捷键请求失败'),
 });

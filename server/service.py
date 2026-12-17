@@ -300,9 +300,13 @@ class BaasService:
         profiles = {}
         for name in os.listdir(profiles_dir()):
             try:
+                if (profiles_dir() / name).is_file():
+                    continue
                 profiles[name] = self.shortcut_id(name)
             except (OSError, ValueError):
-                continue
+                # Presence without a verified identity suspends a binding. Only
+                # absence from a successful listing confirms directory removal.
+                profiles[name] = None
         return profiles
 
     def toggle_shortcut(self, config, identity):

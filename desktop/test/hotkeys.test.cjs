@@ -85,6 +85,22 @@ test('only the main page may bind, persistent conflicts retry and stale profiles
   await keys.get('Alt+G')();
   assert.equal(requests, 0);
   ready = true;
+  const saved = fs.readFileSync(filename, 'utf8');
+  const stale = keys.get('Alt+G');
+  id = null;
+  assert.equal((await invoke(event, 'a')).error, 'unavailable');
+  assert.equal(keys.size, 0);
+  await stale();
+  assert.equal(requests, 0);
+  assert.equal(fs.readFileSync(filename, 'utf8'), saved);
+  id = '1';
+  assert.equal((await invoke(event, 'a')).key, 'Alt+G');
+  await stale();
+  assert.equal(requests, 0);
+  await keys.get('Alt+G')();
+  assert.equal(requests, 1);
+  id = null;
+  await invoke(event, 'a');
   id = '2';
   assert.equal((await invoke(event, 'a', 'Alt+B', '1')).error, 'missing');
   assert.equal(keys.size, 0);
@@ -95,4 +111,14 @@ test('only the main page may bind, persistent conflicts retry and stale profiles
   assert.equal((await invoke(event, 'a')).error, 'unavailable');
   owner.close();
   assert.equal(fs.readFileSync(filename, 'utf8'), '[{}]');
+});
+
+test('loopback literals use the same local boundary as the service', () => {
+  const { isLoopback } = require('../webui.cjs');
+  for (const host of ['localhost', '127.0.0.1', '127.0.0.2', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.2']) {
+    assert.equal(isLoopback(host), true, host);
+  }
+  for (const host of ['::', '0.0.0.0', '127.1', '127.0.0.1.invalid', '::ffff:192.0.2.2', '192.0.2.2']) {
+    assert.equal(isLoopback(host), false, host);
+  }
 });

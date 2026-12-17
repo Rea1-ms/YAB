@@ -51,11 +51,15 @@ class Hotkeys {
     let changed = false;
     for (const [dir, item] of this.entries) {
       if (this.profiles.get(dir) !== item.id) {
-        this.entries.delete(dir);
         if (this.active.delete(dir)) this.registry.unregister(item.key);
+        if (this.profiles.get(dir) === null) continue;
+        this.entries.delete(dir);
         changed = true;
       } else if (!this.active.has(dir)) {
-        try { this.register(item); this.active.set(dir, item); }
+        // Give each registration its own identity so a queued callback from
+        // before a temporary suspension cannot become valid again.
+        const active = { ...item };
+        try { this.register(active); this.active.set(dir, active); }
         catch { /* show the failed registration in Settings */ }
       }
     }
@@ -86,10 +90,15 @@ class Hotkeys {
     if (previous) this.registry.unregister(previous.key);
   }
 
-  close() {
-    this.closed = true;
+  suspend() {
+    this.profiles.clear();
     for (const { key } of this.active.values()) this.registry.unregister(key);
     this.active.clear();
+  }
+
+  close() {
+    this.closed = true;
+    this.suspend();
   }
 }
 
@@ -124,6 +133,9 @@ function attachHotkeys({ ipcMain, registry, filename, getWindow, pageUrl, reques
     pending ??= request({ action: 'list' }).then(list => {
       if (!ready() || manager.closed) throw new Error('unavailable');
       manager.sync(list);
+    }).catch(error => {
+      manager.suspend();
+      throw error;
     }).finally(() => { pending = null; });
     return pending;
   }
@@ -151,7 +163,8 @@ function attachHotkeys({ ipcMain, registry, filename, getWindow, pageUrl, reques
     }
   });
   const poll = () => {
-    if (ready() && !corrupt && manager.entries.size) void refresh().catch(failed);
+    if (!ready()) manager.suspend();
+    else if (!corrupt && manager.entries.size) void refresh().catch(failed);
   };
   const timer = setInterval(poll, 3000);
   timer.unref();
