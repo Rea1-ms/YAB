@@ -532,6 +532,42 @@ async function main() {
     previous = key;
   }
   await observe('finished', 7, false);
+  // Reverse the original order. The callback has already returned when
+  // settings retire its registration. Keep sending only the old callback.
+  await page('account', previous);
+  await sleep(1400);
+  const original = keys.get(previous);
+  await original();
+  const acknowledged = await observe('replyFirst', 8, true);
+  const oldRepeats = setInterval(() => { void original(); }, 41);
+  try {
+    await bind('Alt+F6');
+    await page('default_config', 'Alt+F5');
+    await bind(previous);
+  } finally {
+    clearInterval(oldRepeats);
+  }
+  for (let i = 0; i < 43; i++) { await sleep(41); await original(); }
+  await observe('replyFirstRetired', 8, true);
+  await sleep(41);
+  await keys.get(previous)();
+  await observe('replyFirstCurrent', 8, true);
+  await keys.get('Alt+F6')();
+  await waitStopped('account', acknowledged.states.account.run_id);
+  await sleep(1400);
+  await original();
+  await keys.get(previous)();
+  const legal = await observe('replyFirstRestart', 9, false, true);
+  await sleep(1400);
+  await keys.get(previous)();
+  await waitStopped('default_config', legal.states.default_config.run_id);
+  await observe('allExited', 9, false);
+  for (const text of outputs) {
+    assert.doesNotMatch(text, /Lm6pq|m6pqR7Q|demo-9|Bx93/);
+    assert.ok(text.includes('完整 [***]') && text.includes('重叠 [***]'));
+    assert.ok(text.includes('[***] 词尾 [***]'));
+    assert.equal(text.split('[***] 后缀 [***]').length - 1, 7);
+  }
   assert.equal(failures, 3);
   control.close();
   assert.equal(keys.size, 0);

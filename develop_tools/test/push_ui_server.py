@@ -154,6 +154,13 @@ def main():
                     for left, right in [('edge [', ']'), ('edge /', '/'), ('prefix', 'suffix')]:
                         rows.extend([left + secret[:i], secret[i:] + right])
                 rows.extend(['edge [ZX', 'cv', 'Y7', '8A]', 'Authorization: Bearer HEAD9', 'TAIL7', '', 'END8'])
+                combined = 'Lm6pqR7Q'
+                remember_private({'push_onepush': [{'params': {'token': word}} for word in
+                                                   (combined, 'Qx9CbaEG', 'R7QBx93', 'fix-demo-9')]})
+                rows.extend(['完整 ' + combined, '重叠 ' + combined + 'Bx93', 'suffix',
+                             '-demo-9 词尾 password=x'])
+                for i in range(1, len(combined)):
+                    rows.extend([combined[:i], combined[i:] + ' 后缀 password=x'])
                 for row in rows + ['healthy telegram json']:
                     service.hub.log('account', 3, row)
                     system.event(3, row)
