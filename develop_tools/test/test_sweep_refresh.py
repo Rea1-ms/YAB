@@ -106,6 +106,7 @@ class SweepRefreshTests(unittest.TestCase):
                         self.assertEqual(json.loads(json.dumps(actual)), expected)
 
                 replace = Path.replace
+                previous_revision = manager.revision
 
                 def refuse(source, destination):
                     if destination == path:
@@ -115,8 +116,16 @@ class SweepRefreshTests(unittest.TestCase):
                 with patch.object(Path, 'replace', refuse), self.assertRaises(ConfigFileError):
                     worker.daily_config_refresh()
                 verify(before)
+                self.assertEqual(manager.revision, previous_revision)
                 worker.daily_config_refresh()
                 stamp = worker.config.last_refresh_config_time
+                from core.config.config_io import RevisionConflict
+                with self.assertRaises(RevisionConflict):
+                    manager.set_fields({'alreadyCreateTime': 9}, expected=previous_revision)
+                current = ConfigSet(folder).revision
+                written = manager.set_fields({'name': 'after reset'}, expected=current)
+                self.assertEqual(manager.revision, written)
+                self.assertEqual(ConfigSet(folder).revision, written)
                 verify(dict(last_refresh_config_time=stamp, alreadyCreateTime=0,
                             unfinished_normal_tasks=[[1, 1, 2]], unfinished_hard_tasks=[[2, 2, 2]]))
                 worker.flag_run = True
