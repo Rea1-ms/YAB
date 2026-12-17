@@ -158,3 +158,49 @@ test('registered values at arbitrary boundaries and multiple auth continuations'
   close();
   assert.deepEqual(normal, ['suffix', '[***]]', ...Array(9).fill('[***]'), 'event2']);
 });
+
+test('combine registered ranges, field cutoffs and continuations at first receipt', async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { redact } = require('../diagnostics.cjs');
+  const original = process.env.BAAS_WEBUI_TOKEN;
+  t.after(() => {
+    if (original === undefined) delete process.env.BAAS_WEBUI_TOKEN;
+    else process.env.BAAS_WEBUI_TOKEN = original;
+  });
+  const main = 'Lm6pqR7Q';
+  const base = await require('./output.cjs').testDirectories([])('journal-');
+  const expected = [], received = [];
+  for (const overlap of [1, 3, 6]) {
+    const neighbor = main.slice(-overlap) + 'Bx93';
+    for (const [first, second] of [[main, ''], [main, neighbor], [neighbor, main]]) {
+      process.env.BAAS_WEBUI_TOKEN = second;
+      const input = new PassThrough(), other = new PassThrough();
+      const write = journal(base, first);
+      const close = connectStream(input, m => { received.push(m); write(3, m, 'stderr'); }, first);
+      const finish = connectStream(other, m => write(1, m, 'stdout'), first);
+      function send(text, clean) {
+        for (const byte of Buffer.from(text)) input.write(Buffer.from([byte]));
+        expected.push(clean);
+      }
+      send(main + '\n', '[***]');
+      if (second) {
+        send(main + 'Bx93\n', '[***]');
+        assert.equal(redact(main + 'Bx93', first), '[***]');
+      }
+      for (let i = 1; i < main.length; i++) {
+        send(main.slice(0, i) + '\n', i === 1 ? 'L' : '[***]');
+        other.write('正常 telegram json\n');
+        send(main.slice(i) + ' 后缀 password=x\n', '[***] 后缀 [***]');
+        send('密码=x ' + main.slice(0, i) + '\n', '[***]');
+        send(main.slice(i) + ' 正常\n', '[***] 正常');
+      }
+      send('普通 ' + main + ' password=x', '普通 [***] [***]');
+      finish(); close();
+    }
+  }
+  assert.deepEqual(received, expected);
+  const rows = fs.readFileSync(path.join(base, 'logs/yab-desktop.jsonl'), 'utf8').trim()
+    .split('\n').map(line => JSON.parse(line).m);
+  assert.deepEqual(rows.filter(m => m.startsWith('[stderr]')), expected.map(m => '[stderr] ' + m));
+  assert.equal(rows.filter(m => m === '[stdout] 正常 telegram json').length, 63);
+});

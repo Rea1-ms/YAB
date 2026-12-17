@@ -20,11 +20,31 @@ function redact(value, secret) {
     const compact = text.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
     if (sensitive.test(compact) || secrets(secret).some(word => compact.includes(word))) text = compact;
   }
-  for (const word of secrets(secret)) {
-    if (word) text = text.split(word).join('[***]');
+  return mask(text, secrets(secret));
+}
+
+// Resolve full values, continuations and field cutoffs on the original
+// string. A replacement must never destroy evidence of another match.
+function mask(text, words, head = 0, tail = 0) {
+  const ranges = [];
+  if (head) ranges.push([0, head]);
+  if (tail) ranges.push([text.length - tail, text.length]);
+  const field = sensitive.exec(text);
+  if (field) ranges.push([field.index, text.length]);
+  for (const word of words) {
+    for (let i = text.indexOf(word); i !== -1; i = text.indexOf(word, i + 1)) {
+      ranges.push([i, i + word.length]);
+    }
   }
-  const match = sensitive.exec(text);
-  return (match ? text.slice(0, match.index) + '[***]' : text).slice(0, 16000);
+  if (!ranges.length) return text.slice(0, 16000);
+  const pieces = [];
+  let end = 0;
+  for (const [left, right] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (left >= end) pieces.push(text.slice(end, left), '[***]');
+    end = Math.max(end, right);
+  }
+  pieces.push(text.slice(end));
+  return pieces.join('').slice(0, 16000);
 }
 
 // Longest proper prefix of a registered value at the end of a record.
@@ -54,7 +74,7 @@ function redactor(secret) {
   // One offset per registered value, independent for each output stream.
   const offsets = new Map();
   return raw => {
-    let line = clean(raw);
+    const line = clean(raw);
     const value = line.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
     const compact = value;
     let head = 0, tail = 0;
@@ -87,10 +107,7 @@ function redactor(secret) {
     folded = !!hit || !!hide;
     prefix = folded ? '' : (joined.trimEnd().match(/[a-z_\u4e00-\u9fff-]{1,32}$/i)?.[0] ?? '');
     if (hide) return '[***]';
-    if (!hit && (head || tail)) {
-      line = head + tail >= value.length ? '[***]' :
-        (head ? '[***]' : '') + value.slice(head, value.length - tail) + (tail ? '[***]' : '');
-    }
+    if (head || tail) return mask(value, secrets(secret), head, tail);
     return redact(line, secret);
   };
 }

@@ -451,3 +451,44 @@ for line in sys.stdin:
         for _ in range(32):
             stream('TAIL7')
         self.assertEqual(stream('event2'), 'event2')
+
+    def test_merge_registered_ranges_fragments_and_fields_before_delivery(self):
+        import core.redact as privacy
+        from unittest.mock import patch
+        main = 'Lm6pqR7Q'
+        for overlap in (1, 3, 6):
+            neighbor = main[-overlap:] + 'Bx93'
+            for values in ([main], [main, neighbor], [neighbor, main]):
+                with self.subTest(overlap=overlap, order=values), patch.object(
+                        privacy, '_secrets', return_value=values):
+                    stream = privacy.Redactor()
+                    self.assertEqual(stream(main), '[***]')
+                    self.assertEqual(stream('普通 ' + main + ' password=x'), '普通 [***] [***]')
+                    if len(values) == 2:
+                        self.assertEqual(privacy.redact(main + 'Bx93'), '[***]')
+                        self.assertEqual(stream(main + 'Bx93'), '[***]')
+        with patch.object(privacy, '_secrets', return_value=[main, 'Qx9CbaEG', 'fix-demo-9']):
+            hub = Hub()
+            hub.journal = Journal()
+            pushed = []
+            hub.push = lambda topic, op, row: pushed.append(row['m'])
+            samples = [(main, '[***]'), ('suffix', 'suffix'),
+                       ('-demo-9 保留 password=unseen', '[***] 保留 [***]')]
+            for i in range(1, len(main)):
+                samples.extend([(main[:i], 'L' if i == 1 else '[***]'),
+                                (main[i:] + ' 后缀 password=x', '[***] 后缀 [***]'),
+                                ('密码=x ' + main[:i], '[***]'), (main[i:] + ' 正常', '[***] 正常')])
+            samples.append(('正常 telegram json', '正常 telegram json'))
+            for message, _ in samples:
+                hub.log('a', 1, message)
+                hub.log('b', 1, '正常 telegram json')
+                hub.log(None, 1, message)
+            expected = [value for _, value in samples]
+            self.assertEqual([row['m'] for row in hub.log_cache['a']], expected)
+            self.assertEqual(pushed[::2], expected)
+            self.assertEqual(set(pushed[1::2]), {'正常 telegram json'})
+            for name in ('yab-tasks.jsonl', 'yab-system.jsonl'):
+                file = hub.journal.directory / name
+                self.assertEqual([row['m'] for row in map(json.loads, file.read_bytes().splitlines())
+                                  if row.get('config') != 'b'], expected)
+            self.assertEqual([row['m'] for row in hub.journal.tail()], expected)

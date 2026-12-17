@@ -60,18 +60,37 @@ def _secrets():
     return sorted(secrets, key=len, reverse=True)
 
 
-def _mask(text, secrets):
+def _mask(text, secrets, head=0, tail=0):
+    # All offsets refer to the same unmodified text. Replacing any match
+    # first can invalidate another matching span (including an overlap).
+    ranges = []
+    if head:
+        ranges.append((0, head))
+    if tail:
+        ranges.append((len(text) - tail, len(text)))
+    if hit := _PRIVATE.search(text):
+        ranges.append((hit.start(), len(text)))
     for secret in secrets:
         if not secret:
             continue
         if len(secret) < 4 or secret.isdecimal():
-            text = re.sub(r'(?<![a-zA-Z0-9])' + re.escape(secret) + r'(?![a-zA-Z0-9])', '[***]', text)
+            pattern = r'(?<![a-zA-Z0-9])' + re.escape(secret) + r'(?![a-zA-Z0-9])'
+            ranges.extend(m.span() for m in re.finditer(pattern, text))
         else:
-            text = text.replace(secret, '[***]')
-    hit = _PRIVATE.search(text)
-    if hit:
-        text = text[:hit.start()] + '[***]'
-    return text[:16000]
+            start = text.find(secret)
+            while start != -1:
+                ranges.append((start, start + len(secret)))
+                start = text.find(secret, start + 1)
+    if not ranges:
+        return text[:16000]
+    pieces = []
+    end = 0
+    for left, right in sorted(ranges):
+        if left >= end:
+            pieces.extend((text[end:left], '[***]'))
+        end = max(end, right)
+    pieces.append(text[end:])
+    return ''.join(pieces)[:16000]
 
 
 def _compact(text):
@@ -82,6 +101,7 @@ def _compact(text):
 _WAIT = re.compile(r'''(?i)["']?[:=]?(?:bearer|basic)?["']?(?:[|>][1-9+-]{0,2})?''')
 _AUTH_LINES = 8
 _AUTH = re.compile(r'(?i)\b(?:bearer|basic)\s+\S+')
+
 
 def _prefix_size(text, secret):
     # Linear prefix matching only in the portion that could span the boundary.
@@ -131,11 +151,7 @@ def _fragments(value, secrets, pending):
             embedded = len(value) > size and re.fullmatch('[a-z]+', value[-size - 1:])
             if len(value) > 1 and not embedded:
                 tail = max(tail, size)
-    if head + tail >= len(value):
-        return '[***]', next_offsets
-    if head or tail:
-        return ('[***]' * bool(head) + value[head:len(value) - tail] + '[***]' * bool(tail)), next_offsets
-    return None, next_offsets
+    return head, tail, next_offsets
 
 
 def _continuation(text):
@@ -160,9 +176,9 @@ class Redactor:
             compact = _compact(text)
             secrets = _secrets()
             value = compact.strip()
-            fragment = None
+            head = tail = 0
             if value:
-                fragment, self._offsets = _fragments(value, secrets, self._offsets)
+                head, tail, self._offsets = _fragments(value, secrets, self._offsets)
             joined = self._prefix + compact.lstrip()
             split = bool(self._prefix and (hit := _PRIVATE.search(joined)) and hit.start() < len(self._prefix))
             continuation = self._auth and _continuation(value)
@@ -175,12 +191,12 @@ class Redactor:
             self._waiting = bool((self._waiting or sensitive) and
                                  _WAIT.fullmatch(''.join(suffix.split())))
             self._folded = bool(sensitive or hide)
-            tail = re.search(r'[A-Za-z_\u4e00-\u9fff-]{1,32}$', joined.rstrip()) if not self._folded else None
-            self._prefix = tail[0] if tail else ''
+            label_tail = re.search(r'[A-Za-z_\u4e00-\u9fff-]{1,32}$', joined.rstrip()) if not self._folded else None
+            self._prefix = label_tail[0] if label_tail else ''
             if hide:
                 return '[***]'
-            if fragment and not sensitive:
-                text = compact = fragment
+            if head or tail:
+                return _mask(value, secrets, head, tail)
             return _redact_text(text, compact, secrets)
 
 
