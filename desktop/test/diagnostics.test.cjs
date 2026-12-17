@@ -124,3 +124,37 @@ test('stream labels, block values and registered fragments never reach either jo
   assert.doesNotMatch(file, /FAKE-|ZXcv|Y78A/);
   assert.equal(file.match(/telegram json/g).length, 15);
 });
+
+test('registered values at arbitrary boundaries and multiple auth continuations', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const base = await require('./output.cjs').testDirectories([])('journal-');
+  const secret = 'ZXcvY78A', write = journal(base, secret);
+  const first = new PassThrough(), second = new PassThrough(), got = [], expected = [];
+  const finish = connectStream(first, line => { got.push(line); write(3, line, 'stderr'); }, secret);
+  const done = connectStream(second, line => write(1, line, 'stdout'), secret);
+  function send(line) {
+    for (const byte of Buffer.from(line)) first.write(Buffer.from([byte]));
+  }
+  for (const [left, right] of [['raw [', ']'], ['raw /', '/'], ['prefix', 'suffix'], ['中文', '正文']]) {
+    for (let i = 1; i < secret.length; i++) {
+      send(left + secret.slice(0, i) + '\n\n');
+      second.write('telegram json\n');
+      send(secret.slice(i) + right + '\n');
+      expected.push(left + '[***]', '[***]' + right);
+    }
+  }
+  send('Authorization: Bearer HEAD9\nTAIL7\n\nEND8\nhealthy telegram json\nevent2\nraw [ZX\ncv\nY7\n8A]');
+  expected.push('[***]', '[***]', '[***]', 'healthy telegram json', 'event2',
+    'raw [[***]', '[***]', '[***]', '[***]]');
+  done(); finish();
+  assert.deepEqual(got, expected);
+  const file = fs.readFileSync(path.join(base, 'logs/yab-desktop.jsonl'), 'utf8').trim();
+  const rows = file.split('\n').map(line => JSON.parse(line).m);
+  assert.deepEqual(rows.filter(m => m.startsWith('[stderr]')), expected.map(m => '[stderr] ' + m));
+  assert.equal(rows.filter(m => m === '[stdout] telegram json').length, 28);
+  const text = new PassThrough(), normal = [];
+  const close = connectStream(text, m => normal.push(m), 'fix-demo-9');
+  text.write('suffix\n-demo-9]\nAuthorization: Bearer HEAD9\n' + 'PART7\n'.repeat(8) + 'event2');
+  close();
+  assert.deepEqual(normal, ['suffix', '[***]]', ...Array(9).fill('[***]'), 'event2']);
+});

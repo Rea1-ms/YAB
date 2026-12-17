@@ -80,8 +80,62 @@ def _compact(text):
 
 
 _WAIT = re.compile(r'''(?i)["']?[:=]?(?:bearer|basic)?["']?(?:[|>][1-9+-]{0,2})?''')
+_AUTH_LINES = 8
 _AUTH = re.compile(r'(?i)\b(?:bearer|basic)\s+\S+')
-_FRAGMENT = re.compile(r'''(?:^|[\s:="'(])([^\s:="'(]+)$''')
+
+def _prefix_size(text, secret):
+    # Linear prefix matching only in the portion that could span the boundary.
+    # The common case (no first character, or an exact prefix) needs no table.
+    start = text.find(secret[0], -len(secret))
+    if start < 0 or text.endswith(secret):
+        return 0
+    tail = text[start:]
+    if secret.startswith(tail):
+        return len(tail)
+    # Prefix function for overlapping candidates, e.g. 'abab' before 'abc'.
+    matched = 0
+    failure = [0] * len(tail)
+    for i, char in enumerate(tail):
+        if i:
+            j = failure[i - 1]
+            while j and secret[j] != secret[i]:
+                j = failure[j - 1]
+            failure[i] = j + (secret[j] == secret[i])
+        while matched and char != secret[matched]:
+            matched = failure[matched - 1]
+        if char == secret[matched]:
+            matched += 1
+    return matched
+
+
+def _fragments(value, secrets, pending):
+    # No message history. At most one offset per registered value per source.
+    head = tail = 0
+    next_offsets = {}
+    for secret in secrets:
+        if len(secret) < 2:
+            continue
+        offset = pending.get(secret, 0)
+        if offset:
+            if len(value) < len(secret) - offset and secret.startswith(value, offset):
+                next_offsets[secret] = offset + len(value)
+                head = len(value)
+                continue
+            if value.startswith(secret[offset:]):
+                head = max(head, len(secret) - offset)
+        size = _prefix_size(value, secret)
+        if size:
+            next_offsets[secret] = size
+            # Don't truncate an ordinary word just because its last letters
+            # match another registered prefix. Still track the continuation.
+            embedded = len(value) > size and re.fullmatch('[a-z]+', value[-size - 1:])
+            if len(value) > 1 and not embedded:
+                tail = max(tail, size)
+    if head + tail >= len(value):
+        return '[***]', next_offsets
+    if head or tail:
+        return ('[***]' * bool(head) + value[head:len(value) - tail] + '[***]' * bool(tail)), next_offsets
+    return None, next_offsets
 
 
 def _continuation(text):
@@ -97,8 +151,8 @@ class Redactor:
         self._lock = threading.Lock()
         self._waiting = self._folded = False
         self._prefix = ''
-        self._auth = False
-        self._remaining = ()
+        self._auth = 0
+        self._offsets = {}
 
     def __call__(self, value):
         text = _clean(value)
@@ -106,34 +160,15 @@ class Redactor:
             compact = _compact(text)
             secrets = _secrets()
             value = compact.strip()
-            # Mask the leading part immediately: it cannot be withdrawn from
-            # the cache after a later record completes a registered secret.
-            if self._remaining and value:
-                rest, self._remaining = self._remaining, ()
-                if any(value == part or (value.startswith(part) and not value[len(part)].isalnum())
-                       for part in rest):
-                    text = compact = '[***]'
-                elif partial := tuple(part[len(value):] for part in rest if part.startswith(value)):
-                    self._remaining = partial
-                    text = compact = '[***]'
-            if value and compact != '[***]':
-                # Try the full token first: a registered value may itself contain
-                # ':' or '='. A single unlabelled character is ambiguous, so
-                # suppress only its matching continuation in the next record.
-                word = value.rsplit(None, 1)[-1]
-                tail = _FRAGMENT.search(word)
-                for fragment in dict.fromkeys((word, tail[1] if tail else word)):
-                    self._remaining = tuple(s[len(fragment):] for s in secrets
-                                            if len(s) > len(fragment) and s.startswith(fragment))
-                    if self._remaining:
-                        if len(value) > 1:
-                            text = compact = compact.rstrip()[:-len(fragment)] + '[***]'
-                        break
+            fragment = None
+            if value:
+                fragment, self._offsets = _fragments(value, secrets, self._offsets)
             joined = self._prefix + compact.lstrip()
             split = bool(self._prefix and (hit := _PRIVATE.search(joined)) and hit.start() < len(self._prefix))
-            hide = (split or self._waiting or (self._folded and text[:1].isspace())
-                    or (self._auth and _continuation(value)))
-            self._auth = bool(_AUTH.search(compact)) if value else self._auth
+            continuation = self._auth and _continuation(value)
+            hide = split or self._waiting or (self._folded and text[:1].isspace()) or continuation
+            if value:
+                self._auth = _AUTH_LINES if _AUTH.search(compact) else (self._auth - 1 if continuation else 0)
             label = joined if split else compact
             sensitive = _PRIVATE.search(label)
             suffix = label[sensitive.end():] if sensitive else label
@@ -144,6 +179,8 @@ class Redactor:
             self._prefix = tail[0] if tail else ''
             if hide:
                 return '[***]'
+            if fragment and not sensitive:
+                text = compact = fragment
             return _redact_text(text, compact, secrets)
 
 

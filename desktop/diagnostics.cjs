@@ -27,48 +27,71 @@ function redact(value, secret) {
   return (match ? text.slice(0, match.index) + '[***]' : text).slice(0, 16000);
 }
 
+// Longest proper prefix of a registered value at the end of a record.
+// Limit the scan to one value length and handle overlapping prefixes linearly.
+function prefixSize(text, word) {
+  const start = text.indexOf(word[0], Math.max(0, text.length - word.length));
+  if (start < 0 || text.endsWith(word)) return 0;
+  const tail = text.slice(start);
+  if (word.startsWith(tail)) return tail.length;
+  const failure = new Uint32Array(tail.length);
+  let matched = 0;
+  for (let i = 0; i < tail.length; i++) {
+    if (i) {
+      let j = failure[i - 1];
+      while (j && word[j] !== word[i]) j = failure[j - 1];
+      failure[i] = j + Number(word[j] === word[i]);
+    }
+    while (matched && tail[i] !== word[matched]) matched = failure[matched - 1];
+    if (tail[i] === word[matched]) matched++;
+  }
+  return matched;
+}
+
 function redactor(secret) {
-  let waiting = false, folded = false, prefix = '', auth = false, remaining = [];
+  const authLines = 8;
+  let waiting = false, folded = false, prefix = '', auth = 0;
+  // One offset per registered value, independent for each output stream.
+  const offsets = new Map();
   return raw => {
     let line = clean(raw);
     const value = line.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
-    let compact = value;
-    if (value && remaining.length) {
-      const rest = remaining;
-      remaining = [];
-      if (rest.some(part => value === part ||
-          (value.startsWith(part) && !/[a-z0-9]/i.test(value[part.length])))) line = compact = '[***]';
-      else {
-        remaining = rest.filter(part => part.startsWith(value)).map(part => part.slice(value.length));
-        if (remaining.length) line = compact = '[***]';
-      }
-    }
-    if (value && compact !== '[***]') {
-      // Keep punctuation inside a registered value. A single bare character
-      // can be a normal message, so hide only a matching continuation.
-      const word = value.split(/\s+/).at(-1);
-      const tail = /(?:^|[\s:="'(])([^\s:="'(]+)$/.exec(word);
-      for (const part of new Set([word, tail?.[1] ?? word])) {
-        remaining = secrets(secret).filter(s => s.length > part.length && s.startsWith(part))
-          .map(s => s.slice(part.length));
-        if (remaining.length) {
-          if (value.length > 1) line = compact = compact.slice(0, -part.length) + '[***]';
-          break;
+    const compact = value;
+    let head = 0, tail = 0;
+    if (value) for (const word of new Set(secrets(secret))) {
+      if (word.length < 2) continue;
+      const offset = offsets.get(word);
+      if (offset) {
+        if (value.length < word.length - offset && word.startsWith(value, offset)) {
+          offsets.set(word, offset + value.length);
+          head = value.length;
+          continue;
         }
+        if (value.startsWith(word.slice(offset))) head = Math.max(head, word.length - offset);
       }
+      const size = prefixSize(value, word);
+      if (size) offsets.set(word, size);
+      else offsets.delete(word);
+      const embedded = value.length > size && /^[a-z]+$/.test(value.slice(-size - 1));
+      if (value.length > 1 && !embedded) tail = Math.max(tail, size);
     }
     const joined = prefix + compact.trimStart();
     const split = prefix && sensitive.exec(joined)?.index < prefix.length;
-    const hide = split || waiting || (folded && /^\s/.test(line)) ||
-      (auth && /^[A-Za-z0-9._~+/=-]+$/.test(value) && /[0-9._~+/=-]/.test(value));
-    if (value) auth = /\b(?:bearer|basic)\s+\S+/i.test(compact);
+    const continuation = auth && /^[A-Za-z0-9._~+/=-]+$/.test(value) && /[0-9._~+/=-]/.test(value);
+    const hide = split || waiting || (folded && /^\s/.test(line)) || continuation;
+    if (value) auth = /\b(?:bearer|basic)\s+\S+/i.test(compact) ? authLines : (continuation ? auth - 1 : 0);
     const label = split ? joined : compact;
     const hit = sensitive.exec(label);
     const suffix = hit ? label.slice(hit.index + hit[0].length) : label;
     waiting = (waiting || !!hit) && /^["']?[:=]?(?:bearer|basic)?["']?(?:[|>][1-9+-]{0,2})?$/i.test(suffix.replace(/\s+/g, ''));
     folded = !!hit || !!hide;
     prefix = folded ? '' : (joined.trimEnd().match(/[a-z_\u4e00-\u9fff-]{1,32}$/i)?.[0] ?? '');
-    return hide ? '[***]' : redact(line, secret);
+    if (hide) return '[***]';
+    if (!hit && (head || tail)) {
+      line = head + tail >= value.length ? '[***]' :
+        (head ? '[***]' : '') + value.slice(head, value.length - tail) + (tail ? '[***]' : '');
+    }
+    return redact(line, secret);
   };
 }
 

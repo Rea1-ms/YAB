@@ -412,3 +412,42 @@ for line in sys.stdin:
                     self.assertEqual(value, '[***]')
         for i in range(1, len(secret)):
             self.assertEqual(redact('raw ' + secret[:i] + '\n' + secret[i:]), 'raw [***]')
+
+    def test_adjacent_fragments_and_multiple_auth_continuations(self):
+        from core.redact import Redactor, remember_private
+        secret = 'ZXcvY78A'
+        remember_private({'push_onepush': [{'params': {'token': secret}}]})
+        hub = Hub()
+        hub.journal = Journal()
+        pushed = []
+        hub.push = lambda topic, op, row: pushed.append(row['m'])
+        rows = []
+        for left, right in [('raw [', ']'), ('raw /', '/'), ('prefix', 'suffix'), ('中文', '正文')]:
+            for i in range(1, len(secret)):
+                rows.extend([(left + secret[:i], left + '[***]'), ('', ''),
+                             (secret[i:] + right, '[***]' + right)])
+        rows.extend([('raw [ZX', 'raw [[***]'), ('cv', '[***]'), ('Y7', '[***]'), ('8A]', '[***]]'),
+                     ('Authorization: Bearer HEAD9', '[***]'), ('TAIL7', '[***]'), ('', ''),
+                     ('END8', '[***]'), ('healthy telegram json', 'healthy telegram json'),
+                     ('event2', 'event2')])
+        for raw, _ in rows:
+            hub.log('a', 1, raw)
+            hub.log('b', 1, 'telegram json')
+            hub.log(None, 1, raw)
+        expected = [clean for _, clean in rows]
+        self.assertEqual([r['m'] for r in hub.log_cache['a']], expected)
+        self.assertEqual(pushed[::2], expected)
+        self.assertTrue(all(m == 'telegram json' for m in pushed[1::2]))
+        self.assertEqual([r['m'] for r in hub.journal.tail()], expected)
+        for name in ('yab-tasks.jsonl', 'yab-system.jsonl'):
+            path = hub.journal.directory / name
+            self.assertEqual([r['m'] for r in map(json.loads, path.read_bytes().splitlines())
+                              if r.get('config') != 'b'], expected)
+        stream = Redactor()
+        remember_private({'push_onepush': [{'params': {'token': 'fix-demo-9'}}]})
+        self.assertEqual(stream('suffix'), 'suffix')
+        self.assertEqual(stream('-demo-9]'), '[***]]')
+        stream('Authorization: Bearer HEAD9')
+        for _ in range(32):
+            stream('TAIL7')
+        self.assertEqual(stream('event2'), 'event2')
