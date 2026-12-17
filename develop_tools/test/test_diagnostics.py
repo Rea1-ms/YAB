@@ -358,3 +358,57 @@ for line in sys.stdin:
         self.assertNotIn('MOCK-', str(rows))
         self.assertEqual(rows[1]['m'], '[stdout] json telegram')
         self.assertEqual(rows[-1]['m'], '[stderr] done')
+
+    def test_fragmented_fields_and_values_at_every_exit(self):
+        from core.redact import Redactor, redact, remember_private
+        secret = 'ZXcvY78A'
+        remember_private({'push_onepush': [{'provider': 'telegram', 'params': {'token': secret}}]})
+        stream = Redactor()
+        self.assertEqual(stream('Z'), 'Z')
+        self.assertEqual(stream(secret[1:]), '[***]')
+        marked = '99:bb-77='
+        remember_private({'push_onepush': [{'params': {'token': marked}}]})
+        for split in range(1, len(marked)):
+            self.assertEqual(stream('raw ' + marked[:split]), 'raw [***]')
+            self.assertEqual(stream(marked[split:]), '[***]')
+        self.assertEqual(stream('healthy'), 'healthy')
+        for channel in ('SMTP', 'telegram', 'json', 'healthy'):
+            stream('Authorization: Bearer first')
+            self.assertEqual(stream(channel), channel)
+        stream('Authorization: Bearer partial')
+        stream('')
+        self.assertEqual(stream('X900'), '[***]')
+        self.assertEqual(stream('healthy'), 'healthy')
+        hub = Hub()
+        hub.journal = Journal()
+        pushed = []
+        hub.push = lambda topic, op, row: pushed.append(row['m'])
+        samples = []
+        for label in ('密码', '令牌', '密钥', '凭据', '口令'):
+            samples.extend([label[0], label[1] + ':FAKE-CN', 'healthy'])
+        for marker in ('|', '>-', '|+'):
+            samples.extend(['token: ' + marker, '', 'FAKE-BLOCK', 'healthy'])
+        for index in range(1, len(secret)):
+            left, right = secret[:index], secret[index:]
+            samples.extend(['raw ' + left + '\n' + right, 'raw ' + left, '', right,
+                            'Authorization: Bearer ' + left, right, 'healthy'])
+        for message in samples:
+            hub.log('a', 1, message)
+            hub.log('b', 1, 'telegram json')
+            hub.log(None, 1, message)
+        self.assertTrue(all(row['m'] == 'telegram json' for row in hub.log_cache['b']))
+        for output in [[row['m'] for row in hub.log_cache['a']], pushed[::2],
+                       [row['m'] for row in hub.journal.tail()],
+                       *[[row['m'] for row in map(json.loads, path.read_bytes().splitlines())
+                          if row.get('config') != 'b'] for path in hub.journal.directory.glob('*.jsonl')]]:
+            self.assertEqual(len(output), len(samples))
+            self.assertNotRegex(''.join(output), 'FAKE-|ZXcv|Y78A')
+            for raw, value in zip(samples, output):
+                if raw == 'healthy':
+                    self.assertEqual(value, raw)
+                elif raw.startswith('raw '):
+                    self.assertEqual(value, 'raw [***]')
+                elif raw and raw in secret:
+                    self.assertEqual(value, '[***]')
+        for i in range(1, len(secret)):
+            self.assertEqual(redact('raw ' + secret[:i] + '\n' + secret[i:]), 'raw [***]')

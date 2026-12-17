@@ -79,3 +79,48 @@ test('quoted, folded and long fields stay private across chunks without hiding t
   assert.equal(content.match(/visible json telegram/g).length, 3);
   assert.doesNotMatch(content, /MOCK-/);
 });
+
+test('stream labels, block values and registered fragments never reach either journal stream', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const base = await require('./output.cjs').testDirectories([])('journal-');
+  const secret = 'ZXcvY78A', write = journal(base, secret);
+  for (const size of [1, 5, 100]) {
+    const input = new PassThrough(), other = new PassThrough();
+    const lines = [];
+    const end = connectStream(input, s => { lines.push(s); write(3, s, 'stderr'); }, secret);
+    const done = connectStream(other, s => write(1, s, 'stdout'), secret);
+    const send = text => {
+      const data = Buffer.from(text);
+      for (let i = 0; i < data.length; i += size) input.write(data.subarray(i, i + size));
+    };
+    for (const label of ['密码', '令牌', '密钥', '凭据', '口令']) {
+      send(label[0] + '\n');
+      other.write('telegram json\n');
+      send(label[1] + ':FAKE-CN\n');
+    }
+    for (let i = 1; i < secret.length; i++) {
+      send('raw ' + secret.slice(0, i) + '\n\n' + secret.slice(i) + '\n');
+      send('Authorization: Bearer ' + secret.slice(0, i) + '\n' + secret.slice(i) + '\n');
+    }
+    send('Z\n' + secret.slice(1) + '\n');
+    assert.deepEqual(lines.slice(-2), ['Z', '[***]']);
+    const marked = '99:bb-77=', splitStream = new PassThrough(), output = [];
+    const flush = connectStream(splitStream, line => output.push(line), marked);
+    for (let i = 1; i < marked.length; i++) {
+      splitStream.write('raw ' + marked.slice(0, i) + '\n' + marked.slice(i) + '\n');
+      assert.deepEqual(output.slice(-2), ['raw [***]', '[***]']);
+    }
+    flush();
+    send('Authorization: Bearer part\n\nX900\nAuthorization: Bearer part\nSMTP\n');
+    assert.ok(lines.includes('SMTP'));
+    assert.ok(!lines.includes('X900'));
+    send('token: |\n\nFAKE-BLOCK\nhealthy\ntoken: >-\nFAKE-END');
+    done(); end();
+    assert.doesNotMatch(lines.join(''), /FAKE-|ZXcv|Y78A/);
+    assert.ok(lines.includes('healthy'));
+    assert.equal(lines.at(-1), '[***]');
+  }
+  const file = fs.readFileSync(path.join(base, 'logs/yab-desktop.jsonl'), 'utf8');
+  assert.doesNotMatch(file, /FAKE-|ZXcv|Y78A/);
+  assert.equal(file.match(/telegram json/g).length, 15);
+});

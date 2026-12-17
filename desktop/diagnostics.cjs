@@ -10,13 +10,17 @@ function clean(value) {
   return String(value).replace(/\x1b\[[0-9;]*[a-zA-Z]|[\x00-\x08\x0b-\x1f\u200b-\u200f\ufeff]/g, '');
 }
 
+function secrets(secret) {
+  return [secret, process.env.BAAS_WEBUI_TOKEN, process.env.YAB_DESKTOP_UPDATE_TOKEN].filter(Boolean);
+}
+
 function redact(value, secret) {
   let text = clean(value);
   if (text.includes('\n') || text.includes('\\n')) {
     const compact = text.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
-    if (sensitive.test(compact)) text = compact;
+    if (sensitive.test(compact) || secrets(secret).some(word => compact.includes(word))) text = compact;
   }
-  for (const word of [secret, process.env.BAAS_WEBUI_TOKEN, process.env.YAB_DESKTOP_UPDATE_TOKEN]) {
+  for (const word of secrets(secret)) {
     if (word) text = text.split(word).join('[***]');
   }
   const match = sensitive.exec(text);
@@ -24,19 +28,46 @@ function redact(value, secret) {
 }
 
 function redactor(secret) {
-  let waiting = false, folded = false, prefix = '';
+  let waiting = false, folded = false, prefix = '', auth = false, remaining = [];
   return raw => {
-    const line = clean(raw);
-    const compact = line.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
+    let line = clean(raw);
+    const value = line.replaceAll('\\n', '\n').split('\n').map(part => part.trim()).join('');
+    let compact = value;
+    if (value && remaining.length) {
+      const rest = remaining;
+      remaining = [];
+      if (rest.some(part => value === part ||
+          (value.startsWith(part) && !/[a-z0-9]/i.test(value[part.length])))) line = compact = '[***]';
+      else {
+        remaining = rest.filter(part => part.startsWith(value)).map(part => part.slice(value.length));
+        if (remaining.length) line = compact = '[***]';
+      }
+    }
+    if (value && compact !== '[***]') {
+      // Keep punctuation inside a registered value. A single bare character
+      // can be a normal message, so hide only a matching continuation.
+      const word = value.split(/\s+/).at(-1);
+      const tail = /(?:^|[\s:="'(])([^\s:="'(]+)$/.exec(word);
+      for (const part of new Set([word, tail?.[1] ?? word])) {
+        remaining = secrets(secret).filter(s => s.length > part.length && s.startsWith(part))
+          .map(s => s.slice(part.length));
+        if (remaining.length) {
+          if (value.length > 1) line = compact = compact.slice(0, -part.length) + '[***]';
+          break;
+        }
+      }
+    }
     const joined = prefix + compact.trimStart();
     const split = prefix && sensitive.exec(joined)?.index < prefix.length;
-    const hide = split || waiting || (folded && /^\s/.test(line));
+    const hide = split || waiting || (folded && /^\s/.test(line)) ||
+      (auth && /^[A-Za-z0-9._~+/=-]+$/.test(value) && /[0-9._~+/=-]/.test(value));
+    if (value) auth = /\b(?:bearer|basic)\s+\S+/i.test(compact);
     const label = split ? joined : compact;
     const hit = sensitive.exec(label);
     const suffix = hit ? label.slice(hit.index + hit[0].length) : label;
-    waiting = (waiting || !!hit) && /^["']?[:=]?(?:bearer|basic)?["']?$/i.test(suffix.replace(/\s+/g, ''));
+    waiting = (waiting || !!hit) && /^["']?[:=]?(?:bearer|basic)?["']?(?:[|>][1-9+-]{0,2})?$/i.test(suffix.replace(/\s+/g, ''));
     folded = !!hit || !!hide;
-    prefix = folded ? '' : (joined.trimEnd().match(/[a-z_-]{1,32}$/i)?.[0] ?? '');
+    prefix = folded ? '' : (joined.trimEnd().match(/[a-z_\u4e00-\u9fff-]{1,32}$/i)?.[0] ?? '');
     return hide ? '[***]' : redact(line, secret);
   };
 }
