@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { editor, setConfigValue } from '../stores';
+  import { editor } from '../stores';
   import { get } from 'svelte/store';
   import { api } from '../api';
   import { t, tNow } from '../i18n';
@@ -35,6 +35,14 @@
   let showRename = $state(false);
   let renameValue = $state('');
   let renameDir = $state('');
+  let saveName: ((name: string) => Promise<boolean>) | undefined;
+  $effect(() => {
+    if (showRename && dir !== renameDir) showRename = false;
+    if (!showRename) {
+      saveName = undefined;
+      renameValue = '';
+    }
+  });
   let showDelete = $state(false);
   const unavailable = $derived(!dir || !!configError);
   const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
@@ -45,7 +53,7 @@
       showAdd = true;
     } else if (action === 'rename') {
       renameDir = dir;
-      editor(dir).mark();
+      saveName = editor(dir).beginRename();
       renameValue = currentName;
       showRename = true;
     } else {
@@ -79,9 +87,11 @@
       return;
     }
     const target = renameDir;
-    if (target !== dir) return;
-    const saved = await setConfigValue(target, 'name', name);
-    if (target === dir && (saved || get(editor(target).conflict))) showRename = false;
+    const submit = saveName;
+    if (target !== dir || !submit) return;
+    const saved = await submit(name);
+    if (target === dir && submit === saveName && (saved || get(editor(target).conflict)))
+      showRename = false;
   }
 
   async function doDelete(): Promise<void> {

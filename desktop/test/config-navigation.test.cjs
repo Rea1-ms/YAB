@@ -658,10 +658,20 @@ async function checkNavigation() {
     await run(`document.querySelector('${dateTrigger}').scrollIntoView({ block: 'center', inline: 'center' })`);
     await click(dateTrigger);
     await until(`document.querySelector('${datePanel}')?.getBoundingClientRect().width > 0`);
-    assert.equal(await run(`(() => {
+    const calendarFrame = `(() => {
       const rect = document.querySelector('${datePanel}').getBoundingClientRect();
-      return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
-    })()`), true, 'the calendar stays within a narrow viewport');
+      return { width: innerWidth, height: innerHeight, rect: rect.toJSON(),
+        fits: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth };
+    })()`;
+    const firstFrame = await run(calendarFrame);
+    if (!firstFrame.fits) {
+      const frames = [firstFrame];
+      for (let i = 0; i < 6; i++) {
+        frames.push(await run(`new Promise(resolve => requestAnimationFrame(() => resolve(${calendarFrame})))`));
+      }
+      console.error('CALENDAR_FRAMES', JSON.stringify(frames));
+    }
+    assert.equal(firstFrame.fits, true, 'the calendar stays within a narrow viewport');
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     await click('.nav a[href="#/account/settings"]');
@@ -743,15 +753,91 @@ async function checkNavigation() {
           if (document.querySelector('#adbIP:enabled')?.value) {clearInterval(timer); resolve(true);}
         }, 30);
       })`);
+      const read = async dir => JSON.parse(await fs.readFile(path.join(scratch, 'config', dir, 'config.json'), 'utf8'));
+      window.webContents.debugger.attach('1.3');
+      peer.webContents.debugger.attach('1.3');
+      const peerWrite = await watchConfigWrites(peer.webContents.debugger);
+      const localWrite = await watchConfigWrites(window.webContents.debugger);
+      const nameBefore = (await read('account')).name;
+      const secondBefore = (await read('second')).name;
+      async function rename(value) {
+        await click('.cfg-toggle');
+        await click('.cfg-btns button:nth-child(2)');
+        await until('document.activeElement?.matches("dialog[open] input")');
+        if (value) await run(`(() => {
+          const field = document.querySelector('dialog[open] input');
+          field.value = ${JSON.stringify(value)};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+      }
+      async function cancelRename(keyboard) {
+        if (keyboard) await key('Escape', 27);
+        else await click('dialog[open] button[type=button]');
+        await until('!document.querySelector("dialog[open]")');
+      }
+      async function changeAddress(address) {
+        await peer.webContents.executeJavaScript(input(address));
+        await peerWrite('set', params => params.key === 'adbIP' && params.value === address);
+        assert.equal((await read('account')).adbIP, address);
+      }
+      async function expectAddress(address) {
+        await until(`document.querySelector('#adbIP')?.value === '${address}'
+          && !document.querySelector('aside[role=alert]')`);
+        assert.equal((await read('account')).name, nameBefore);
+      }
+      await rename();
+      await cancelRename(false);
+      await changeAddress('192.0.2.47');
+      await expectAddress('192.0.2.47');
+
+      await rename('discard');
+      await changeAddress('192.0.2.48');
+      await cancelRename(true);
+      await expectAddress('192.0.2.48');
+
+      await rename('discard again');
+      await cancelRename(false);
+      await changeAddress('192.0.2.49');
+      await expectAddress('192.0.2.49');
+
+      await rename('stale');
+      await changeAddress('192.0.2.50');
+      await click('dialog[open] button[type=submit]');
+      await until('!document.querySelector("dialog[open]") && !!document.querySelector("aside[role=alert] .primary")');
+      assert.equal((await read('account')).name, nameBefore);
+      await click('aside[role=alert] button:not(.primary)');
+      await expectAddress('192.0.2.50');
+
+      await rename('updated');
+      await click('dialog[open] button[type=submit]');
+      await localWrite('set', params => params.key === 'name' && params.value === 'updated');
+      await until('!document.querySelector("dialog[open]") && !document.querySelector("aside[role=alert]")');
+      assert.equal((await read('account')).name, 'updated');
+
+      await rename('wrong profile');
+      await run("location.hash = '#/second/settings'");
+      await until('document.querySelector(".cfg-block select").value === "second" && !document.querySelector("dialog[open]")');
+      assert.equal((await read('second')).name, secondBefore);
+      await selectProfile('account');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.50"');
+      await run(input('192.0.2.51'));
+      await rename('cancel with draft');
+      await cancelRename(true);
+      await localWrite('set', params => params.key === 'adbIP' && params.value === '192.0.2.51');
+      assert.equal((await read('account')).adbIP, '192.0.2.51');
+      assert.equal((await read('account')).name, 'updated');
+      console.log('RENAME_LIFECYCLE_OK');
       await peer.webContents.executeJavaScript(input('192.0.2.31'));
       await sleep(160);
       await run(input('192.0.2.32'));
       await until('!!document.querySelector("aside[role=alert] .primary")');
       await sleep(600);
+      await rename('cancel during conflict');
+      await cancelRename(false);
+      assert.equal((await read('account')).name, 'updated');
       await click('aside[role=alert] summary');
       assert.match(await run('document.querySelector("aside[role=alert]").innerText'), /192\.0\.2\.31/);
       assert.equal(await run('document.querySelector("#adbIP").value'), '192.0.2.32');
-      const read = async dir => JSON.parse(await fs.readFile(path.join(scratch, 'config', dir, 'config.json'), 'utf8'));
       assert.equal((await read('account')).adbIP, '192.0.2.31');
       await click('aside[role=alert] .primary');
       await until('!document.querySelector("aside[role=alert]")');

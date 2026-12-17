@@ -210,9 +210,18 @@ class ProfileEditor {
     this.conflict.set(this.latest && !this.busy ? { latest: this.latest, mine, changed } : null);
   }
 
-  save(method: string, values: ConfigArgs): Promise<boolean> {
+  // The dialog owns this snapshot. Opening or cancelling it never marks the page dirty.
+  beginRename() {
+    const revision = this.base?._revision;
+    return (name: string) => this.save('set', { name }, { revision });
+  }
+
+  save(method: string, values: ConfigArgs, rename?: { revision: unknown }): Promise<boolean> {
     if (this.discarding) return Promise.resolve(false);
-    if (typeof this.base?._revision !== 'string') {
+    if (
+      typeof this.base?._revision !== 'string' ||
+      (rename && typeof rename.revision !== 'string')
+    ) {
       toast('error', tNow()('未取得配置版本，请重新加载后保存'));
       return Promise.resolve(false);
     }
@@ -222,11 +231,14 @@ class ProfileEditor {
     this.changes.push(change);
     this.publish();
     const input = this.input;
-    return (this.queue = this.queue.then(() => this.send(change, input)));
+    return (this.queue = this.queue.then(() => this.send(change, input, rename?.revision)));
   }
 
-  private async send(change: Change, input: number): Promise<boolean> {
-    const revision = this.base?._revision;
+  private async send(
+    change: Change,
+    input: number,
+    revision = this.base?._revision,
+  ): Promise<boolean> {
     if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
     const { method, values } = change;
     const key = Object.keys(values)[0];
@@ -243,7 +255,7 @@ class ProfileEditor {
       if (this.latest?.['_revision'] === written._revision) this.latest = undefined;
       this.base = written;
       this.changes = this.changes.filter((c) => c !== change);
-      if (input === this.input) this.dirty = false;
+      if (input === this.input && !('name' in values)) this.dirty = false;
       if (!this.dirty && !this.changes.length && this.latest) {
         this.base = this.latest;
         this.latest = undefined;
