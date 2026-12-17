@@ -595,6 +595,54 @@ class WorkerTests(ScratchTest):
                             self.assertFalse(worker.is_alive())
                 self.assertFalse(s.get_state('account')['running'])
 
+    def test_handoff_tracks_original_worker_across_failed_stop_and_replacement(self):
+        s = self.service
+        a, b = 'account', 'default_config'
+        aid, bid = s.shortcut_id(a), s.shortcut_id(b)
+        key = 'Ctrl+F9'
+        task = self.task()
+        finishing, returned = threading.Event(), threading.Event()
+        original_run = s._run
+
+        def hold_return(*args):
+            original_run(*args)
+            finishing.set()
+            returned.wait(5)
+
+        s._run = hold_return
+        self.addCleanup(returned.set)
+        s.toggle_shortcut(a, aid, 1, key)
+        self.assertTrue(task.executing.wait(3))
+        worker = s.workers[a]
+        first = s.get_state(a)['run_id']
+        with patch.object(task, 'send', side_effect=RuntimeError('stop failed')), self.assertRaises(RuntimeError):
+            s.toggle_shortcut(a, aid, 2, key)
+        # Neither a missing status nor a different status is an exit proof.
+        for status in (None, 'replacement'):
+            s._set_state(a, run_id=status)
+            self.assertIs(s.toggle_shortcut(b, bid, key=key), False)
+        s._set_state(a, run_id=first)
+        task.release.set()
+        self.assertTrue(finishing.wait(3))
+        self.assertFalse(s.get_state(a)['running'])
+        self.assertTrue(worker.is_alive())
+        self.assertIs(s.toggle_shortcut(b, bid, key=key), False)
+        self.assertIsNone(s.get_state(b)['run_id'])
+        returned.set()
+        worker.join(3)
+        self.assertFalse(worker.is_alive())
+        s._run = original_run
+        replacement = self.task()
+        s.start(a)
+        self.assertTrue(replacement.executing.wait(3))
+        self.assertNotEqual(s.get_state(a)['run_id'], first)
+        other = FakeTask(s, b)
+        self.addCleanup(other.release.set)
+        s._create_thread = Mock(return_value=other)
+        s.toggle_shortcut(b, bid, key=key)
+        self.assertTrue(other.executing.wait(3))
+        self.assertTrue(s.get_state(a)['running'])
+
     def test_stop_pending_rejects_new_modes_and_allows_next_run(self):
         s = self.service
         task = self.task()

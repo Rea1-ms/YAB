@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -208,10 +209,15 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             if set(params) == {'action', 'dir', 'sequence'} and params['action'] == 'settle':
                 await asyncio.to_thread(service.settle_shortcut, directory, sequence)
                 return JSONResponse({'settled': sequence})
-            if (set(params) in ({'action', 'dir', 'id'}, {'action', 'dir', 'id', 'sequence'})
-                    and params['action'] == 'toggle'):
-                await asyncio.to_thread(service.toggle_shortcut, directory, params['id'], sequence)
-                return JSONResponse({})
+            if params.get('action') == 'toggle' and set(params) in (
+                    {'action', 'dir', 'id'}, {'action', 'dir', 'id', 'sequence'},
+                    {'action', 'dir', 'id', 'sequence', 'key'}):
+                key = params.get('key')
+                if 'key' in params and (not isinstance(key, str) or not re.fullmatch(
+                        r'(?:Ctrl\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9]|F[1-9]|F1[0-2])', key)):
+                    return JSONResponse({}, status_code=400)
+                accepted = await asyncio.to_thread(service.toggle_shortcut, directory, params['id'], sequence, key)
+                return JSONResponse({'stopping': True} if accepted is False else {})
         except (ValueError, RuntimeError, OSError, RecursionError):
             return JSONResponse({}, status_code=409)
         return JSONResponse({}, status_code=400)

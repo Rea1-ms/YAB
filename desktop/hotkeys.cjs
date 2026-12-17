@@ -43,7 +43,7 @@ class Hotkeys {
       const now = performance.now();
       if (!this.canTrigger(dir, key)) {
         // Repeats during a timeout are still part of the original press.
-        if (this.lastPress.has(key)) this.lastPress.set(key, now);
+        this.lastPress.set(key, now);
         return;
       }
       const last = this.lastPress.get(key) ?? -Infinity;
@@ -53,6 +53,9 @@ class Hotkeys {
       this.busyKeys.add(key);
       try { await this.toggle(dir, id, key); }
       finally {
+        // A handoff may deliver only retired callbacks during the request.
+        // Start a fresh quiet interval at completion, not at the first press.
+        if (this.active.get(dir) !== item) this.lastPress.set(key, performance.now());
         this.busy.delete(dir);
         this.busyKeys.delete(key);
       }
@@ -143,13 +146,19 @@ function attachHotkeys({ ipcMain, registry, filename, getWindow, pageUrl, reques
       request({ action: 'settle', dir, sequence: item.sequence })
     ).then(result => {
       if (result?.settled !== item.sequence) throw new Error('unavailable');
-      if (uncertain.get(dir) === item) uncertain.delete(dir);
+      if (uncertain.get(dir) === item) {
+        const now = performance.now();
+        manager.lastPress.set(item.key, now);
+        const current = manager.active.get(dir);
+        if (current) manager.lastPress.set(current.key, now);
+        uncertain.delete(dir);
+      }
     }).catch(() => { item.pending = null; });
     return item.pending;
   }
   const manager = new Hotkeys(registry, async (dir, id, key) => {
     const ticket = ++sequence;
-    try { await request({ action: 'toggle', dir, id, sequence: ticket }); }
+    try { await request({ action: 'toggle', dir, id, key, sequence: ticket }); }
     catch {
       const item = { key, sequence: ticket };
       uncertain.set(dir, item);

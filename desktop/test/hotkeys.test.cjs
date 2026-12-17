@@ -50,7 +50,9 @@ test('save failure rolls back registration, new keys cannot overlap an in-flight
   assert.equal(keys.size, 0);
 });
 
-test('only the main page may bind, persistent conflicts retry and stale profiles never toggle', async () => {
+test('only the main page may bind, persistent conflicts retry and stale profiles never toggle', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
   const fs = require('node:fs');
   const base = await require('./output.cjs').testDirectories([])('hotkey-');
   const filename = require('node:path').join(base, 'bindings.json');
@@ -95,6 +97,7 @@ test('only the main page may bind, persistent conflicts retry and stale profiles
   assert.equal(fs.readFileSync(filename, 'utf8'), saved);
   id = '1';
   assert.equal((await invoke(event, 'a')).key, 'Alt+G');
+  now += 1400;
   await stale();
   assert.equal(requests, 0);
   await keys.get('Alt+G')();
@@ -298,3 +301,106 @@ test('a delayed stop cannot replay as a start on a newly bound target', async t 
   assert.equal(peak, 1);
   manager.close();
 });
+
+for (const stream of ['old', 'current', 'mixed']) {
+  test('handoff requires a quiet interval after the acknowledgement: ' + stream, async t => {
+    let now = 0, release;
+    t.mock.method(performance, 'now', () => now);
+    const keys = new Map(), starts = [], live = new Set();
+    const manager = new Hotkeys({
+      register(key, fn) { keys.set(key, fn); return true; },
+      unregister(key) { keys.delete(key); },
+    }, async dir => {
+      if (live.delete(dir)) return;
+      live.add(dir);
+      starts.push(dir);
+      if (dir === 'a') await new Promise(resolve => { release = resolve; });
+    }, () => {});
+    manager.sync({ a: '1', b: '2' });
+    manager.bind('a', 'Ctrl+F9');
+    const old = keys.get('Ctrl+F9'), first = old();
+    manager.bind('a', 'Alt+A');
+    manager.bind('b', 'Ctrl+F9');
+    const current = keys.get('Ctrl+F9');
+    for (let i = 0; i < 42; i++) {
+      now += 41;
+      await (stream === 'old' || (stream === 'mixed' && i % 2) ? old : current)();
+    }
+    release();
+    await first;
+    now += 41;
+    await current();
+    assert.deepEqual(starts, ['a']);
+    now += 1400;
+    await keys.get('Alt+A')();
+    await old();
+    await current();
+    assert.deepEqual(starts, ['a', 'b']);
+    assert.deepEqual([...live], ['b']);
+    manager.close();
+  });
+}
+
+for (const commandFirst of [false, true]) {
+  test('a previously unused key held through recovery, command first: ' + commandFirst, async t => {
+    let now = 0, invoke, attempts = 0, running = false, starts = 0, id = '1';
+    t.mock.method(performance, 'now', () => now);
+    const base = await require('./output.cjs').testDirectories([])('hotkey-');
+    const keys = new Map(), senderFrame = { url: 'http://127.0.0.1:32123/' };
+    const sender = { mainFrame: senderFrame }, event = { sender, senderFrame };
+    const owner = attachHotkeys({
+      ipcMain: { handle(_, fn) { invoke = fn; } }, pageUrl: () => senderFrame.url,
+      filename: require('node:path').join(base, 'bindings.json'),
+      getWindow: () => ({ isDestroyed: () => false, webContents: sender }),
+      registry: {
+        register(key, fn) { keys.set(key, fn); return true; },
+        unregister(key) { keys.delete(key); },
+      },
+      ready: () => true, failed: () => {},
+      request: async body => {
+        if (body.action === 'list') return { a: id };
+        if (body.action === 'settle') {
+          if (++attempts === 1) throw new Error('offline');
+          return { settled: attempts === 2 ? 999 : body.sequence };
+        }
+        if (commandFirst || body.sequence !== 1) {
+          running = !running;
+          if (running) starts++;
+        }
+        if (body.sequence === 1) throw new Error('timeout');
+        return {};
+      },
+    });
+    t.after(() => owner.close());
+    await invoke(event, 'a', 'Ctrl+F9', id);
+    await keys.get('Ctrl+F9')();
+    await invoke(event, 'a', 'Alt+F4', id);
+    const previous = keys.get('Alt+F4');
+    for (let n = 0; n < 37; n++) {
+      now += 41;
+      if (n === 15) {
+        owner.poll();
+        await new Promise(resolve => setImmediate(resolve));
+        id = null;
+        await invoke(event, 'a');
+        id = '1';
+        await invoke(event, 'a');
+      }
+      await keys.get('Alt+F4')();
+    }
+    owner.poll();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 3);
+    for (let n = 0; n < 12; n++) {
+      now += 41;
+      await previous();
+      await keys.get('Alt+F4')();
+    }
+    assert.equal(running, commandFirst);
+    assert.equal(starts, Number(commandFirst));
+    now += 1400;
+    await keys.get('Alt+F4')();
+    assert.equal(running, !commandFirst);
+    assert.equal(starts, 1);
+  });
+}

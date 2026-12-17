@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from uuid import uuid4
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from core.config.config_io import (
@@ -75,6 +75,14 @@ def get_version():
     return str(project_metadata().get('project', {}).get('version', 'dev'))
 
 
+@dataclass
+class _ShortcutStop:
+    config: str
+    run_id: str
+    worker: threading.Thread
+    finished: bool = False
+
+
 class BaasService:
     """
     Glue between the web server and BAAS core: holds the OCR `Main` singleton
@@ -92,6 +100,7 @@ class BaasService:
         self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
         self._shortcut_sequences = {}  # Main-process request numbers, scoped by profile.
+        self._shortcut_stops = {}  # accelerator -> original run awaiting actual worker exit
         self._stop_events = {}
         self._exit_codes = {}
         self._desktop_update_pending = False
@@ -284,6 +293,10 @@ class BaasService:
         self._stop_events.pop(config, None)
         self._set_state(config, running=False, button='启动', current='', waiting=[],
                         runtime_device=None, ended_at=time.time(), exit_code=code)
+        for stop in self._shortcut_stops.values():
+            if (stop.config == config and stop.worker is threading.current_thread()
+                    and stop.run_id == self.states[config]['run_id']):
+                stop.finished = True
 
     @staticmethod
     def shortcut_id(config):
@@ -316,7 +329,7 @@ class BaasService:
         with self._control_lock:
             self._shortcut_sequences[config] = max(sequence, self._shortcut_sequences.get(config, 0))
 
-    def toggle_shortcut(self, config, identity, sequence=None):
+    def toggle_shortcut(self, config, identity, sequence=None, key=None):
         with self._control_lock:
             if sequence is not None:
                 if sequence <= self._shortcut_sequences.get(config, 0):
@@ -324,11 +337,23 @@ class BaasService:
                 self._shortcut_sequences[config] = sequence
             if not identity or self.shortcut_id(config) != identity or self._desktop_update_pending:
                 raise ValueError('配置已变更')
+            # A stop acknowledgement is not proof of exit. Only the original
+            # worker can mark its run finished; it must also have returned.
+            if key in self._shortcut_stops:
+                previous = self._shortcut_stops[key]
+                if not previous.finished or previous.worker.is_alive():
+                    return False
+                del self._shortcut_stops[key]
             state = self.get_state(config)
             if self._busy(config):
                 if (not state['running'] or state['mode'] != 'scheduler'
                         or state['current'] == '正在停止' or config in self._exit_codes):
                     raise ValueError('配置正在执行单次任务或退出')
+                if key:
+                    worker = self.workers.get(config)
+                    if not worker or not state['run_id'] or not worker.is_alive():
+                        raise ValueError('无法确认运行状态')
+                    self._shortcut_stops[key] = _ShortcutStop(config, state['run_id'], worker)
                 self.stop(config)
             else:
                 self.start(config)

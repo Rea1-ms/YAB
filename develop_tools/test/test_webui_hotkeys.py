@@ -44,6 +44,8 @@ class Shortcuts(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(unknown['b'])
             self.assertEqual(await send({'action': 'list'}), ids)
             toggle = {'action': 'toggle', 'dir': 'b', 'id': ids['b']}
+            for invalid in ('F9', 'ALT+X', 'Ctrl+F99', None, ['Alt+B']):
+                await send(dict(toggle, sequence=1, key=invalid), 400)
             await send(dict(toggle, dir='a'), 409)
             await send(dict(toggle, dir='same'), 409)
             await send(dict(toggle, dir='../b'), 409)
