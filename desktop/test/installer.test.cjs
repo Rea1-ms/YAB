@@ -7,7 +7,7 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
-const { checkCancel, dialogPixels, runPreview } = require('./native-preview.cjs');
+const { checkCancel, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
   'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
@@ -646,6 +646,9 @@ Function checkRendering
   ; owned by MUI, while the plugin replaces and releases only its own images.
   System::Call 'kernel32::GetCurrentProcess() p.r0'
   System::Call 'user32::GetGuiResources(p r0, i 0) i.R9'
+  IntCmp $R9 0 0 0 +3
+    SetErrorLevel 19
+    Quit
   ${[...sizes, ...sizes.slice().reverse()].map(([nextWidth, nextHeight]) => String.raw`
   System::Call 'user32::SetWindowPos(p R7, p 0, i 0, i 0, i ${nextWidth}, i ${nextHeight}, i 0x16)'
   SendMessage $R7 @{STM_GETIMAGE} @{IMAGE_BITMAP} 0 $0
@@ -655,6 +658,9 @@ Function checkRendering
 `).join('')}
   System::Call 'kernel32::GetCurrentProcess() p.r0'
   System::Call 'user32::GetGuiResources(p r0, i 0) i.r0'
+  IntCmp $0 0 0 0 +3
+    SetErrorLevel 19
+    Quit
   IntOp $0 $0 - $R9
   FileWriteUTF16LE $R5 "gdi-growth=$0$\r$\n"
   System::Call 'gdi32::GetObjectW(p R8, i 24, p R6) i.r0'
@@ -832,6 +838,7 @@ test('license paragraphs, branding and elevated resume use the real page callbac
   const source = path.join(scratch, 'license-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -905,7 +912,7 @@ Function inspectLicense
   System::Call 'user32::GetWindowTextW(p $mui.LicensePage.LicenseText, w.r1, i @{NSIS_MAX_STRLEN})'
   FileWriteUTF16LE $report "content=$1$\r$\n"
   SendMessage $mui.LicensePage.LicenseText @{EM_SETSEL} 0 0
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function afterLicense
   FileWriteUTF16LE $report "after-license$\r$\n"
@@ -940,6 +947,7 @@ test('welcome and license pages survive Back navigation after elevated resume', 
   const source = path.join(scratch, 'navigation-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -980,16 +988,16 @@ Function .onInit
 FunctionEnd
 Function inspectWelcome
   FileWrite $report "welcome$\r$\n"
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function inspectLicense
   FileWrite $report "license$\r$\n"
   @{if} $testBack == "1"
   @{andIf} $testBackToWelcome != "1"
     StrCpy $testBackToWelcome "1"
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
   @{else}
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function afterLicense
@@ -1002,7 +1010,7 @@ Function afterLicense
   StrCpy $testBack "1"
   nsDialogs::Create 1018
   Pop $0
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+  !insertmacro previewNavigate 3
   nsDialogs::Show
 FunctionEnd
 Section
@@ -1030,6 +1038,7 @@ test('installation status remains visible and updates when the builder suppresse
   const source = path.join(scratch, 'status-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -1120,7 +1129,7 @@ Function testProgress
   Call .onInstSuccess
   !insertmacro recordProgress
   FileClose $4
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
   nsDialogs::Show
 FunctionEnd
 Section
@@ -1319,6 +1328,7 @@ test('the packaged extraction template keeps builder retries and drives the real
   const executable = path.join(scratch, 'extraction.exe');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -1612,8 +1622,8 @@ Function un.inspectWelcome
   FileWriteUTF16LE $R8 "$1$\r$\n"
   FileClose $R8
   ; Continue through the welcome and data pages to the real uninstall section.
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
+  !insertmacro previewNavigate 1
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"
@@ -1901,14 +1911,7 @@ SectionEnd
     assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.\n' + report);
     const themed = palette.theme === 0 && !palette.contrast;
     for (let step = 1; step <= 5; step++) {
-      const { body, footer, button } = dialogPixels(report, `-${step}`);
-      assert.match(report, new RegExp(`themed-${step}=${Number(themed)}\\r?\\n`), palette.name + '\n' + report);
-      if (themed) {
-        assert.equal(body, 0x202020);
-        assert.equal(footer, 0x202020);
-        const buttonColor = step === 2 || step === 4 ? 0x333333 : 0xFFCD60;
-        assert.equal(button, buttonColor);
-      }
+      checkWarning(report, step, themed);
     }
     for (const [index, expected] of [4, 2, 1, 2, 1].entries()) {
       assert.match(report, new RegExp(`result-${index + 1}=${expected}\\r?\\n`));
@@ -2030,10 +2033,11 @@ SectionEnd
     for (const [index, sample] of samples.entries()) {
       assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, `${name}: ${sample.Prompt}`);
       assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, `${name}: ${sample.Prompt} ${JSON.stringify(sample)}`);
-      assert.notEqual(sample.Body, -1);
+      validFrame([sample.Body, sample.Footer, sample.Button]);
       assert.notEqual(sample.Footer, -1);
       assert.notEqual(sample.Button, -1);
       if (index > 0) {
+        validFrame([...sample.HeaderBackgrounds, sample.StatusCanvas, sample.StatusBackground]);
         assert.notEqual(sample.StatusBackground, -1, `${name}: progress label exists`);
         assert.equal(sample.StatusBackground, sample.StatusCanvas, `${name}: progress label matches its page`);
         assert.deepEqual(sample.HeaderBackgrounds, Array(3).fill(sample.StatusCanvas),
@@ -2109,6 +2113,7 @@ SectionEnd
     assert.equal(samples.length, 2);
     for (const sample of samples) {
       assert.equal(sample.Themed, false, 'Common dialogs must not be subclassed as message boxes.');
+      validFrame([sample.Body, sample.Footer]);
       for (const color of [sample.Body, sample.Footer]) {
         assert.notEqual(color, -1);
         const channels = [color & 255, (color >> 8) & 255, (color >> 16) & 255];
@@ -2135,6 +2140,7 @@ test('real install-mode navigation clears elevation shields and paints the icon 
   const source = path.join(scratch, 'shield-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -2218,15 +2224,15 @@ Function inspectWelcomeShield
   @{if} $testStep == 1
     StrCpy $testStep 2
   @{endif}
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function inspectLicenseShield
   Call readShield
   FileWrite $report "license=$1$\r$\n"
   @{if} $testStep == 1
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
   @{else}
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function inspectModeShield
@@ -2273,7 +2279,7 @@ Function driveModeShield
 `).join('')}
   Call captureNextButton
   StrCpy $testStep 1
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+  !insertmacro previewNavigate 3
 FunctionEnd
 Function captureNextButton
   GetDlgItem $0 $HWNDPARENT 1
@@ -2647,6 +2653,7 @@ async function checkDpiPreview(t, executable) {
           const baseline = rows[count + index % count][key];
           assert.deepEqual(rows[index][key], baseline, `Repeated monitor visits retain ${page} ${key}.`);
         }
+        assert.ok(rows[index].GdiObjects > 0 && rows[count + index % count].GdiObjects > 0);
         assert.ok(rows[index].GdiObjects <= rows[count + index % count].GdiObjects + 2,
           'Repeated monitor moves must release replaced font resources.');
       }
@@ -2678,6 +2685,7 @@ test('the real builder finish page defaults to opening YAB and honors unchecking
   const source = path.join(scratch, 'finish-preview.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -2746,7 +2754,7 @@ Function clickFinish
   FileSeek $R8 0 END
   FileWriteUTF16LE $R8 "label=$1|default=$0|after=$2$\r$\n"
   FileClose $R8
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function .onGUIEnd
   FileOpen $R8 "$EXEDIR\finish.txt" a

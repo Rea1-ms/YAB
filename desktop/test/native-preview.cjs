@@ -15,7 +15,29 @@ function dialogPixels(report, suffix = '') {
     assert.ok(pixels[key] >= 0 && pixels[key] <= 0xffffff,
       'Invalid rendered pixel ' + lines[0] + '\n' + report);
   }
+  validFrame(Object.values(pixels));
   return pixels;
+}
+
+function validFrame(colors) {
+  assert.ok(colors.every(value => Number.isInteger(value) && value >= 0 && value <= 0xffffff)
+    && colors.some(value => value !== 0), 'Invalid or blank frame: ' + colors);
+}
+
+function checkWarning(report, step, themed) {
+  const { body, footer, button } = dialogPixels(report, '-' + step);
+  const controls = report.split(/\r?\n/).filter(line => line.startsWith('control-' + step + '='));
+  assert.equal(controls.length, 1, report);
+  const match = /^control-\d+=(\d+),([01])$/.exec(controls[0]);
+  assert.ok(match, report);
+  const id = Number(match[1]);
+  assert.equal(id, [4, 2, 1, 2, 2][step - 1], report);
+  assert.match(report, new RegExp('^themed-' + step + '=' + Number(themed) + '$', 'm'), report);
+  if (themed) {
+    assert.equal(body, 0x202020);
+    assert.equal(footer, 0x202020);
+    assert.equal(button, id === 1 || match[2] === '1' ? 0xffcd60 : 0x333333, report);
+  }
 }
 
 function checkCancel(report, theme, status) {
@@ -54,4 +76,4 @@ async function runPreview(executable, args, probe) {
   }
 }
 
-module.exports = { dialogPixels, checkCancel, runPreview };
+module.exports = { validFrame, checkWarning, dialogPixels, checkCancel, runPreview };

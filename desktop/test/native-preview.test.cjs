@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkCancel, dialogPixels, runPreview } = require('./native-preview.cjs');
+const { checkCancel, checkWarning, validFrame, dialogPixels, runPreview } = require('./native-preview.cjs');
 
 const dark = [
   'themed=1', 'prompt=你确实要退出 YAB cancel test 安装程序吗？',
@@ -49,4 +49,37 @@ test('failed probes reap their own preview immediately and preserve the error', 
   await runPreview(process.execPath, ['-e', 'process.exit(0)'], () => {});
   await assert.rejects(runPreview(process.execPath, ['-e', 'process.exit(17)'], () => {}), { code: 'ERR_ASSERTION' });
   await assert.rejects(runPreview(process.execPath + '.missing', [], () => assert.fail()), { code: 'ENOENT' });
+});
+
+test('rejects missing, negative and blank captures while allowing a black pixel', () => {
+  const report = 'prompt=你确实要退出 YAB cancel test 安装程序吗？\nresumed=1\npage=Keep this page\nclose-prompt=1\nexit=1\nthemed=0\n';
+  const light = report + 'body=0\nfooter=15500000\nbutton=16777215';
+  checkCancel(light, 1, 1);
+  checkCancel(report.replace('themed=0', 'themed=1') +
+    'body=2105376\nfooter=2105376\nbutton=' + 0xffcd60, 0, 1);
+  for (const sample of ['', 'body=0\nfooter=0\nbutton=0', 'body=-1\nfooter=0\nbutton=1']) {
+    assert.throws(() => checkCancel(report + sample, 1, 1));
+  }
+  assert.throws(() => checkCancel(light, 1, 0));
+  assert.throws(() => validFrame([0, 0]));
+  assert.throws(() => validFrame([0, -1]));
+  validFrame([0, 1]);
+});
+
+test('checks the actual warning control and default style in every palette', () => {
+  for (const palette of ['dark', 'light', 'contrast']) {
+    for (const [i, id] of [4, 2, 1, 2, 2].entries()) {
+      for (const style of [0, 1]) {
+        const n = i + 1;
+        const dark = palette === 'dark';
+        const color = id === 1 || style === 1 ? 0xffcd60 : 0x333333;
+        const report = ['control-' + n + '=' + id + ',' + style, 'themed-' + n + '=' + Number(dark),
+          'body-' + n + '=' + (dark ? 0x202020 : 0xffffff), 'footer-' + n + '=' + (dark ? 0x202020 : 0xffffff),
+          'button-' + n + '=' + color].join('\n');
+        checkWarning(report, n, dark);
+        assert.throws(() => checkWarning(report.replace('=' + id + ',', '=9,'), n, dark));
+        if (dark) assert.throws(() => checkWarning(report.replace('=' + color, '=1'), n, dark));
+      }
+    }
+  }
 });

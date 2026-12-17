@@ -57,17 +57,26 @@ Var samplePosted
   StrCpy $sampleButton -1
   !insertmacro previewPixels r0 5 5 $sampleBody $sampleFooter
   !insertmacro previewPixels r1 8 7 $sampleButton ""
-  ${if} $sampleBody == -1
+  IntOp $3 $sampleBody | $sampleFooter
+  IntOp $3 $3 | $sampleButton
+  ${if} $3 == 0
+  ${orIf} $sampleBody == -1
   ${orIf} $sampleFooter == -1
   ${orIf} $sampleButton == -1
     FileWriteUTF16LE $report "invalid${SUFFIX}=$sampleBody,$sampleFooter,$sampleButton$\r$\n"
     ${if} $sampleAttempts < 10
       Return
     ${endif}
-    ; Complete the original real button path, then fail with the signed values.
+    FileClose $report
+    SetErrorLevel 19
+    Quit
   ${endif}
   System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r3'
   StrCpy $sampleTheme $3
+  System::Call 'user32::GetDlgCtrlID(p r1) i.r4'
+  System::Call 'user32::GetWindowLongW(p r1, i -16) i.r5'
+  IntOp $5 $5 & 15
+  FileWriteUTF16LE $report "control${SUFFIX}=$4,$5$\r$\n"
   FileWriteUTF16LE $report "themed${SUFFIX}=$sampleTheme$\r$\nbody${SUFFIX}=$sampleBody$\r$\nfooter${SUFFIX}=$sampleFooter$\r$\nbutton${SUFFIX}=$sampleButton$\r$\n"
 !macroend
 

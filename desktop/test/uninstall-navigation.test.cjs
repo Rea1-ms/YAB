@@ -26,6 +26,7 @@ test('uninstall confirms the data choice after scope selection and preserves it 
   const languages = ['English', 'SimpChinese', 'TradChinese'];
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define BUILD_UNINSTALLER
@@ -136,7 +137,7 @@ Function un.onInit
 FunctionEnd
 Function un.inspectWelcome
   FileWriteUTF16LE $report "welcome$\r$\n"
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function un.inspectScope
   @{NSD_CreateTimer} un.driveScope 50
@@ -150,10 +151,10 @@ Function un.driveScope
     SendMessage $MultiUser.InstallModePage.AllUsers @{BM_CLICK} 0 0
     @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
     FileWriteUTF16LE $report "click-all=$0,$installMode$\r$\n"
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
     Return
   @{endif}
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function un.inspectData
   @{NSD_CreateTimer} un.driveData 50
@@ -178,7 +179,7 @@ Function un.driveData
     SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
     @{NSD_GetState} $yabKeepAppDataCheckbox $0
     FileWriteUTF16LE $report "click-keep=$0,$yabKeepAppData$\r$\n"
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
   @{else}
     ReadEnvStr $0 "YAB_PREVIEW_RECHECK"
     @{if} $0 == "click"
@@ -189,13 +190,13 @@ Function un.driveData
     @{endif}
     @{NSD_GetState} $yabKeepAppDataCheckbox $0
     FileWriteUTF16LE $report "final=$0,$yabKeepAppData$\r$\n"
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function un.inspectFinish
   FileWriteUTF16LE $report "finish$\r$\n"
   FileClose $report
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"

@@ -1,4 +1,5 @@
 Unicode true
+!include "${__FILEDIR__}\preview-navigation.nsh"
 ; The routing preview omits the production welcome, license and finish pages.
 !pragma warning disable 6001
 !include MUI2.nsh
@@ -176,10 +177,10 @@ Function drivePage
         ${NSD_SetText} $yabDirectoryInput "C:unfinished/"
         ${Break}
       ${Case} back
-        System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 3, p 0)'
+        !insertmacro previewNavigate 3
         Return
       ${Case} next
-        System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 1, p 0)'
+        !insertmacro previewNavigate 1
         Return
       ${Default}
         FileWriteUTF16LE $report "unexpected page at step $step$\r$\n"

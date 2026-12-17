@@ -49,6 +49,14 @@ public static class YabDialogProbe {
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint flags);
     [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     struct Rect { public int Left, Top, Right, Bottom; }
+    public static bool ValidFrame(params int[] colors) {
+        bool painted = false;
+        foreach (int color in colors) {
+            if (color < 0 || color > 0xffffff) return false;
+            painted |= color != 0;
+        }
+        return painted;
+    }
     static int[] RenderedPixels(IntPtr window, params int[] points) {
         var pixels = new int[points.Length / 2];
         Array.Fill(pixels, -1);
@@ -65,6 +73,12 @@ public static class YabDialogProbe {
             original = SelectObject(dc, bitmap);
             if (original == IntPtr.Zero || !PrintWindow(window, dc, 3)) return pixels;
             for (int i = 0; i < pixels.Length; i++) pixels[i] = GetPixel(dc, points[2 * i], points[2 * i + 1]);
+            // A successful PrintWindow can still yield a blank bitmap. A
+            // black point is legal if other pixels show a rendered surface.
+            if (Array.TrueForAll(pixels, color => color == 0)
+                && !ValidFrame(GetPixel(dc, rect.Right / 2, rect.Bottom / 2),
+                    GetPixel(dc, rect.Right / 4, rect.Bottom / 4),
+                    GetPixel(dc, rect.Right - 1, rect.Bottom - 1))) Array.Fill(pixels, -1);
             return pixels;
         } finally {
             if (original != IntPtr.Zero) SelectObject(dc, original);
@@ -81,6 +95,7 @@ public static class YabDialogProbe {
         int process = preview.Id;
         var samples = new List<YabPopupSample>();
         var handled = new HashSet<string>();
+        var attempts = new Dictionary<string, int>();
         var watch = Stopwatch.StartNew();
         var visible = new List<string>();
         while (watch.ElapsedMilliseconds < 25000) {
@@ -112,6 +127,13 @@ public static class YabDialogProbe {
                     return true;
                 }, IntPtr.Zero);
                 if (button == IntPtr.Zero) return true;
+                int count;
+                attempts.TryGetValue(prompt, out count);
+                if (count >= 10) {
+                    failure = new InvalidOperationException("Invalid or blank preview after 10 attempts: " + prompt);
+                    return false;
+                }
+                attempts[prompt] = count + 1;
                 bool initiallyThemed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero;
                 bool redrawn = RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x185);
                 Thread.Sleep(160);
@@ -120,9 +142,9 @@ public static class YabDialogProbe {
                 // surface, which can be clipped by another concurrent preview.
                 int[] rendered = RenderedPixels(window, 5, 5, 5, rect.Bottom - 5);
                 int body = rendered[0], footer = rendered[1];
-                if (body == -1 || footer == -1) return true;
+                if (kind != "message" && !ValidFrame(body, footer)) return true;
                 int buttonColor = kind == "message" ? RenderedPixels(button, 8, 7)[0] : -1;
-                if (kind == "message" && buttonColor == -1) return true;
+                if (kind == "message" && !ValidFrame(body, footer, buttonColor)) return true;
                 int status = -1, canvas = -1;
                 int[] headers = new int[] { -1, -1, -1 };
                 EnumWindows((wizard, ignored) => {
@@ -146,6 +168,8 @@ public static class YabDialogProbe {
                     }, IntPtr.Zero);
                     return true;
                 }, IntPtr.Zero);
+                if (kind == "message" && !prompt.Contains(":init:")
+                    && !ValidFrame(headers[0], headers[1], headers[2], status, canvas)) return true;
                 var sample = new YabPopupSample { Prompt = prompt, Thread = thread,
                     InitiallyThemed = initiallyThemed, Redrawn = redrawn,
                     Themed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero,

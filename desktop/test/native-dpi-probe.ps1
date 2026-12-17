@@ -83,7 +83,12 @@ public static class YabDpiProbe {
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr value);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern int GetObjectW(IntPtr value, int size, out LogFont font);
-    [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint flags);
+    [DllImport("user32.dll", SetLastError=true)] static extern uint GetGuiResources(IntPtr process, uint flags);
+    public static uint CheckedCount(uint count, int error) {
+        if (count != 0) return count;
+        if (error != 0) throw new System.ComponentModel.Win32Exception(error, "GetGuiResources failed");
+        throw new InvalidOperationException("No GDI objects in a live preview");
+    }
     [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateFontIndirectW(ref LogFont font);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int DrawTextW(IntPtr dc, string text, int count, ref Rect rect, uint flags);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, byte[] info, uint usage, out IntPtr bits, IntPtr section, uint offset);
@@ -189,7 +194,7 @@ public static class YabDpiProbe {
             Sidebar = Bounds(sidebar, window), Status = Bounds(status, window), OriginalStatus = Bounds(originalStatus, window),
             Progress = Bounds(progress, window), OriginalProgress = Bounds(originalProgress, window),
             Percent = progress == IntPtr.Zero ? -1 : SendMessage(progress, 0x408, IntPtr.Zero, IntPtr.Zero).ToInt32(),
-            Fonts = fonts, GdiObjects = GetGuiResources(preview.Handle, 0)
+            Fonts = fonts, GdiObjects = CheckedCount(GetGuiResources(preview.Handle, 0), Marshal.GetLastWin32Error())
         };
     }
     static void CheckOwner(Process preview, IntPtr window) {
