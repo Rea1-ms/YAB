@@ -264,10 +264,13 @@ async function main() {
   assert.ok(upstream.endsWith('/commit/' + revision));
   assert.ok((await run('document.querySelector(".upstream a").innerText')).includes(revision.slice(0, 8)));
   window.destroy();
-  window = new BrowserWindow({ width: 900, height: 900, show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true,
-      backgroundThrottling: false, preload: path.join(root, 'desktop/preload.js') } });
-  window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
+  function createDesktopWindow() {
+    window = new BrowserWindow({ width: 900, height: 900, show: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
+        offscreen: true, backgroundThrottling: false, preload: path.join(root, 'desktop/preload.js') } });
+    window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
+  }
+  createDesktopWindow();
   const { ipcMain } = require('electron');
   require('../window-mode.cjs').attachWindowSettings(ipcMain, {
     mode: { closeAction: '仅关闭窗口' }, filename: path.join(scratch, 'desktop-settings.json'),
@@ -276,18 +279,34 @@ async function main() {
   ipcMain.handle('yab-backend:get', () => ({ revision: 0, generation: 0, recovering: false, logs: [] }));
   ipcMain.handle('yab-update:get', () => ({ enabled: false, phase: 'idle' }));
   const keys = new Map();
+  let signal, release, timedOut;
+  let expectedTimeout = false, failures = 0;
+  const accepted = new Promise(resolve => { signal = resolve; });
+  const acknowledgement = new Promise(resolve => { release = resolve; });
   const control = require('../hotkeys.cjs').attachHotkeys({
     ipcMain, filename: path.join(scratch, 'hotkeys.json'), getWindow: () => window, pageUrl: () => url,
     registry: {
       register(key, fn) { if (keys.has(key)) return false; keys.set(key, fn); return true; },
       unregister(key) { keys.delete(key); }
     },
-    ready: () => true, failed: () => errors.push('shortcut failed'),
+    ready: () => true, failed: () => {
+      if (expectedTimeout) failures++;
+      else errors.push('shortcut failed');
+    },
     request: async body => {
+      if (expectedTimeout && body.action === 'toggle') {
+        timedOut = body;
+        throw new Error('timeout');
+      }
       const res = await fetch(url + '/api/desktop-shortcuts', { method: 'POST',
         headers: { 'X-Yab-Desktop-Token': 'fixture-only' }, body: JSON.stringify(body) });
       assert.equal(res.status, 200);
-      return res.json();
+      const result = await res.json();
+      if (body.action === 'toggle' && body.sequence === 1) {
+        signal();
+        await acknowledgement;
+      }
+      return result;
     }
   });
   await window.loadURL(url + '/#/account/settings');
@@ -320,21 +339,90 @@ async function main() {
   await run('document.querySelector(".shortcut-settings button:not(.primary)").click()');
   await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
   assert.deepEqual([...keys.keys()], ['Ctrl+F7']);
-  window.destroy();
-  const state = async () => (await fetch(url + '/fixture-state')).json();
-  await keys.get('Ctrl+F7')();
-  const started = await state();
+  const trace = async () => (await fetch(url + '/fixture-trace')).json();
+  const old = keys.get('Ctrl+F7');
+  const pending = old();
+  await accepted;
+  const started = (await trace()).states.account;
   assert.equal(started.running, true);
+  await run('location.hash = "#/account/settings"');
+  await waitFor('document.querySelector(".shortcut-settings input")?.value === "Ctrl+F7"');
+  await bind('Alt+F8');
+  await run('location.hash = "#/default_config/settings"');
+  await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
+  await bind('Ctrl+F7');
+  const current = keys.get('Ctrl+F7');
+  // Cross the repeat threshold while the original acknowledgement is withheld.
   await sleep(1350);
-  await keys.get('Ctrl+F7')();
-  for (let n = 0; n < 100 && (await state()).running; n++) await sleep(20);
-  const stopped = await state();
-  assert.equal(stopped.exit_code, 130);
-  assert.equal(stopped.run_id, started.run_id);
+  for (let i = 0; i < 12; i++) {
+    await run(i % 2 ? 'location.hash = "#/default_config/settings"' : 'location.hash = "#/account/home"');
+    await Promise.all([old(), current(), keys.get('Alt+F8')()]);
+  }
+  window.destroy();
+  createDesktopWindow();
+  await window.loadURL(url + '/#/default_config/settings');
+  await waitFor('document.querySelector(".shortcut-settings input")?.value === "Ctrl+F7"');
+  await Promise.all([old(), current()]);
+  const during = await trace();
+  assert.deepEqual(during.starts, [{ dir: 'account', mode: 'scheduler', run_id: started.run_id }]);
+  assert.equal(during.states.account.running, true);
+  assert.equal(during.states.default_config.running, false);
+  assert.equal(during.peak, 1);
+  release();
+  await pending;
+  await Promise.all([old(), current()]);
+  assert.equal((await trace()).starts.length, 1);
+  window.destroy();
+  async function waitStopped(dir, runId) {
+    for (let n = 0; n < 100; n++) {
+      const state = (await trace()).states[dir];
+      if (!state.running) {
+        assert.equal(state.exit_code, 130);
+        assert.equal(state.run_id, runId);
+        return state;
+      }
+      await sleep(20);
+    }
+    throw new Error('Stop timed out');
+  }
+  await sleep(1350);
+  await keys.get('Alt+F8')();
+  const stopped = await waitStopped('account', started.run_id);
+  await old();
+  await current();
+  const second = await trace();
+  assert.deepEqual(second.starts.map(row => row.dir), ['account', 'default_config']);
+  assert.equal(second.states.default_config.running, true);
+  assert.equal(second.states.default_config.mode, 'scheduler');
+  assert.notEqual(second.states.default_config.run_id, started.run_id);
+  assert.equal(second.peak, 1);
+  await sleep(1350);
+  await current();
+  await waitStopped('default_config', second.states.default_config.run_id);
+  // Simulate a packet arriving after the client saw a timeout, including the
+  // real authenticated settlement request and a subsequent valid press.
+  expectedTimeout = true;
+  await keys.get('Alt+F8')();
+  expectedTimeout = false;
+  assert.equal(failures, 1);
+  const late = await fetch(url + '/api/desktop-shortcuts', { method: 'POST',
+    headers: { 'X-Yab-Desktop-Token': 'fixture-only' }, body: JSON.stringify(timedOut) });
+  assert.equal(late.status, 409);
+  assert.equal((await trace()).starts.length, 2);
+  await sleep(1350);
+  await keys.get('Alt+F8')();
+  const recovered = await trace();
+  assert.deepEqual(recovered.starts.map(row => row.dir), ['account', 'default_config', 'account']);
+  assert.equal(recovered.peak, 1);
+  await sleep(1350);
+  await keys.get('Alt+F8')();
+  await waitStopped('account', recovered.states.account.run_id);
   control.close();
   assert.equal(keys.size, 0);
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ measurements, mockDeliveries: 2,
+    handoff: { during: during.starts, starts: second.starts, peak: second.peak,
+      afterTimeout: recovered.starts, lateStatus: late.status, finalPeak: recovered.peak },
     upstream, filteredExport: true, browserFallback: true, mockHotkey: true, exitCode: stopped.exit_code }, null, 2));
   console.log('PUSH_SETTINGS_OK ' + JSON.stringify(measurements));
 }

@@ -83,7 +83,17 @@ def main():
                         self.done.wait(20)
 
             service.ocr_ready = True
-            service._create_thread = lambda _: FakeTask()
+            launches = []
+            peak = 0
+
+            def create(profile):
+                nonlocal peak
+                state = service.get_state(profile)
+                launches.append({'dir': profile, 'mode': state['mode'], 'run_id': state['run_id']})
+                peak = max(peak, sum(s['running'] for s in service.states.values()))
+                return FakeTask()
+
+            service._create_thread = create
             service.hub.log('account', 1, 'needle ignored')
             service.hub.log('account', 2, 'NEEDLE first password=ISOLATED_MARK')
             service.hub.log('account', 2, 'other')
@@ -115,6 +125,13 @@ def main():
                 return JSONResponse(service.get_state('account'))
 
             app.routes.insert(0, Route('/fixture-state', snapshot))
+
+            async def trace(request):
+                with service._control_lock:
+                    states = {d: service.get_state(d) for d in ('account', 'default_config')}
+                    return JSONResponse({'starts': launches, 'peak': peak, 'states': states})
+
+            app.routes.insert(0, Route('/fixture-trace', trace))
 
         with patch.object(BaasService, 'init_ocr', seed):
             app.routes.append(Mount('/', SPAStaticFiles(directory=os.environ['YAB_PUSH_TEST_FRONTEND'], html=True)))
