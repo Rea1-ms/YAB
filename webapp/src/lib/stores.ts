@@ -156,7 +156,7 @@ export function setActiveDir(dir: string | null): void {
   }
 }
 
-type Change = { method: string; values: ConfigArgs };
+type Change = { method: string; values: ConfigArgs; inputs: [string, number][] };
 type Conflict = { latest: ConfigArgs; mine: ConfigArgs; changed: ConfigArgs };
 const editors = new Map<string, ProfileEditor>();
 
@@ -168,7 +168,7 @@ class ProfileEditor {
   private latest?: ConfigArgs;
   private changes: Change[] = [];
   private busy = false;
-  private dirty = false;
+  private drafts = new Map<string, number>();
   private discarding = false;
   private input = 0;
   private queue = Promise.resolve(true);
@@ -179,14 +179,13 @@ class ProfileEditor {
     private args: DirStores['args'],
   ) {}
 
-  mark() {
-    this.dirty = true;
-    this.input++;
+  mark(key = '') {
+    this.drafts.set(key, ++this.input);
   }
 
   receive(snapshot: ConfigArgs) {
     if (this.ignored.has(String(snapshot._revision))) return;
-    if (this.base && (this.busy || this.dirty || this.changes.length)) {
+    if (this.base && (this.busy || this.drafts.size || this.changes.length)) {
       if (snapshot._revision !== this.base._revision) this.latest = snapshot;
       if (!this.busy) this.publish();
       return;
@@ -225,20 +224,17 @@ class ProfileEditor {
       toast('error', tNow()('未取得配置版本，请重新加载后保存'));
       return Promise.resolve(false);
     }
-    const change = { method, values };
+    // Only the form request for this edit may clear it. A separate dialog can write the same key.
+    const inputs = rename ? [] : [...this.drafts].filter(([key]) => !key || key in values);
+    const change = { method, values, inputs };
     // A corrected draft supersedes the failed or queued edit to the same fields.
     this.changes = this.changes.filter((c) => !Object.keys(c.values).every((k) => k in values));
     this.changes.push(change);
     this.publish();
-    const input = this.input;
-    return (this.queue = this.queue.then(() => this.send(change, input, rename?.revision)));
+    return (this.queue = this.queue.then(() => this.send(change, rename?.revision)));
   }
 
-  private async send(
-    change: Change,
-    input: number,
-    revision = this.base?._revision,
-  ): Promise<boolean> {
+  private async send(change: Change, revision = this.base?._revision): Promise<boolean> {
     if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
     const { method, values } = change;
     const key = Object.keys(values)[0];
@@ -255,8 +251,10 @@ class ProfileEditor {
       if (this.latest?.['_revision'] === written._revision) this.latest = undefined;
       this.base = written;
       this.changes = this.changes.filter((c) => c !== change);
-      if (input === this.input && !('name' in values)) this.dirty = false;
-      if (!this.dirty && !this.changes.length && this.latest) {
+      for (const [key, version] of change.inputs) {
+        if (this.drafts.get(key) === version) this.drafts.delete(key);
+      }
+      if (!this.drafts.size && !this.changes.length && this.latest) {
         this.base = this.latest;
         this.latest = undefined;
       }
@@ -276,7 +274,7 @@ class ProfileEditor {
     this.latest = undefined;
     if (!keep) {
       this.changes = [];
-      this.dirty = false;
+      this.drafts.clear();
       // Unmount flushes pending debounced controls. Discard also covers that flush.
       this.discarding = true;
       this.generation.update((n) => n + 1);
@@ -289,8 +287,8 @@ class ProfileEditor {
       const input = this.input;
       const pending = [...this.changes];
       this.queue = this.queue.then(async () => {
-        for (const change of pending) if (!(await this.send(change, input))) return false;
-        if (this.input === input && !this.latest && !this.changes.length) {
+        for (const change of pending) if (!(await this.send(change))) return false;
+        if (this.input === input && !this.drafts.size && !this.latest && !this.changes.length) {
           this.generation.update((n) => n + 1);
         }
         return true;

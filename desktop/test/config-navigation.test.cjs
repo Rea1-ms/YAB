@@ -777,8 +777,10 @@ async function checkNavigation() {
       }
       async function changeAddress(address) {
         await peer.webContents.executeJavaScript(input(address));
-        await peerWrite('set', params => params.key === 'adbIP' && params.value === address);
+        const reply = await peerWrite('set', params => params.key === 'adbIP' && params.value === address);
         assert.equal((await read('account')).adbIP, address);
+        assert.equal(reply.result.type, 'ack');
+        return reply;
       }
       async function expectAddress(address) {
         await until(`document.querySelector('#adbIP')?.value === '${address}'
@@ -861,6 +863,74 @@ async function checkNavigation() {
       assert.equal(await run('document.querySelector("#adbIP").value'), other);
       assert.equal((await read('account')).adbIP, '192.0.2.33');
       assert.equal((await read('second')).adbIP, other);
+
+      async function advancedName(name) {
+        await run("location.hash = '#/account/advanced'");
+        await until('!!document.querySelector(".adv-row")');
+        await run(`(() => {
+          const row = [...document.querySelectorAll('.adv-row')].find(r =>
+            r.querySelector('.k').firstChild.textContent.trim() === 'name');
+          const el = row.querySelector('input');
+          el.focus();
+          el.value = ${JSON.stringify(name)};
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.blur();
+        })()`);
+        const reply = await localWrite('set', p => p.key === 'name' && p.value === name);
+        assert.equal(reply.result.type, 'ack');
+        assert.equal((await read('account')).name, name);
+        return reply;
+      }
+
+      async function syncedAfterRename(name, address, revision) {
+        await run("location.hash = '#/account/settings'");
+        await until('!!document.querySelector("#adbIP:enabled")?.value');
+        const reply = await changeAddress(address);
+        assert.equal(reply.params.revision, revision);
+        assert.equal(reply.result.snapshot.name, name);
+        assert.equal(reply.result.snapshot.adbIP, address);
+        const displayed = `document.querySelector('#adbIP')?.value === '${address}'
+          && document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${name}（account）'
+          && !document.querySelector('aside[role=alert]')`;
+        await until(displayed);
+        assert.equal(await peer.webContents.executeJavaScript(displayed), true);
+        assert.equal((await read('account')).name, name);
+        return reply.result.snapshot._revision;
+      }
+
+      await selectProfile('account');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.33"');
+      const advanced = await advancedName('accepted');
+      const latest = await syncedAfterRename('accepted', '192.0.2.67', advanced.result.snapshot._revision);
+      await rename('confirmed');
+      await click('dialog[open] button[type=submit]');
+      const dialog = await localWrite('set', p => p.key === 'name' && p.value === 'confirmed');
+      assert.equal(dialog.params.revision, latest);
+      assert.equal(dialog.result.type, 'ack');
+      await until('!document.querySelector("dialog[open]")');
+      const afterDialog = await syncedAfterRename('confirmed', '192.0.2.68', dialog.result.snapshot._revision);
+
+      // An unrelated advanced draft must outlive either source of a name change.
+      await run("location.hash = '#/account/advanced'");
+      await until('!!document.querySelector(".adv-row textarea")');
+      await run(`(() => {
+        const el = document.querySelector('.adv-row textarea');
+        el.value = '["pending"]';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      const withDraft = await advancedName('with draft');
+      assert.equal(withDraft.params.revision, afterDialog);
+      await rename('dialog with draft');
+      await click('dialog[open] button[type=submit]');
+      await localWrite('set', p => p.key === 'name' && p.value === 'dialog with draft');
+      await until('!document.querySelector("dialog[open]")');
+      await changeAddress('192.0.2.69');
+      await until('!!document.querySelector("aside[role=alert]")');
+      assert.equal(await run('document.querySelector(".adv-row textarea").value'), '["pending"]');
+      await click('aside[role=alert] button:not(.primary)');
+      await run("location.hash = '#/account/settings'");
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.69"');
+      console.log('RENAME_SOURCES_OK');
     } finally {
       peer.destroy();
     }

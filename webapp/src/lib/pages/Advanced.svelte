@@ -88,7 +88,7 @@
 
     <div class="card adv-list">
       {#each entries as [k, v] (k)}
-        <div class="adv-row">
+        <div class="adv-row" data-config-key={k}>
           <div class="k mono">
             {k}
             <span class="type">{kindOf(v)}</span>

@@ -50,7 +50,7 @@
         ['text', 'number', 'password', 'email'].includes(el.type) &&
         !el.closest('.adv-tools'))
     )
-      active.mark();
+      active.mark(el.closest<HTMLElement>('[data-config-key]')?.dataset.configKey);
   }
   $effect(() => {
     if (!routeDir || scan.length === 0 || routeDir === lastDir) return;
