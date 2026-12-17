@@ -90,16 +90,30 @@ test('checks the actual warning control and default style in every palette', () 
         const n = i + 1;
         const dark = palette === 'dark';
         const color = id === 1 || style === 1 ? 0xffcd60 : 0x333333;
+        const canvas = dark ? 0x202020 : 0xffffff;
+        const capture = 'capture-' + n + '=1,' + [canvas, canvas, color, 9, id, 16 + style, Number(dark)].join(',');
         const report = ['control-' + n + '=' + id + ',' + style, 'themed-' + n + '=' + Number(dark),
+          capture,
           'body-' + n + '=' + (dark ? 0x202020 : 0xffffff), 'footer-' + n + '=' + (dark ? 0x202020 : 0xffffff),
           'sample-' + n + '=1,dialog=6,active=6,initial=' + Number(dark) + ',redraw=1',
           'witness-' + n + '=9', 'button-' + n + '=' + color].join('\n');
         checkWarning(report, n, dark);
-        const retry = report.replace('=1,dialog=', '=2,dialog=');
+        const retry = report.replace('=1,dialog=', '=2,dialog=').replace(capture, capture.replace('=1,', '=2,'));
         const first = 'sample-' + n + '=1,dialog=6,active=6,initial=' + Number(!dark) + ',redraw=1\n';
         assert.throws(() => checkWarning(first + retry, n, dark), /initial theme/);
         assert.throws(() => checkWarning(report.replace('redraw=1', 'redraw=0'), n, dark), /Redraw failed/);
         checkWarning(first.replace('active=6', 'active=0') + retry, n, dark);
+        const ready = first.replace('initial=' + Number(!dark), 'initial=' + Number(dark));
+        const mixed = pixels => ready + 'capture-' + n + '=1,' +
+          [...pixels, id, 16 + style, Number(dark)].join(',') + '\n' + retry;
+        checkWarning(mixed([canvas, canvas, -1, -1]), n, dark);
+        checkWarning(mixed([-1, -1, color, 9]), n, dark);
+        checkWarning(mixed([0, 0, color, 9]), n, dark);
+        assert.throws(() => checkWarning(ready + retry, n, dark), /Missing active/);
+        if (dark) {
+          assert.throws(() => checkWarning(mixed([0xffffff, 0xf0f0f0, -1, -1]), n, dark), /capture-/);
+          assert.throws(() => checkWarning(mixed([-1, -1, 1, 9]), n, dark), /capture-/);
+        }
         assert.throws(() => checkWarning(report.replace('=' + id + ',', '=9,'), n, dark));
         if (dark) assert.throws(() => checkWarning(report.replace('=' + color, '=1'), n, dark));
       }

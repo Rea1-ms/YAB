@@ -74,6 +74,10 @@ Var samplePosted
   IntOp $6 $sampleButton | $buttonWitness
   System::Call 'user32::GetDlgCtrlID(p r1) i.r4'
   System::Call 'user32::GetWindowLongW(p r1, i -16) i.r5'
+  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r7'
+  StrCpy $sampleTheme $7
+  ; One failed bitmap must not discard evidence from the other surface.
+  FileWriteUTF16LE $report "capture${SUFFIX}=$sampleAttempts,$sampleBody,$sampleFooter,$sampleButton,$buttonWitness,$4,$5,$sampleTheme$\r$\n"
   ${if} $3 == 0
   ${orIf} $6 == 0
   ${orIf} $buttonWitness == -1
@@ -90,8 +94,6 @@ Var samplePosted
     SetErrorLevel 19
     Quit
   ${endif}
-  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r3'
-  StrCpy $sampleTheme $3
   IntOp $5 $5 & 15
   FileWriteUTF16LE $report "control${SUFFIX}=$4,$5$\r$\n"
   FileWriteUTF16LE $report "themed${SUFFIX}=$sampleTheme$\r$\nbody${SUFFIX}=$sampleBody$\r$\nfooter${SUFFIX}=$sampleFooter$\r$\nbutton${SUFFIX}=$sampleButton$\r$\nwitness${SUFFIX}=$buttonWitness$\r$\n"

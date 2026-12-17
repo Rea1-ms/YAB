@@ -30,16 +30,17 @@ function checkActivation(report, suffix, themed) {
   const prefix = 'sample' + suffix + '=';
   const attempts = report.split(/\r?\n/).filter(line => line.startsWith(prefix));
   assert.ok(attempts.length > 0 && attempts.length <= 10, report);
-  let ready = false;
+  const active = [];
   for (const [i, line] of attempts.entries()) {
     const match = /^(\d+),dialog=(-?\d+),active=(-?\d+),initial=([01]),redraw=(-?\d+)$/.exec(line.slice(prefix.length));
     assert.ok(match && Number(match[1]) === i + 1 && match[2] !== '0', line);
-    ready = match[2] === match[3];
-    if (!ready) continue;
+    if (match[2] !== match[3]) continue;
+    active.push(i + 1);
     assert.equal(Number(match[4]), Number(themed), 'Unexpected initial theme: ' + line);
     assert.notEqual(Number(match[5]), 0, 'Redraw failed: ' + line);
   }
-  assert.ok(ready, 'No active dialog: ' + report);
+  assert.equal(active.at(-1), attempts.length, 'No active dialog: ' + report);
+  return active;
 }
 
 function checkThreadSample(sample, attempts, themed) {
@@ -64,14 +65,39 @@ function checkThreadSample(sample, attempts, themed) {
 }
 
 function checkWarning(report, step, themed) {
-  checkActivation(report, '-' + step, themed);
+  const active = checkActivation(report, '-' + step, themed);
+  const prefix = 'capture-' + step + '=';
+  const captures = report.split(/\r?\n/).filter(line => line.startsWith(prefix));
+  assert.equal(captures.length, active.length, 'Missing active warning capture: ' + report);
+  const expectedId = [4, 2, 1, 2, 2][step - 1];
+  for (const [index, line] of captures.entries()) {
+    const fields = line.slice(prefix.length).split(',');
+    assert.ok(fields.length === 8 && fields.every(v => /^-?\d+$/.test(v)), line);
+    const [attempt, body, footer, button, witness, id, style, theme] = fields.map(Number);
+    assert.equal(attempt, active[index], line);
+    assert.equal(theme, Number(themed), line);
+    const colors = [body, footer, button, witness];
+    assert.ok(colors.every(pixel => pixel >= -1 && pixel <= 0xffffff), line);
+    if (id > 0) assert.equal(id, expectedId, line);
+    if (!themed) continue;
+    // A blank surface may be retried. Never let an invalid button hide a
+    // painted white body, or an invalid body hide an incorrectly painted button.
+    if (body > 0 || footer > 0) {
+      if (body >= 0) assert.equal(body, 0x202020, line);
+      if (footer >= 0) assert.equal(footer, 0x202020, line);
+    }
+    if (button >= 0 && (button || witness > 0) && id > 0 && style !== 0) {
+      assert.ok([0, 1].includes(style & 15), line);
+      assert.equal(button, id === 1 || (style & 15) === 1 ? 0xffcd60 : 0x333333, line);
+    }
+  }
   const { body, footer, button } = dialogPixels(report, '-' + step);
   const controls = report.split(/\r?\n/).filter(line => line.startsWith('control-' + step + '='));
   assert.equal(controls.length, 1, report);
   const match = /^control-\d+=(\d+),([01])$/.exec(controls[0]);
   assert.ok(match, report);
   const id = Number(match[1]);
-  assert.equal(id, [4, 2, 1, 2, 2][step - 1], report);
+  assert.equal(id, expectedId, report);
   assert.match(report, new RegExp('^themed-' + step + '=' + Number(themed) + '$', 'm'), report);
   if (themed) {
     assert.equal(body, 0x202020);
