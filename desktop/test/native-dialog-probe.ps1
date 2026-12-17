@@ -1,4 +1,4 @@
-param([int]$PreviewProcessId, [string]$Executable, [string]$ReportPath, [string]$Kind = 'message')
+param([int]$PreviewProcessId, [string]$Executable, [string]$ReportPath, [string]$Kind = 'message', [int]$ExpectedTheme = -1)
 $ErrorActionPreference = 'Stop'
 # Inspect only the explicitly launched, isolated preview. Never search by the
 # product name or send input to another installer or a running application.
@@ -10,6 +10,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 public class YabPopupSample {
+    public int Attempt { get; set; }
+    public bool Ready { get; set; }
+    public int ButtonWitness { get; set; }
     public string Prompt { get; set; }
     public uint Thread { get; set; }
     public bool Themed { get; set; }
@@ -25,6 +28,7 @@ public class YabPopupSample {
     public int[] HeaderBackgrounds { get; set; }
 }
 public static class YabDialogProbe {
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     delegate bool EnumCallback(IntPtr window, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, EnumCallback callback, IntPtr state);
@@ -91,7 +95,16 @@ public static class YabDialogProbe {
         if (handled.Contains(prompt)) return true;
         return post() && handled.Add(prompt);
     }
-    public static List<YabPopupSample> Run(Process preview, string kind) {
+    public static bool CanPost(YabPopupSample sample, bool message, int id, int theme) {
+        if (!sample.Ready || !sample.Redrawn || !ValidFrame(sample.Body, sample.Footer)) return false;
+        if (!message) return true;
+        if (sample.InitiallyThemed != (theme == 1) || sample.Themed != (theme == 1)
+            || sample.ButtonId != id || sample.ButtonStyle < 0 || sample.ButtonStyle > 1
+            || !ValidFrame(sample.Button, sample.ButtonWitness)) return false;
+        return sample.Prompt.Contains(":init:") || ValidFrame(sample.HeaderBackgrounds[0],
+            sample.HeaderBackgrounds[1], sample.HeaderBackgrounds[2], sample.StatusBackground, sample.StatusCanvas);
+    }
+    public static List<YabPopupSample> Run(Process preview, string kind, int theme, List<YabPopupSample> history) {
         int process = preview.Id;
         var samples = new List<YabPopupSample>();
         var handled = new HashSet<string>();
@@ -134,6 +147,7 @@ public static class YabDialogProbe {
                     return false;
                 }
                 attempts[prompt] = count + 1;
+                bool ready = kind != "message" || IsWindowVisible(window);
                 bool initiallyThemed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero;
                 bool redrawn = RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x185);
                 Thread.Sleep(160);
@@ -142,9 +156,7 @@ public static class YabDialogProbe {
                 // surface, which can be clipped by another concurrent preview.
                 int[] rendered = RenderedPixels(window, 5, 5, 5, rect.Bottom - 5);
                 int body = rendered[0], footer = rendered[1];
-                if (kind != "message" && !ValidFrame(body, footer)) return true;
-                int buttonColor = kind == "message" ? RenderedPixels(button, 8, 7)[0] : -1;
-                if (kind == "message" && !ValidFrame(body, footer, buttonColor)) return true;
+                int[] colors = kind == "message" ? RenderedPixels(button, 8, 7, 5, 5) : new int[] { -1, -1 };
                 int status = -1, canvas = -1;
                 int[] headers = new int[] { -1, -1, -1 };
                 EnumWindows((wizard, ignored) => {
@@ -168,16 +180,22 @@ public static class YabDialogProbe {
                     }, IntPtr.Zero);
                     return true;
                 }, IntPtr.Zero);
-                if (kind == "message" && !prompt.Contains(":init:")
-                    && !ValidFrame(headers[0], headers[1], headers[2], status, canvas)) return true;
                 int buttonId = GetDlgCtrlID(button), style = GetWindowLong(button, -16);
-                if (kind == "message" && (buttonId != id || style == 0)) return true;
                 var sample = new YabPopupSample { Prompt = prompt, Thread = thread,
+                    Attempt = count + 1, Ready = ready, ButtonWitness = colors[1],
                     InitiallyThemed = initiallyThemed, Redrawn = redrawn,
                     Themed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero,
-                    Body = body, Footer = footer, Button = buttonColor, ButtonId = buttonId,
-                    ButtonStyle = style & 15,
+                    Body = body, Footer = footer, Button = colors[0], ButtonId = buttonId,
+                    ButtonStyle = style == 0 ? -1 : style & 15,
                     StatusBackground = status, StatusCanvas = canvas, HeaderBackgrounds = headers };
+                history.Add(sample);
+                if (!ready) return true;
+                if (!redrawn || (kind == "message" && (theme < 0 || initiallyThemed != (theme == 1)
+                    || sample.Themed != (theme == 1)))) {
+                    failure = new InvalidOperationException("Unexpected initial theme or redraw failure: " + prompt);
+                    return false;
+                }
+                if (!CanPost(sample, kind == "message", id, theme)) return true;
                 uint target;
                 if (preview.HasExited || GetWindowThreadProcessId(window, out target) != thread || target != process
                     || GetWindowThreadProcessId(button, out target) != thread || target != process) {
@@ -207,7 +225,12 @@ public static class YabDialogProbe {
 $preview = Get-Process -Id $PreviewProcessId
 try {
     if ($preview.Path -ne $Executable) { throw 'The preview process does not match the requested executable.' }
-    [YabDialogProbe]::Run($preview, $Kind) | ConvertTo-Json -Depth 3 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+    $history = [Collections.Generic.List[YabPopupSample]]::new()
+    try {
+        [YabDialogProbe]::Run($preview, $Kind, $ExpectedTheme, $history) | ConvertTo-Json -Depth 3 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+    } finally {
+        ConvertTo-Json -InputObject $history -Depth 4 | Set-Content -LiteralPath ($ReportPath + '.attempts.json') -Encoding utf8
+    }
 } finally {
     $preview.Dispose()
 }

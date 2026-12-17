@@ -7,9 +7,9 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
-const { checkCancel, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
+const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
-  '*.bmp', '*-pixels.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
+  '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
   'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
 ]);
 
@@ -1799,7 +1799,7 @@ Function inspectModal
     Return
   @{endif}
   @{if} $phase == 1
-    !insertmacro sampleModal ""
+    !insertmacro sampleModal "" ${Number(theme === 0)}
     GetDlgItem $3 $0 65535
     System::Call 'user32::GetWindowTextW(p r3, w.r4, i @{NSIS_MAX_STRLEN})'
     FileWriteUTF16LE $report "prompt=$4$\r$\n"
@@ -1944,7 +1944,7 @@ Function inspectWarning
   @{if} $1 P= 0
     Return
   @{endif}
-  !insertmacro sampleModal "-$step"
+  !insertmacro sampleModal "-$step" ${Number(palette.theme === 0 && !palette.contrast)}
   ; One real click per prompt, recorded only after a successful post.
   !insertmacro postPreview r1 @{BM_CLICK} 0 0
   StrCpy $samplePosted 1
@@ -2067,7 +2067,8 @@ SectionEnd
     const pixels = path.join(scratch, `${name}-pixels.json`);
     await runPreview(executable, uninstall ? [`_?=${scratch}`] : [], pid =>
       execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
-        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels]));
+        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels,
+        '-ExpectedTheme', String(Number(palette.theme === 0 && !palette.contrast))]));
     const report = await fs.readFile(path.join(scratch, `${name}.txt`), 'utf8');
     const uiThread = Number(report.match(/ui-thread=(\d+)/)?.[1]);
     const workerThread = Number(report.match(/worker-thread=(\d+)/)?.[1]);
@@ -2078,11 +2079,12 @@ SectionEnd
       assert.match(report, new RegExp(`worker-result-${index + 1}=${value}`));
     }
     const samples = JSON.parse((await fs.readFile(pixels, 'utf8')).replace(/^\uFEFF/, ''));
+    const attempts = JSON.parse((await fs.readFile(pixels + '.attempts.json', 'utf8')).replace(/^\uFEFF/, ''));
     assert.equal(samples.length, 6, name);
     for (const [index, sample] of samples.entries()) {
       assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, `${name}: ${sample.Prompt}`);
       assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, `${name}: ${sample.Prompt} ${JSON.stringify(sample)}`);
-      validFrame([sample.Body, sample.Footer, sample.Button]);
+      checkThreadSample(sample, attempts, palette.theme === 0 && !palette.contrast);
       assert.equal(sample.ButtonId, [2, 4, 2, 1, 2, 2][index], sample.Prompt);
       assert.ok([0, 1].includes(sample.ButtonStyle), sample.Prompt);
       if (index > 0) {

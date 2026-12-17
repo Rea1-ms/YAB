@@ -3,6 +3,7 @@
 Var sampleBody
 Var sampleFooter
 Var sampleButton
+Var buttonWitness
 Var sampleAttempts
 Var sampleTheme
 Var samplePosted
@@ -40,7 +41,7 @@ Var samplePosted
   ${endif}
 !macroend
 
-!macro sampleModal SUFFIX
+!macro sampleModal SUFFIX EXPECTED
   ${if} $samplePosted == 1
     Return
   ${endif}
@@ -49,25 +50,39 @@ Var samplePosted
   System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r4'
   System::Call 'user32::RedrawWindow(p r0, p 0, p 0, i 0x185) i.r5'
   FileWriteUTF16LE $report "sample${SUFFIX}=$sampleAttempts,dialog=$0,active=$3,initial=$4,redraw=$5$\r$\n"
-  ${if} $sampleAttempts == 1
-    Return
+  ${if} $3 P<> $0
+    ${if} $sampleAttempts < 10
+      Return
+    ${endif}
+    FileClose $report
+    SetErrorLevel 19
+    Quit
+  ${endif}
+  ${if} $5 == 0
+  ${orIf} $4 != ${EXPECTED}
+    FileClose $report
+    SetErrorLevel 20
+    Quit
   ${endif}
   StrCpy $sampleBody -1
   StrCpy $sampleFooter -1
   StrCpy $sampleButton -1
+  StrCpy $buttonWitness -1
   !insertmacro previewPixels r0 5 5 $sampleBody $sampleFooter
-  !insertmacro previewPixels r1 8 7 $sampleButton ""
+  !insertmacro previewPixels r1 8 7 $sampleButton $buttonWitness
   IntOp $3 $sampleBody | $sampleFooter
-  IntOp $3 $3 | $sampleButton
+  IntOp $6 $sampleButton | $buttonWitness
   System::Call 'user32::GetDlgCtrlID(p r1) i.r4'
   System::Call 'user32::GetWindowLongW(p r1, i -16) i.r5'
   ${if} $3 == 0
+  ${orIf} $6 == 0
+  ${orIf} $buttonWitness == -1
   ${orIf} $4 <= 0
   ${orIf} $5 == 0
   ${orIf} $sampleBody == -1
   ${orIf} $sampleFooter == -1
   ${orIf} $sampleButton == -1
-    FileWriteUTF16LE $report "invalid${SUFFIX}=$sampleBody,$sampleFooter,$sampleButton$\r$\n"
+    FileWriteUTF16LE $report "invalid${SUFFIX}=$sampleBody,$sampleFooter,$sampleButton,$buttonWitness$\r$\n"
     ${if} $sampleAttempts < 10
       Return
     ${endif}
@@ -79,7 +94,12 @@ Var samplePosted
   StrCpy $sampleTheme $3
   IntOp $5 $5 & 15
   FileWriteUTF16LE $report "control${SUFFIX}=$4,$5$\r$\n"
-  FileWriteUTF16LE $report "themed${SUFFIX}=$sampleTheme$\r$\nbody${SUFFIX}=$sampleBody$\r$\nfooter${SUFFIX}=$sampleFooter$\r$\nbutton${SUFFIX}=$sampleButton$\r$\n"
+  FileWriteUTF16LE $report "themed${SUFFIX}=$sampleTheme$\r$\nbody${SUFFIX}=$sampleBody$\r$\nfooter${SUFFIX}=$sampleFooter$\r$\nbutton${SUFFIX}=$sampleButton$\r$\nwitness${SUFFIX}=$buttonWitness$\r$\n"
+  ${if} $sampleTheme != ${EXPECTED}
+    FileClose $report
+    SetErrorLevel 20
+    Quit
+  ${endif}
 !macroend
 
 !macro postPreview HWND MESSAGE WP LP

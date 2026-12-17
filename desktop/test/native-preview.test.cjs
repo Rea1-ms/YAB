@@ -2,20 +2,20 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkCancel, checkWarning, validFrame, dialogPixels, runPreview } = require('./native-preview.cjs');
+const { checkThreadSample, checkCancel, checkWarning, validFrame, dialogPixels, runPreview } = require('./native-preview.cjs');
 
 const dark = [
-  'themed=1', 'prompt=你确实要退出 YAB cancel test 安装程序吗？',
+  'sample=1,dialog=3,active=3,initial=1,redraw=1', 'witness=10', 'themed=1', 'prompt=你确实要退出 YAB cancel test 安装程序吗？',
   'body=2105376', 'footer=2105376', 'button=16764256',
   'resumed=1', 'page=Keep this page', 'close-prompt=1', 'exit=1',
 ].join('\r\n');
-const light = dark.replace('themed=1', 'themed=0').replace('body=2105376', 'body=16777215')
+const light = dark.replace('initial=1', 'initial=0').replace('themed=1', 'themed=0').replace('body=2105376', 'body=16777215')
   .replace('footer=2105376', 'footer=15790320');
 
 test('native cancel checks real return values, navigation and both palettes', () => {
   assert.deepEqual(checkCancel(dark, 0, 1), { body: 0x202020, footer: 0x202020, button: 0xffcd60 });
   assert.equal(checkCancel(light, 1, 1).body, 0xffffff);
-  assert.throws(() => checkCancel(light, 0, 1), /themed/);
+  assert.throws(() => checkCancel(light, 0, 1), /initial theme/);
   assert.throws(() => checkCancel(dark, 0, 0), /user-cancel/);
   assert.throws(() => checkCancel(dark.replace('resumed=1', 'resumed=0'), 0, 1), /resumed/);
   assert.throws(() => checkCancel(dark.replace('exit=1', 'exit=0'), 0, 1), /exit/);
@@ -52,18 +52,35 @@ test('failed probes reap their own preview immediately and preserve the error', 
 });
 
 test('rejects missing, negative and blank captures while allowing a black pixel', () => {
-  const report = 'prompt=你确实要退出 YAB cancel test 安装程序吗？\nresumed=1\npage=Keep this page\nclose-prompt=1\nexit=1\nthemed=0\n';
+  const report = 'sample=1,dialog=3,active=3,initial=0,redraw=1\nwitness=12\nprompt=你确实要退出 YAB cancel test 安装程序吗？\nresumed=1\npage=Keep this page\nclose-prompt=1\nexit=1\nthemed=0\n';
   const light = report + 'body=0\nfooter=15500000\nbutton=16777215';
   checkCancel(light, 1, 1);
-  checkCancel(report.replace('themed=0', 'themed=1') +
+  checkCancel(report.replace('initial=0', 'initial=1').replace('themed=0', 'themed=1') +
     'body=2105376\nfooter=2105376\nbutton=' + 0xffcd60, 0, 1);
-  for (const sample of ['', 'body=0\nfooter=0\nbutton=0', 'body=-1\nfooter=0\nbutton=1']) {
+  for (const sample of ['', 'body=0\nfooter=0\nbutton=0', 'body=0\nfooter=0\nbutton=16764256', 'body=-1\nfooter=0\nbutton=1']) {
     assert.throws(() => checkCancel(report + sample, 1, 1));
   }
+  checkCancel(light.replace('button=16777215', 'button=0'), 1, 1);
+  assert.throws(() => checkCancel(light.replace('button=16777215', 'button=0').replace('witness=12', 'witness=0'), 1, 1));
   assert.throws(() => checkCancel(light, 1, 0));
   assert.throws(() => validFrame([0, 0]));
   assert.throws(() => validFrame([0, -1]));
   validFrame([0, 1]);
+});
+
+test('worker retries preserve the first ready theme and redraw, including invalid captures', () => {
+  const row = { Prompt: 'init', Attempt: 1, Ready: true, Thread: 21, InitiallyThemed: true, Redrawn: true,
+    Themed: true, Body: 0x202020, Footer: 0x202020, Button: 0, ButtonWitness: 1 };
+  const last = { ...row, Attempt: 2 };
+  checkThreadSample(last, [{ ...row, Ready: false, InitiallyThemed: false }, last], true);
+  checkThreadSample(last, [{ ...row, Body: -1 }, last], true);
+  for (const invalid of [{ InitiallyThemed: false }, { Redrawn: false }, { Themed: false }, { Body: 0xffffff }]) {
+    assert.throws(() => checkThreadSample(last, [{ ...row, ...invalid }, last], true));
+  }
+  for (const invalid of [{ Body: 0, Footer: 0 }, { ButtonWitness: 0 }, { Footer: -1 }, { Ready: false }]) {
+    const sample = { ...row, ...invalid };
+    assert.throws(() => checkThreadSample(sample, [sample], true));
+  }
 });
 
 test('checks the actual warning control and default style in every palette', () => {
@@ -75,8 +92,14 @@ test('checks the actual warning control and default style in every palette', () 
         const color = id === 1 || style === 1 ? 0xffcd60 : 0x333333;
         const report = ['control-' + n + '=' + id + ',' + style, 'themed-' + n + '=' + Number(dark),
           'body-' + n + '=' + (dark ? 0x202020 : 0xffffff), 'footer-' + n + '=' + (dark ? 0x202020 : 0xffffff),
-          'button-' + n + '=' + color].join('\n');
+          'sample-' + n + '=1,dialog=6,active=6,initial=' + Number(dark) + ',redraw=1',
+          'witness-' + n + '=9', 'button-' + n + '=' + color].join('\n');
         checkWarning(report, n, dark);
+        const retry = report.replace('=1,dialog=', '=2,dialog=');
+        const first = 'sample-' + n + '=1,dialog=6,active=6,initial=' + Number(!dark) + ',redraw=1\n';
+        assert.throws(() => checkWarning(first + retry, n, dark), /initial theme/);
+        assert.throws(() => checkWarning(report.replace('redraw=1', 'redraw=0'), n, dark), /Redraw failed/);
+        checkWarning(first.replace('active=6', 'active=0') + retry, n, dark);
         assert.throws(() => checkWarning(report.replace('=' + id + ',', '=9,'), n, dark));
         if (dark) assert.throws(() => checkWarning(report.replace('=' + color, '=1'), n, dark));
       }

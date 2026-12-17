@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 
 function dialogPixels(report, suffix = '') {
   const pixels = {};
-  for (const key of ['body', 'footer', 'button']) {
+  for (const key of ['body', 'footer', 'button', 'witness']) {
     const field = key + suffix;
     const lines = report.split(/\r?\n/).filter(line => line.startsWith(field + '='));
     assert.equal(lines.length, 1, 'Expected one pixel for ' + field + '\n' + report);
@@ -15,8 +15,10 @@ function dialogPixels(report, suffix = '') {
     assert.ok(pixels[key] >= 0 && pixels[key] <= 0xffffff,
       'Invalid rendered pixel ' + lines[0] + '\n' + report);
   }
-  validFrame(Object.values(pixels));
-  return pixels;
+  const { body, footer, button, witness } = pixels;
+  validFrame([body, footer]);
+  validFrame([button, witness]);
+  return { body, footer, button };
 }
 
 function validFrame(colors) {
@@ -24,7 +26,45 @@ function validFrame(colors) {
     && colors.some(value => value !== 0), 'Invalid or blank frame: ' + colors);
 }
 
+function checkActivation(report, suffix, themed) {
+  const prefix = 'sample' + suffix + '=';
+  const attempts = report.split(/\r?\n/).filter(line => line.startsWith(prefix));
+  assert.ok(attempts.length > 0 && attempts.length <= 10, report);
+  let ready = false;
+  for (const [i, line] of attempts.entries()) {
+    const match = /^(\d+),dialog=(-?\d+),active=(-?\d+),initial=([01]),redraw=(-?\d+)$/.exec(line.slice(prefix.length));
+    assert.ok(match && Number(match[1]) === i + 1 && match[2] !== '0', line);
+    ready = match[2] === match[3];
+    if (!ready) continue;
+    assert.equal(Number(match[4]), Number(themed), 'Unexpected initial theme: ' + line);
+    assert.notEqual(Number(match[5]), 0, 'Redraw failed: ' + line);
+  }
+  assert.ok(ready, 'No active dialog: ' + report);
+}
+
+function checkThreadSample(sample, attempts, themed) {
+  const rows = attempts.filter(row => row.Prompt === sample.Prompt);
+  assert.ok(rows.length > 0 && rows.length <= 10, sample.Prompt);
+  for (const [i, row] of rows.entries()) {
+    assert.equal(row.Attempt, i + 1);
+    assert.equal(row.Thread, sample.Thread);
+    if (!row.Ready) continue;
+    assert.equal(row.InitiallyThemed, themed, JSON.stringify(row));
+    assert.equal(row.Redrawn, true, JSON.stringify(row));
+    assert.equal(row.Themed, themed, JSON.stringify(row));
+    if (themed && row.Body >= 0 && row.Footer >= 0 && (row.Body || row.Footer)) {
+      assert.equal(row.Body, 0x202020);
+      assert.equal(row.Footer, 0x202020);
+    }
+  }
+  assert.equal(sample.Ready, true);
+  assert.deepEqual(rows.at(-1), sample);
+  validFrame([sample.Body, sample.Footer]);
+  validFrame([sample.Button, sample.ButtonWitness]);
+}
+
 function checkWarning(report, step, themed) {
+  checkActivation(report, '-' + step, themed);
   const { body, footer, button } = dialogPixels(report, '-' + step);
   const controls = report.split(/\r?\n/).filter(line => line.startsWith('control-' + step + '='));
   assert.equal(controls.length, 1, report);
@@ -46,6 +86,7 @@ function checkCancel(report, theme, status) {
   assert.match(report, /resumed=1\r?\npage=Keep this page/);
   assert.match(report, /close-prompt=1\r?\nexit=1/);
   const pixels = dialogPixels(report);
+  checkActivation(report, '', theme === 0);
   assert.match(report, new RegExp('^themed=' + Number(theme === 0) + '$', 'm'));
   if (theme === 0) {
     assert.equal(pixels.body, 0x202020, 'The actual native dialog body uses the dark canvas.');
@@ -76,4 +117,4 @@ async function runPreview(executable, args, probe) {
   }
 }
 
-module.exports = { validFrame, checkWarning, dialogPixels, checkCancel, runPreview };
+module.exports = { checkThreadSample, validFrame, checkWarning, dialogPixels, checkCancel, runPreview };
