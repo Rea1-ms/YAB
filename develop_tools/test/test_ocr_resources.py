@@ -146,6 +146,163 @@ class ResourceTests(unittest.TestCase):
             porcelain.add(repo, paths=[str(root / MODEL)])
             return porcelain.commit(repo, message=data, author=identity, committer=identity, sign=False)
 
+    def pending_upgrade(self):
+        self.track()
+        target = self.folder / 'installed'
+        self.install(target)
+        (self.root / EXE).write_bytes(b'new executable')
+        with Repo(str(self.root)) as repo:
+            porcelain.add(repo, paths=[str(self.root / EXE)])
+        revision = self.change_model(self.root, b'new model')
+        self.remote.side_effect = None
+        self.remote.return_value = {b'refs/heads/' + installer.branch.encode(): revision}
+        return target, revision
+
+    def assert_revision(self, target, revision):
+        with Repo(str(target)) as repo:
+            self.assertEqual(repo.head(), revision)
+            self.assertFalse(any(repo.open_index().changes_from_tree(repo.object_store, repo[revision].tree)))
+
+    def check_link_failure(self, failure):
+        target, revision = self.pending_upgrade()
+        index = target / '.git/index'
+        original = index.read_bytes()
+        link = os.link
+        attempts = []
+
+        def fail(source, destination):
+            attempts.append(Path(destination))
+            if failure is None or Path(destination) == target / failure:
+                raise OSError('persistent hard link failure')
+            link(source, destination)
+
+        with patch.object(os, 'link', side_effect=fail), patch.object(os, 'replace', wraps=os.replace) as move, \
+                self.assertRaises(OcrInternalError):
+            installer.check_git(self.logger)
+        if failure is None:
+            self.assertFalse(any(Path(call.args[0]) in (target / EXE, target / MODEL, index)
+                                 for call in move.call_args_list))
+        self.assertEqual((target / EXE).read_bytes(), b'binary')
+        self.assertEqual((target / MODEL).read_bytes(), b'model')
+        self.assertEqual(index.read_bytes(), original)
+        self.assert_revision(target, self.sha)
+        if failure:
+            self.assertIn(target / failure, attempts)
+            self.assertIn(target / EXE, attempts)
+            self.assertNotIn(attempts[0], (target / EXE, target / MODEL, index))
+        installer.check_git(self.logger)
+        self.assert_revision(target, revision)
+        self.assertEqual((target / MODEL).read_bytes(), b'new model')
+        self.assertEqual((target / EXE).read_bytes(), b'new executable')
+
+    def test_link_unavailable_leaves_files_and_index_retryable(self):
+        self.check_link_failure(None)
+
+    def test_model_link_failure_after_probe_restores_earlier_files(self):
+        self.check_link_failure(MODEL)
+
+    def test_index_link_failure_after_probe_restores_whole_upgrade(self):
+        self.check_link_failure('.git/index')
+
+    def test_rollback_preserves_new_file_in_gap_and_retains_displaced_original(self):
+        target, _ = self.pending_upgrade()
+        link = os.link
+        index = (target / '.git/index').read_bytes()
+
+        def occupy(source, destination):
+            if Path(destination) == target / MODEL:
+                Path(destination).write_bytes(b'concurrent')
+                raise PermissionError('occupied')
+            link(source, destination)
+
+        with patch.object(os, 'link', side_effect=occupy), self.assertRaisesRegex(OcrInternalError, '备份'):
+            installer.check_git(self.logger)
+        self.assertEqual((target / MODEL).read_bytes(), b'concurrent')
+        self.assertEqual((target / EXE).read_bytes(), b'binary')
+        self.assertEqual((target / '.git/index').read_bytes(), index)
+        self.assert_revision(target, self.sha)
+        originals = [p.read_bytes() for p in target.glob('.prepare-*-recovery/*') if p.is_file()]
+        self.assertIn(b'model', originals)
+
+    def test_remote_lookup_cannot_replace_the_index_on_a_no_op(self):
+        self.track()
+        index = self.root / '.git/index'
+        replacement = self.folder / 'new index'
+        replacement.write_bytes(index.read_bytes())
+
+        def replace_index(_url):
+            os.replace(replacement, index)
+            return {b'refs/heads/' + installer.branch.encode(): self.sha}
+
+        self.remote.side_effect = replace_index
+        with self.assertRaisesRegex(OcrInternalError, '暂存区已变化'):
+            installer.check_git(self.logger)
+        self.assert_revision(self.root, self.sha)
+
+    def test_concurrent_edit_during_remote_lookup_blocks_upgrade(self):
+        target, _ = self.pending_upgrade()
+        original = (target / '.git/index').read_bytes()
+
+        def edit(_url):
+            (target / MODEL).write_bytes(b'concurrent')
+            return self.remote.return_value
+
+        self.remote.side_effect = edit
+        with self.assertRaisesRegex(OcrInternalError, '变化|修改'):
+            installer.check_git(self.logger)
+        self.assertEqual((target / MODEL).read_bytes(), b'concurrent')
+        self.assertEqual((target / EXE).read_bytes(), b'binary')
+        self.assertEqual((target / '.git/index').read_bytes(), original)
+        self.assert_revision(target, self.sha)
+
+    def test_first_install_rechecks_earlier_publications_before_start(self):
+        from main import Main
+
+        self.track()
+        target = self.folder / 'first'
+        target.mkdir()
+        custom = target / 'custom'
+        custom.write_bytes(b'user')
+        self.patch(installer, 'SERVER_BIN_DIR', str(target))
+        self.patch(installer, 'OCR_SERVER_PREBUILD_URL', str(self.root))
+        self.clone.side_effect = self.local_clone
+        link = os.link
+
+        def edit(source, destination):
+            link(source, destination)
+            if Path(destination) == target / MODEL:
+                (target / EXE).write_bytes(b'concurrent')
+
+        main = Main.__new__(Main)
+        main.logger, main.ocr_needed = self.logger, []
+        with patch.object(os, 'link', side_effect=edit), patch('main.ocr.Baas_ocr') as start:
+            self.assertFalse(main.init_ocr())
+            start.assert_not_called()
+        self.assertIn('变化', main.init_error)
+        self.assertFalse((target / '.git').exists())
+        self.assertFalse((target / MODEL).exists())
+        self.assertEqual((target / EXE).read_bytes(), b'concurrent')
+        self.assertEqual(custom.read_bytes(), b'user')
+
+    def test_first_install_detects_replacement_even_with_identical_bytes(self):
+        self.track()
+        target = self.folder / 'first'
+        link = os.link
+        replacement = self.folder / 'replacement'
+        replacement.write_bytes(b'binary')
+        identity = replacement.stat().st_ino
+
+        def replace(source, destination):
+            link(source, destination)
+            if Path(destination) == target / MODEL:
+                os.replace(replacement, target / EXE)
+
+        with patch.object(os, 'link', side_effect=replace), self.assertRaisesRegex(OcrInternalError, '变化'):
+            self.install(target)
+        self.assertFalse((target / '.git').exists())
+        self.assertFalse((target / MODEL).exists())
+        self.assertEqual((target / EXE).stat().st_ino, identity)
+
     def test_first_install_has_clean_index(self):
         self.track()
         from core import distribution

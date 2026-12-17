@@ -12,6 +12,7 @@ if sys.stdin is None:
 # ================================
 
 import hashlib
+import shutil
 import stat
 import tempfile
 from pathlib import Path
@@ -98,14 +99,14 @@ def _state(path):
     return info.st_dev, info.st_ino, info.st_mtime_ns, _blob_id(path.read_bytes())
 
 
-def _stage(repo, root, staging, files, owned):
+def _stage(repo, root, staging, files, baseline):
     changes = []
     for name, entry in files.items():
         target = _path(root, name)
-        before = _state(target)
+        before = baseline.get(name)
+        if name not in baseline and _state(target) is not None:
+            raise ValueError(f'保留已有非托管文件，无法安装 {name}')
         if before is not None:
-            if name not in owned:
-                raise ValueError(f'保留已有非托管文件，无法安装 {name}')
             if before[-1] == entry.sha or (target.suffix in ('.txt', '.json') and _matches(target, entry.sha)):
                 continue
         data = repo[entry.sha].data
@@ -120,9 +121,42 @@ def _stage(repo, root, staging, files, owned):
     return changes
 
 
-def _apply(changes, backup, advance_revision=None):
-    # Publish files without clobbering another writer, including in the gap
-    # between moving an old file aside and installing its replacement.
+def _restore_exclusive(original, target):
+    # Rollback cannot depend on hard links. Windows rename refuses to replace
+    # an existing target. POSIX rename does not, so create exclusively there.
+    if os.name == 'nt':
+        os.rename(original, target)
+    else:
+        with original.open('rb') as src, target.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+            os.fchmod(dst.fileno(), stat.S_IMODE(os.fstat(src.fileno()).st_mode))
+
+
+def _rollback(applied, backup):
+    failures = []
+    for target, old, published in reversed(applied):
+        try:
+            if published is not None and _state(target) == published:
+                rejected = old.with_suffix('.rejected')
+                os.replace(target, rejected)
+                if _state(rejected) != published:
+                    _restore_exclusive(rejected, target)
+            if old.exists():
+                _restore_exclusive(old, target)
+        except (OSError, ValueError):
+            failures.append(str(target))
+    if failures:
+        recovery = backup.parent / (backup.name + '-recovery')
+        backup.rename(recovery)
+        raise OcrInternalError(f'还原失败 {failures}，备份保存在 {recovery}')
+
+
+def _apply(changes, backup, advance_revision):
+    # Probe in the same filesystem before displacing any original. A specific
+    # destination (e.g. the index) may still reject publication after this.
+    probe = backup / 'link-test'
+    probe.touch(exist_ok=False)
+    os.link(probe, backup / 'link-check')
     applied = []
     try:
         for index, (source, target, before) in enumerate(changes):
@@ -135,28 +169,16 @@ def _apply(changes, backup, advance_revision=None):
             applied.append((target, old, None))
             if before is not None and _state(old) != before:
                 raise ValueError(f'替换时识别资源已被修改 {target}')
-            if source.is_dir():  # First install publishes .git last.
-                os.rename(source, target)
-                continue
             published = _state(source)
             os.link(source, target)
             applied[-1] = (target, old, published)
-        if advance_revision and not advance_revision():
+        for target, _, published in applied:
+            if _state(target) != published:
+                raise ValueError(f'识别资源在发布期间发生变化 {target}')
+        if not advance_revision():
             raise ValueError('识别资源版本已变化，请重试')
     except BaseException:
-        failures = []
-        for target, old, published in reversed(applied):
-            try:
-                if published is not None and _state(target) == published:
-                    os.replace(target, old.with_suffix('.rejected'))
-                if old.exists():
-                    os.link(old, target)
-            except (OSError, ValueError):
-                failures.append(str(target))
-        if failures:
-            recovery = backup.parent / (backup.name + '-recovery')
-            backup.rename(recovery)
-            raise OcrInternalError(f'还原失败 {failures}，备份保存在 {recovery}')
+        _rollback(applied, backup)
         raise
 
 
@@ -186,10 +208,16 @@ def clone_repo(logger, root, stage):
     with porcelain.clone(OCR_SERVER_PREBUILD_URL, str(checkout), branch=branch, checkout=False) as repo:
         revision = repo.head()
         _require_branch(repo, b'refs/heads/' + branch.encode('ascii'), revision)
-        changes = _stage(repo, root, stage / 'files', _tracked(repo, revision), set())
+        changes = _stage(repo, root, stage / 'files', _tracked(repo, revision), {})
         _write_index(repo, revision, checkout / '.git/index')
-    changes.append((checkout / '.git', root / '.git', None))
-    _apply(changes, stage)
+
+    def publish_repository():
+        if (root / '.git').exists():
+            raise ValueError('安装期间识别仓库已出现')
+        os.rename(checkout / '.git', root / '.git')
+        return True
+
+    _apply(changes, stage, publish_repository)
 
 
 def _remote_revision(repo, ref, local, logger):
@@ -228,11 +256,18 @@ def _source(logger, root):
         before = _state(index)
         _require_clean_index(repo, local)
         owned = _tracked(repo, local)
+        baseline = {name: _state(_path(root, name)) for name in owned}
         remote = _remote_revision(repo, ref, local, logger)
+        _require_branch(repo, ref, local)
+        if _state(index) != before:
+            raise ValueError('查询期间识别仓库暂存区已变化')
+        for name, initial in baseline.items():
+            if _state(_path(root, name)) != initial:
+                raise ValueError(f'查询期间识别资源已被修改 {name}')
         files = owned if remote == local else _tracked(repo, remote)
         with tempfile.TemporaryDirectory(dir=root, prefix='.prepare-') as folder:
             stage = Path(folder)
-            changes = _stage(repo, root, stage / 'files', files, owned)
+            changes = _stage(repo, root, stage / 'files', files, baseline)
             if remote != local:
                 _write_index(repo, remote, stage / 'index')
                 changes.append((stage / 'index', index, before))
