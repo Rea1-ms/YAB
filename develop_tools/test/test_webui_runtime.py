@@ -138,6 +138,151 @@ class StateSubscriptionTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(service.workers['account'].join, 2)
                 hub.disconnect(ws)
 
+    async def resubscribe(self, *, state, unsubscribe=True, disconnect=False):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        blocked, release, queued = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        frames = []
+        topic = 'State:account' if state else 'ConfigArg:account'
+        first, third = '192.0.2.1:5555', '192.0.2.3:5555'
+        cfg = {'address': first}
+
+        class Socket:
+            async def send_text(self, text):
+                value = json.loads(text)['v']
+                if len(frames) == 1 and not blocked.is_set():
+                    blocked.set()
+                    await release.wait()
+                frames.append(value)
+
+        ws = Socket()
+        hub.connect(ws)
+        with patch('server.service.config_path'), patch('server.plugins.manager.PluginManager'):
+            service = BaasService(hub)
+            service.ocr_ready = True
+            task = FakeTask(service, 'account')
+            service._create_thread = Mock(return_value=task)
+            hub.register_provider('State', service.get_state)
+            hub.register_provider('ConfigArg', lambda _: cfg.copy())
+            try:
+                if state:
+                    service.start('account')
+                    self.assertTrue(await asyncio.to_thread(task.executing.wait, 2))
+                    task.device_signal.emit(first)
+                    flushed = asyncio.Event()
+                    loop.call_soon(flushed.set)
+                    await flushed.wait()
+                await hub.subscribe(ws, topic)
+                for value in (None, third):
+                    if state:
+                        task.device_signal.emit(value)
+                    else:
+                        cfg['address'] = value
+                        hub.push_full(topic)
+                await asyncio.wait_for(blocked.wait(), 2)
+                old_tail = hub._full_sends[ws, topic]
+                if unsubscribe:
+                    await hub.unsubscribe(ws, topic)
+                if disconnect:
+                    hub.disconnect(ws)
+                    self.assertNotIn((ws, topic), hub._full_sends)
+                    done, _ = await asyncio.wait({old_tail}, timeout=1)
+                    self.assertIn(old_tail, done)
+                    self.assertEqual(len(frames), 1)
+                    return
+
+                if state:
+                    service.stop('account')
+                    task.release.set()
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                    self.assertFalse(service.workers['account'].is_alive())
+                    final = service.get_state('account')
+                else:
+                    cfg['address'] = first
+                    hub.push_full(topic)
+                    final = cfg.copy()
+                flushed = asyncio.Event()
+                loop.call_soon(flushed.set)
+                await flushed.wait()
+
+                original = hub._queue_full
+
+                def observe(key, text):
+                    tail = original(key, text)
+                    loop.call_soon(queued.set)
+                    return tail
+
+                hub._queue_full = observe
+                pending = asyncio.create_task(hub.subscribe(ws, topic))
+                await asyncio.wait_for(queued.wait(), 2)
+                release.set()
+                await asyncio.wait_for(asyncio.gather(old_tail, pending), 2)
+                self.assertEqual(frames[-1], final, frames)
+                field = 'runtime_device' if state else 'address'
+                self.assertEqual([v[field] for v in frames[:3]], [first, None, third])
+                for _ in range(2):
+                    await hub.unsubscribe(ws, topic)
+                    await asyncio.wait_for(hub.subscribe(ws, topic), 2)
+                    self.assertEqual(frames[-1], final)
+            finally:
+                release.set()
+                task.release.set()
+                if state:
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                hub.disconnect(ws)
+
+    async def test_resubscribe_state_after_exit(self):
+        await self.resubscribe(state=True)
+
+    async def test_resubscribe_config_after_change(self):
+        await self.resubscribe(state=False)
+
+    async def test_continuous_state_and_config_subscriptions(self):
+        for state in (True, False):
+            await self.resubscribe(state=state, unsubscribe=False)
+
+    async def test_unsubscribe_invalidates_pending_provider(self):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        topic = 'ConfigArg:account'
+        captured = asyncio.Event()
+        release = threading.Event()
+        frames = []
+
+        class Socket:
+            async def send_text(self, text):
+                frames.append(json.loads(text)['v'])
+
+        def paused(_):
+            loop.call_soon_threadsafe(captured.set)
+            if not release.wait(5):
+                raise TimeoutError('snapshot provider blocked')
+            return 'old'
+
+        ws = Socket()
+        hub.connect(ws)
+        hub.register_provider('ConfigArg', paused)
+        old = asyncio.create_task(hub.subscribe(ws, topic))
+        try:
+            await asyncio.wait_for(captured.wait(), 2)
+            await hub.unsubscribe(ws, topic)
+            hub.register_provider('ConfigArg', lambda _: 'current')
+            await asyncio.wait_for(hub.subscribe(ws, topic), 2)
+        finally:
+            release.set()
+            await asyncio.wait_for(old, 2)
+            hub.disconnect(ws)
+        self.assertEqual(frames, ['current'])
+
+    async def test_disconnect_during_unsubscribed_send(self):
+        await self.resubscribe(state=False, disconnect=True)
+
     async def test_slow_snapshot_preserves_push_order_without_blocking_other_topics(self):
         from server.hub import Hub
 

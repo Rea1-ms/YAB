@@ -37,6 +37,8 @@ class Hub:
         self._flush_scheduled = False
         # Loop-owned send tails for topics whose pushes are complete snapshots.
         self._full_sends = {}  # (ws, topic) -> last scheduled send or None
+        self._full_reads = {}  # subscription generation for asynchronous providers
+        self._writes = {}  # ws -> unfinished sends, including unsubscribed topics
 
     # ---------- registration ----------
 
@@ -99,12 +101,16 @@ class Hub:
         async def _send():
             try:
                 if previous is not None:
-                    await previous
+                    await asyncio.shield(previous)
                 await ws.send_text(text)
             except Exception:
                 self._drop(ws)
 
-        return asyncio.create_task(_send())
+        task = asyncio.create_task(_send())
+        pending = self._writes.setdefault(ws, set())
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+        return task
 
     def _drop(self, ws):
         self.disconnect(ws)
@@ -115,8 +121,14 @@ class Hub:
         self.subs[ws] = set()
 
     def disconnect(self, ws):
-        for topic in self.subs.pop(ws, ()):  # noqa
-            self._full_sends.pop((ws, topic), None)
+        for task in self._writes.pop(ws, ()):
+            if not task.done() and task is not asyncio.current_task(loop=task.get_loop()):
+                task.cancel()
+        for key in list(self._full_sends):
+            if key[0] is ws:
+                self._full_sends.pop(key)
+                self._full_reads.pop(key, None)
+        for topic in self.subs.pop(ws, ()):
             targets = self.topics.get(topic)
             if targets:
                 targets.discard(ws)
@@ -135,20 +147,25 @@ class Hub:
                 # Register before yielding. A concurrent full push supersedes the
                 # provider result, but every transition must still be delivered.
                 key = (ws, topic)
-                first = key not in self._full_sends
+                first = topic not in self.subs.get(ws, ())
+                generation = self._full_reads[key] = object()
                 self._register(ws, topic)
                 before = self._full_sends.setdefault(key, None)
             try:
                 full = await asyncio.to_thread(provider, arg or None)
             except BaseException as error:
-                if ordered and first:
-                    await self.unsubscribe(ws, topic)
+                if ordered:
+                    if self._full_reads.get(key) is not generation:
+                        if isinstance(error, ConfigFileError):
+                            return
+                    elif first:
+                        await self.unsubscribe(ws, topic)
                 if not isinstance(error, ConfigFileError):
                     raise
                 await ws.send_text(json.dumps({'t': topic, 'e': str(error)}, ensure_ascii=False))
                 return
             if ordered:
-                if key not in self._full_sends:
+                if self._full_reads.get(key) is not generation:
                     return
                 tail = self._full_sends[key]
                 if tail is before:
@@ -164,8 +181,19 @@ class Hub:
         self.topics.setdefault(topic, set()).add(ws)
 
     async def unsubscribe(self, ws, topic):
-        self._full_sends.pop((ws, topic), None)
+        key = (ws, topic)
+        self._full_reads.pop(key, None)
         self.subs.get(ws, set()).discard(topic)
+        # Stop accepting new pushes now, but a subsequent subscription on this
+        # socket must still queue behind everything already accepted.
+        tail = self._full_sends.get(key)
+        if tail is None or tail.done():
+            self._full_sends.pop(key, None)
+        else:
+            def drained(done):
+                if key not in self._full_reads and self._full_sends.get(key) is done:
+                    self._full_sends.pop(key)
+            tail.add_done_callback(drained)
         targets = self.topics.get(topic)
         if targets:
             targets.discard(ws)
