@@ -7,10 +7,11 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
+const { runPolicy, verifyPolicy } = require('./uninstall-policy.cjs');
 const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
-  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json', 'policy-*.jsonl',
 ]);
 
 async function nsisCompiler() {
@@ -138,6 +139,20 @@ test('compiled multi-user initialization binds cleanup to the requested registra
   t.diagnostic(`Mock registrations and cleanup paths: ${scratch}`);
 });
 
+test('uninstall rejection requires this process to reach the expected policy branch', () => {
+  const scenario = { reject: 'reject-update' };
+  const stages = ['init', 'before-theme', 'before-policy', 'parsed', 'reject-update'].map(stage => 'case:' + stage);
+  const row = { id: 'case', pid: 42, status: 2, stages, result: 'case', children: 'case', cleanup: 'case' };
+  verifyPolicy(row, scenario);
+  for (const bad of [
+    { stages: [] }, { stages: stages.slice(0, -1) }, { stages: stages.map(s => s.replace('case:', 'old:')) },
+    { stages: [...stages, 'case:cleanup'] }, { stages: [...stages, 'case:forward'] },
+    { result: 'old' }, { children: '' }, { cleanup: '' }, { status: 1 }, { pid: 0 }, { error: 'timeout' },
+    { stderr: 'unexpected failure' }, { signal: 'SIGTERM' },
+  ]) assert.throws(() => verifyPolicy({ ...row, ...bad }, scenario));
+  assert.throws(() => verifyPolicy(row, { reject: 'reject-invalid' }));
+});
+
 test('compiled uninstall policy preserves data by default and during upgrades', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -182,6 +197,14 @@ Var testEmptyBusy
 Var testEmptyAttempts
 Var testInner
 Var testReading
+Var testCase
+Var testTrace
+!macro yabPolicyTrace EVENT
+  FileOpen $testTrace "$EXEDIR\$testCase\trace.txt" a
+  FileSeek $testTrace 0 END
+  FileWrite $testTrace "$testCase:@{EVENT}$\r$\n"
+  FileClose $testTrace
+!macroend
 !macro yabReadKeepCheckbox
   @{if} $testReading != "failed"
     StrCpy $yabDataReading $testReading
@@ -189,6 +212,7 @@ Var testReading
 !macroend
 !macro yabRemoveDataMarkers
   ; Never remove files in this preview.
+  !insertmacro yabPolicyTrace cleanup
 !macroend
 !define UAC_IsInnerInstance '$testInner == 1'
 !define UAC_SYNCREGISTERS 1
@@ -196,6 +220,7 @@ Var testReading
   StrCpy @{OUTPUT} 0
 !macroend
 !macro UAC_AsUser_Call TYPE NAME FLAGS
+  !insertmacro yabPolicyTrace forward
   FileWrite $testLog "as-launching-account$\r$\n"
   Call @{NAME}
 !macroend
@@ -207,7 +232,7 @@ Var testReading
   FileWrite $testLog "@{DIRECTORY}$\r$\n"
 !macroend
 !macro yabRemoveEmptyInstallDirectory
-  FileOpen $R9 "$EXEDIR\empty-cleanup.txt" a
+  FileOpen $R9 "$EXEDIR\$testCase\empty-cleanup.txt" a
   FileSeek $R9 0 END
   FileWrite $R9 "$INSTDIR|$OUTDIR$\r$\n"
   FileClose $R9
@@ -220,7 +245,7 @@ Var testReading
   @{endif}
 !macroend
 !macro yabRemoveEmptyProgramDirectories
-  FileOpen $R9 "$EXEDIR\child-cleanup.txt" a
+  FileOpen $R9 "$EXEDIR\$testCase\child-cleanup.txt" a
   FileSeek $R9 0 END
   FileWrite $R9 "$INSTDIR\resources\backend\app|$OUTDIR$\r$\n"
   FileClose $R9
@@ -245,6 +270,8 @@ UninstPage custom un.testMultiUserTheme
 !insertmacro MUI_LANGUAGE TradChinese
 !insertmacro customHeader
 Function un.onInit
+  ReadEnvStr $testCase "YAB_PREVIEW_CASE"
+  !insertmacro yabPolicyTrace init
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
   ReadEnvStr $installMode "YAB_PREVIEW_MODE"
   ReadEnvStr $testInner "YAB_PREVIEW_INNER"
@@ -318,19 +345,22 @@ Function un.onInit
       Call un.yabDataLeave
     @{endif}
   @{endif}
+  !insertmacro yabPolicyTrace initialized
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"
 SectionEnd
 Section Uninstall
-  FileOpen $testLog "$EXEDIR\child-cleanup.txt" w
+  !insertmacro yabPolicyTrace section
+  FileOpen $testLog "$EXEDIR\$testCase\child-cleanup.txt" w
   FileClose $testLog
-  FileOpen $testLog "$EXEDIR\empty-cleanup.txt" w
+  FileOpen $testLog "$EXEDIR\$testCase\empty-cleanup.txt" w
   FileClose $testLog
-  FileOpen $testLog "$EXEDIR\result.txt" w
+  FileOpen $testLog "$EXEDIR\$testCase\result.txt" w
   FileWrite $testLog "state=$yabKeepAppData$\r$\n"
   !insertmacro customUnInstall
   FileClose $testLog
+  !insertmacro yabPolicyTrace done
 SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
@@ -363,12 +393,8 @@ SectionEnd
     ];
     for (const scenario of cases) {
       const directory = scenario.folder || installDir;
-      execute(uninstaller, ['/S', ...scenario.args, `_?=${directory}`], {
-        env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0',
-          YAB_PREVIEW_LANGUAGE: scenario.language || '2052', YAB_PREVIEW_READING: scenario.reading || '0',
-          YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'CurrentUser', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
-      });
-      const lines = (await fs.readFile(path.join(scratch, 'result.txt'), 'utf8')).trim().split(/\r?\n/);
+      const evidence = await runPolicy(uninstaller, ['/S', ...scenario.args], directory, scenario);
+      const lines = evidence.result.split(/\r?\n/);
       assert.equal(lines[0], `state=${scenario.state}`, scenario.name);
       assert.deepEqual(lines.slice(1), scenario.remove ? [
         ...(scenario.folder ? ['as-launching-account'] : []),
@@ -376,8 +402,7 @@ SectionEnd
         path.join(process.env.LOCALAPPDATA, 'YAB', scenario.folder ? 'all-users' : 'current-user'),
         path.join(process.env.APPDATA, 'yab-desktop'),
       ] : [], scenario.name);
-      const cleanup = (await fs.readFile(path.join(scratch, 'empty-cleanup.txt'), 'utf8')).trim();
-      const children = (await fs.readFile(path.join(scratch, 'child-cleanup.txt'), 'utf8')).trim();
+      const { cleanup, children } = evidence;
       if (scenario.args.includes('--updated')) {
         assert.equal(cleanup, '', 'Updates must leave the installation directory available.');
         assert.equal(children, '', 'Updates must also skip the final child-directory cleanup.');
@@ -391,20 +416,14 @@ SectionEnd
           'Each final retry includes child directories, not just the installation root.');
       }
     }
-    const before = 'cleanup must not run';
-    await fs.writeFile(path.join(scratch, 'result.txt'), before);
     for (const args of [
       ['/S', '--delete-app-data', '--keep-app-data'], ['/S', '--delete-app-data', '--delete-app-data'],
       ['/S', '--delete-app-data', '/allusers', '/currentuser'], ['/S', '--delete-app-data', '--updated'],
       ['/S', '--updated', '--delete-app-data'], ['--delete-app-data'],
     ]) {
-      const result = spawnSync(uninstaller, [...args, `_?=${installDir}`], {
-        encoding: 'utf8', windowsHide: true, timeout: 30000,
+      await runPolicy(uninstaller, args, installDir, {
+        reject: args.includes('--updated') ? 'reject-update' : 'reject-invalid',
       });
-      assert.ifError(result.error);
-      assert.notEqual(result.status, 0, 'Reject flags that would bypass upgrade or UI data protection.');
-      assert.equal(await fs.readFile(path.join(scratch, 'result.txt'), 'utf8'), before,
-        'Rejected uninstall must not run cleanup callbacks.');
     }
   }
   for (const folder of [machineDir, otherDir]) {
@@ -1359,7 +1378,9 @@ test('the packaged extraction template keeps builder retries and drives the real
     } else if (entry.name === 'multiUser.nsh') {
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
-      assert.equal(patched.replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
+      assert.match(patched, /Call un\.yabSilentDataChoice\n +!insertmacro UAC_RunElevated/);
+      assert.equal(patched.replace('        Call un.yabSilentDataChoice\n', '')
+        .replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
     } else if (entry.name === 'installSection.nsh') {
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');

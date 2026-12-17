@@ -75,6 +75,12 @@
   YabInstallUI::Phase /NOUNLOAD "$(yabFinishing)" 98 99
 !macroend
 
+; Optional observation points for the isolated policy fixtures.
+!ifmacrondef yabPolicyTrace
+  !macro yabPolicyTrace EVENT
+  !macroend
+!endif
+
 ; Windows scales native dialogs per monitor. The plugin refreshes its own
 ; artwork and layout after the system finishes scaling their controls.
 !macro customHeader
@@ -265,7 +271,37 @@
       StrCpy $8 0 ; only accept an elevation prefix at the start
       StrCpy $9 0 ; unknown or conflicting arguments
       System::Call 'kernel32::GetCommandLineW() p.r0'
-      System::Call 'shell32::CommandLineToArgvW(p r0, *i .r1) p.r2'
+      ; NSIS consumes the last raw " _?=directory", including spaces. A
+      ; token that merely looks like it after quote removal is not a boundary.
+      System::Call 'kernel32::lstrlenW(p r0) i.r3'
+      System::Call 'kernel32::GetCommandLineW() w.r0'
+      StrLen $4 $0
+      StrCpy $5 " _?=$yabEntryDir"
+      StrLen $2 $5
+      IntOp $2 0 - $2
+      StrCpy $1 $0 "" $2
+      ${if} $3 != $4
+      ${orIf} $1 S!= $5
+      ${orIf} $yabEntryDir == ""
+        StrCpy $9 1
+      ${else}
+        StrCpy $0 $0 $2
+        ; Never interpret an unmatched quote as a valid final switch.
+        StrCpy $3 0
+        StrCpy $4 0
+        ${do}
+          StrCpy $5 $0 1 $3
+          ${if} $5 == ""
+            ${exitDo}
+          ${endif}
+          ${if} $5 == '"'
+            IntOp $4 $4 ^ 1
+          ${endif}
+          IntOp $3 $3 + 1
+        ${loop}
+        StrCpy $9 $4
+      ${endif}
+      System::Call 'shell32::CommandLineToArgvW(w r0, *i .r1) p.r2'
       ${if} $2 P<> 0
         StrCpy $3 $2
         ${doWhile} $1 > 1
@@ -273,10 +309,7 @@
           IntPtrOp $3 $3 + ${NSIS_PTR_SIZE}
           System::Call '*$3(w.r5)'
           IntOp $8 $8 + 1
-          StrCpy $0 $5 3
-          ${if} $0 == "_?="
-            ${exitDo}
-          ${elseIf} $5 S== "--delete-app-data"
+          ${if} $5 S== "--delete-app-data"
             IntOp $6 $6 + 1
           ${elseIf} $5 S== "/S"
             IntOp $7 $7 + 1
@@ -320,8 +353,10 @@
         ${loop}
         System::Call 'kernel32::LocalFree(p r2)'
       ${endif}
+      !insertmacro yabPolicyTrace parsed
       ${if} $6 > 0
         ${if} ${isUpdated}
+          !insertmacro yabPolicyTrace reject-update
           System::Store L
           Abort "$(yabCannotDeleteOnUpdate)"
         ${endif}
@@ -346,6 +381,7 @@
         ${orIf} $yabDeleteDir S!= $INSTDIR
         ${orIf} $yabEntryDir S!= $INSTDIR
         ${orIf} $9 != 0
+          !insertmacro yabPolicyTrace reject-invalid
           System::Store L
           Abort "$(yabDeleteRequiresSilent)"
         ${endif}
@@ -524,10 +560,13 @@
       !error "The generated uninstaller theme template was not loaded."
     !endif
   !endif
+  !insertmacro yabPolicyTrace before-theme
   Call un.yabInitTheme
+  !insertmacro yabPolicyTrace before-policy
   StrCpy $yabKeepAppData ${BST_CHECKED}
   StrCpy $yabDeleteConfirmed ""
   Call un.yabSilentDataChoice
+  !insertmacro yabPolicyTrace after-policy
 !macroend
 
 !macro customUnInstall

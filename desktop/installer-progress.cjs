@@ -71,7 +71,12 @@ function prepareInstallerProgress(release) {
     '        StrCpy $R9 $R9 "" 1',
     '      ${EndIf}',
   ].join('\n');
-  fs.writeFileSync(path.join(includeDir, 'multiUser.nsh'), multiUser.replace(readDirectory, trimQuotes));
+  // The outer uninstaller can elevate before customUnInit. Check the same
+  // arguments against the entry and registration before asking it to forward.
+  const elevate = '        !insertmacro UAC_RunElevated';
+  if (multiUser.split(elevate).length !== 2) throw new Error('卸载器模板已变化，需要检查提权位置');
+  fs.writeFileSync(path.join(includeDir, 'multiUser.nsh'), multiUser.replace(readDirectory, trimQuotes)
+    .replace(elevate, '        Call un.yabSilentDataChoice\n' + elevate));
   const section = fs.readFileSync(path.join(templateRoot, 'installSection.nsh'), 'utf8');
   const eol = section.includes('\r\n') ? '\r\n' : '\n';
   const removePrevious = '!insertmacro uninstallOldVersion SHELL_CONTEXT';

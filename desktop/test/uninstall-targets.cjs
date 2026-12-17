@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 function between(text, first, last) {
   const start = text.indexOf(first);
@@ -77,6 +78,8 @@ Var inner
 Var radio
 Var radioState
 Var trace
+Var caseId
+Var marker
 Var reading
 Var flow
 !define UAC_IsAdmin '$admin == 1'
@@ -89,6 +92,13 @@ Var flow
   StrCmp "$R9" "true" "@{_t}" "@{_f}"
 !macroend
 !define isUpdated '"" isUpdated ""'
+!macro yabPolicyTrace EVENT
+  FileWriteUTF16LE $trace "stage=@{EVENT}$\r$\n"
+  !if "@{EVENT}" == "parsed"
+    FileWriteUTF16LE $trace "request=$yabRequestedScope|$installMode|$INSTDIR$\r$\n"
+    FileWriteUTF16LE $trace "registered=$yabRegisteredUser|$yabRegisteredMachine$\r$\n"
+  !endif
+!macroend
 !macro UAC_RunElevated
   FileWriteUTF16LE $trace "elevation$\r$\n"
   FileClose $trace
@@ -137,6 +147,8 @@ ${callback}
 FunctionEnd
 Function un.onInit
   FileOpen $trace "$EXEDIR\targets.txt" w
+  ReadEnvStr $caseId YAB_FIX_CASE
+  FileWriteUTF16LE $trace "case=$caseId$\r$\n"
   ReadEnvStr $inner YAB_FIX_INNER
   ReadEnvStr $admin YAB_FIX_ADMIN
   ReadEnvStr $flow YAB_FIX_FLOW
@@ -196,6 +208,9 @@ Section
   WriteUninstaller "${fixture}"
 SectionEnd
 Section Uninstall
+  FileOpen $marker "$EXEDIR\$caseId.guard" w
+  FileWrite $marker "section"
+  FileClose $marker
   !insertmacro customUnInstall
   FileClose $trace
 SectionEnd
@@ -217,11 +232,14 @@ SectionEnd
   function scenario(name, args, mode, authorize, options = {}) {
     const directory = mode === 'all' ? machine : current;
     const entry = options.entry || directory;
+    const id = randomUUID();
+    const guard = path.join(scratch, id + '.guard');
+    fs.writeFileSync(guard, id, { flag: 'wx' });
     fs.writeFileSync(report, '');
     const command = options.prefix ? [options.prefix, '/S', args] : ['/S', args];
     const result = spawnSync(fixture, [...command, '_?=' + entry], {
       ...opts, windowsVerbatimArguments: true, argv0: '"' + fixture + '"',
-      env: { ...process.env, YAB_FIX_ADMIN: options.outer ? '0' : '1', YAB_FIX_INNER: options.inner ? '1' : '0',
+      env: { ...process.env, YAB_FIX_CASE: id, YAB_FIX_ADMIN: options.outer ? '0' : '1', YAB_FIX_INNER: options.inner ? '1' : '0',
         YAB_FIX_HKCU: options.user ?? current, YAB_FIX_SECOND_USER: options.second ?? options.user ?? current,
         YAB_FIX_HKLM: options.system ?? machine, YAB_FIX_FLOW: options.flow || '' },
     });
@@ -231,16 +249,29 @@ SectionEnd
     const paths = authorize ? [path.join(directory, 'config'), path.join(directory, 'data'),
       path.join(scratch, 'local/YAB', mode === 'all' ? 'all-users' : 'current-user'),
       path.join(scratch, 'roaming/yab-desktop')] : [];
-    const expected = { selected: options.outer ? [] : [mode + '|' + (options.selected || directory)],
+    const selected = mode + '|' + (options.selected || directory);
+    const scope = args.replaceAll('"', '').split(/\s+/).filter(v => ['/allusers', '/currentuser'].includes(v)).at(-1);
+    const requested = scope === '/allusers' ? 'all' : scope ? 'CurrentUser' : '';
+    const stages = options.outer ? ['parsed'] : ['before-theme', 'before-policy', 'parsed'];
+    if (options.reject) stages.push(args.includes('--updated') ? 'reject-update' : 'reject-invalid');
+    else if (!options.outer) stages.push('after-policy');
+    const expected = { selected: options.outer ? [] : [selected],
+      request: [requested + '|' + selected], registered: [(options.user ?? current) + '|' + (options.system ?? machine)],
+      stages, elevation: options.outer && !options.reject ? 1 : 0,
       paths, callbacks: authorize ? [mode + '|' + directory] : [], forward: authorize && options.inner ? [mode + '|' + directory] : [],
-      status: options.outer ? 5 : options.reject ? 2 : 0 };
-    const actual = { selected: values('selected'), paths: values('path'), callbacks: values('cleanup'),
+      status: options.reject ? 2 : options.outer ? 5 : 0 };
+    const actual = { selected: values('selected'), request: values('request'), registered: values('registered'),
+      stages: values('stage'), elevation: lines.filter(x => x === 'elevation').length,
+      paths: values('path'), callbacks: values('cleanup'),
       forward: values('forward'), status: result.status };
-    const ok = values('entry')[0] === entry && JSON.stringify(actual) === JSON.stringify(expected)
-      && (!options.outer || lines.includes('elevation'))
+    const sentinel = fs.readFileSync(guard, 'utf8');
+    const ok = values('case')[0] === id && result.pid > 0 && !result.signal && !result.stderr
+      && sentinel === (options.reject || options.outer ? id : 'section')
+      && values('entry')[0] === entry && JSON.stringify(actual) === JSON.stringify(expected)
       && (!options.reopen || values('reopen')[0]?.endsWith('|' + options.reopen))
       && values('changed').every(value => value.endsWith('|1'));
-    rows.push({ name, args, command, entry, options, expected, actual, lines, ok });
+    rows.push({ id, sentinel, name, args, command, entry, options, expected, actual, lines, ok,
+      pid: result.pid, stderr: result.stderr, signal: result.signal });
   }
   const reject = { reject: true };
   for (const [mode, flag, other, opposite] of [
@@ -248,6 +279,17 @@ SectionEnd
     ['all', '/allusers', { user: '' }, '/currentuser'],
   ]) {
     const args = flag + ' ' + remove;
+    for (const [kind, marker] of [
+      ['quoted', '"_?=fake"'], ['joined', '_"?"=fake'], ['split', '"_"?="fake target"'],
+      ['duplicate', '_?=fake'], ['same directory', '"_?=' + (mode === 'all' ? machine : current) + '"'],
+    ]) {
+      for (const conflict of ['/KEEP_APP_DATA', '--keep-app-data', remove, '']) {
+        scenario('fake marker ' + kind, [args, marker, conflict].join(' '), mode, false, reject);
+        scenario('single fake ' + kind, [args, marker, conflict].join(' '), mode, false, { ...other, ...reject });
+      }
+    }
+    scenario('marker before cleanup', flag + ' "_?=bad" ' + remove, mode, false, reject);
+    scenario('unterminated quote', args + ' "', mode, false, reject);
     scenario('single automatic', remove, mode, true, other);
     scenario('single explicit', args, mode, true, other);
     scenario('dual explicit', args, mode, true);
@@ -272,6 +314,8 @@ SectionEnd
   scenario('older boundary case', '/allusers "--delete-app-data" --keep-shortcuts', 'all', true);
   scenario('outer elevation', '/allusers ' + remove, 'all', false, { outer: true });
   const prefix = '/UAC:10AF /NCRC';
+  scenario('outer fake', '/allusers ' + remove + ' "_?=fake" /KEEP_APP_DATA', 'all', false, { outer: true, reject: true });
+  scenario('inner fake', '/allusers ' + remove + ' "_?=fake" /KEEP_APP_DATA', 'all', false, { inner: true, prefix, reject: true });
   scenario('elevated forward', '/allusers ' + remove, 'all', true, { inner: true, prefix });
   scenario('spoofed forward', '/allusers ' + remove, 'all', false, { ...reject, prefix });
   scenario('malformed prefix', '/allusers ' + remove, 'all', false, { ...reject, inner: true, prefix: '/UAC:10X /NCRC' });
