@@ -171,6 +171,15 @@ Var testLog
 Var testEmptyBusy
 Var testEmptyAttempts
 Var testInner
+Var testReading
+!macro yabReadKeepCheckbox
+  @{if} $testReading != "failed"
+    StrCpy $yabDataReading $testReading
+  @{endif}
+!macroend
+!macro yabRemoveDataMarkers
+  ; Never remove files in this preview.
+!macroend
 !define UAC_IsInnerInstance '$testInner == 1'
 !define UAC_SYNCREGISTERS 1
 !macro UAC_AsUser_GetGlobalVar OUTPUT
@@ -238,10 +247,24 @@ Function un.onInit
     StrCpy $testUpdated "1"
   @{endif}
   !insertmacro customUnInit
+  ReadEnvStr $LANGUAGE "YAB_PREVIEW_LANGUAGE"
+  ReadEnvStr $testReading "YAB_PREVIEW_READING"
   @{GetParameters} $R0
   @{GetOptions} $R0 "--uncheck" $R1
   @{ifNot} @{Errors}
     StrCpy $yabKeepAppData @{BST_UNCHECKED}
+    @{if} $testReading == "back"
+      StrCpy $testReading 0
+      Call un.yabDataBack
+    @{elseIf} $testReading == "stale"
+      ; A prior unchecked notification without a successful Leave.
+    @{elseIf} $testReading == "changed"
+      StrCpy $testReading 0
+      Call un.yabDataLeave
+      StrCpy $yabDeleteScope "other"
+    @{else}
+      Call un.yabDataLeave
+    @{endif}
   @{endif}
 FunctionEnd
 Section
@@ -272,11 +295,17 @@ SectionEnd
       { name: 'machine owner clears their data', args: ['--uncheck'], state: 0, remove: true, folder: machineDir },
       { name: 'other machine user clears only their own data', args: ['--uncheck'], state: 0, remove: true, folder: otherDir },
       { name: 'machine update keeps data', args: ['--updated', '--uncheck'], state: 0, folder: machineDir },
+      ...['2052', '1033'].flatMap(language => [undefined, machineDir].flatMap(folder =>
+        ['1', '2', 'failed', 'back', 'stale', 'changed', '0'].map(reading => ({
+          name: [language, folder || 'personal', reading].join(' '), args: ['--uncheck'], reading,
+          language, folder, state: ['1', '2', 'failed'].includes(reading) ? 1 : 0, remove: reading === '0',
+        })))),
     ];
     for (const scenario of cases) {
       const directory = scenario.folder || installDir;
       execute(uninstaller, ['/S', ...scenario.args, `_?=${directory}`], {
         env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0',
+          YAB_PREVIEW_LANGUAGE: scenario.language || '2052', YAB_PREVIEW_READING: scenario.reading || '0',
           YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'current', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
       });
       const lines = (await fs.readFile(path.join(scratch, 'result.txt'), 'utf8')).trim().split(/\r?\n/);

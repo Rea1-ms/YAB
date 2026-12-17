@@ -75,6 +75,8 @@ Var report
 !macro yabRemoveDataDirectory DIRECTORY
   FileWriteUTF16LE $report "remove=@{DIRECTORY}$\r$\n"
 !macroend
+!macro yabRemoveDataMarkers
+!macroend
 !macro yabRemoveEmptyInstallDirectory
   ClearErrors
 !macroend
@@ -178,6 +180,15 @@ Function un.driveData
     FileWriteUTF16LE $report "click-keep=$0,$yabKeepAppData$\r$\n"
     System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
   @{else}
+    ReadEnvStr $0 "YAB_PREVIEW_RECHECK"
+    @{if} $0 == "click"
+      SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
+    @{elseIf} $0 == "missed"
+      ; Change the real control without a click notification.
+      @{NSD_SetState} $yabKeepAppDataCheckbox @{BST_CHECKED}
+    @{endif}
+    @{NSD_GetState} $yabKeepAppDataCheckbox $0
+    FileWriteUTF16LE $report "final=$0,$yabKeepAppData$\r$\n"
     System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
   @{endif}
 FunctionEnd
@@ -217,8 +228,9 @@ SectionEnd
     ['machine', '1', '0', '1028', false, true],
     ['both', '0', '0', '1033', true, true],
     ['both', '1', '1', '2052', false, false],
-  ]) {
-    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
+  ]) for (const recheck of ['', 'click', 'missed']) {
+    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_RECHECK: recheck,
+      YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
       YAB_PREVIEW_SEEN: seen, YAB_PREVIEW_LANGUAGE: language, YAB_PREVIEW_ADMIN: scope === 'user' ? '0' : '1' });
     const events = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/);
     const contents = events.filter(line => line.startsWith('data='));
@@ -232,11 +244,14 @@ SectionEnd
     assert.deepEqual(events, [
       ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'click-all=1,all', 'welcome', 'scope-all=1'] : []),
       contents[0], 'click-keep=0,0',
-      scopePage ? 'scope-all=1' : 'welcome', contents[1], 'progress-back=0',
+      scopePage ? 'scope-all=1' : 'welcome', contents[1],
+      recheck === 'click' ? 'final=1,1' : recheck ? 'final=1,0' : 'final=0,0', 'progress-back=0',
+      ...(recheck ? [] : [
       ...(inner === '1' ? ['launching-user=un.yabRemoveAccountData,sync=1'] : []),
       ...['config', 'data'].map(name => 'remove=' + path.join(scratch, scope === 'user' ? 'personal' : 'machine', name)),
       'remove=' + path.join(process.env.LOCALAPPDATA, 'YAB', scope === 'user' ? 'current-user' : 'all-users'),
-      'remove=' + path.join(process.env.APPDATA, 'yab-desktop'), 'finish',
+      'remove=' + path.join(process.env.APPDATA, 'yab-desktop'),
+      ]), 'finish',
     ]);
   }
 });

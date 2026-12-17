@@ -6,6 +6,32 @@
   !endif
 !endif
 
+!ifmacrondef yabReadKeepCheckbox
+  !macro yabReadKeepCheckbox
+    ; A zero BM_GETCHECK result alone cannot distinguish unchecked from failure.
+    System::Call 'user32::GetParent(p $yabKeepAppDataCheckbox) p.r0'
+    System::Call 'user32::GetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+    ${if} $0 P<> 0
+    ${andIf} $0 P= $yabDataDialog
+    ${andIf} $1 P= $yabDataDialog
+      System::Call 'user32::SendMessageTimeoutW(p $yabKeepAppDataCheckbox, i ${BM_GETCHECK}, p 0, p 0, i 0x22, i 500, *p .r1) p.r0'
+      ${if} $0 P<> 0
+        StrCpy $yabDataReading $1
+      ${endif}
+    ${endif}
+  !macroend
+!endif
+
+!ifmacrondef yabRemoveDataMarkers
+  !macro yabRemoveDataMarkers
+    IfFileExists "$INSTDIR\config" +4 0
+    IfFileExists "$INSTDIR\data" +3 0
+    Delete "$INSTDIR\.yab-data-owner"
+    Delete "$INSTDIR\desktop-update.json"
+  !macroend
+!endif
+
+
 ; The builder calls this after its own SetDetailsPrint none. Restore only the
 ; live status line, keeping its application-running checks and file operations.
 !macro customCheckAppRunning
@@ -82,8 +108,13 @@
     Var yabKeepAppDataCheckbox
     Var yabDataDialog
     Var yabUninstallLocation
+    Var yabDataReading
+    Var yabDeleteConfirmed
+    Var yabDeleteDir
+    Var yabDeleteScope
 
     Function un.yabDataPageCreate
+      StrCpy $yabDeleteConfirmed ""
       ${if} ${isUpdated}
         Abort
       ${endif}
@@ -100,10 +131,21 @@
       SendMessage $yabUninstallLocation ${EM_SETREADONLY} 1 0
       ${NSD_CreateCheckbox} 0 36u 100% 16u "$(yabKeepData)"
       Pop $yabKeepAppDataCheckbox
+      ${if} $yabKeepAppDataCheckbox == error
+        StrCpy $yabKeepAppData ${BST_CHECKED}
+        Abort
+      ${endif}
       ${NSD_CreateLabel} 0 56u 100% 76u "$(yabKeepDataText)"
       Pop $0
       ${NSD_SetState} $yabKeepAppDataCheckbox $yabKeepAppData
-      ; Back bypasses the leave callback. Remember changes as they happen.
+      System::Call 'user32::SetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData", p $yabDataDialog) i.r0'
+      ${if} $0 == 0
+        StrCpy $yabKeepAppData ${BST_CHECKED}
+        ${NSD_SetState} $yabKeepAppDataCheckbox ${BST_CHECKED}
+        EnableWindow $yabKeepAppDataCheckbox 0
+      ${endif}
+      GetFunctionAddress $0 un.yabDataBack
+      nsDialogs::OnBack $0
       ${NSD_OnClick} $yabKeepAppDataCheckbox un.yabDataChoiceChanged
       Call un.yabApplyTheme
       !insertmacro yabStyleCheckbox $yabKeepAppDataCheckbox "un."
@@ -112,7 +154,39 @@
 
     Function un.yabDataChoiceChanged
       Pop $0
-      ${NSD_GetState} $yabKeepAppDataCheckbox $yabKeepAppData
+      ${if} $0 P= $yabKeepAppDataCheckbox
+        Call un.yabReadDataChoice
+        StrCpy $yabKeepAppData $yabDataReading
+      ${endif}
+    FunctionEnd
+
+    Function un.yabReadDataChoice
+      StrCpy $yabDataReading ${BST_CHECKED}
+      !insertmacro yabReadKeepCheckbox
+      ${if} $yabDataReading != ${BST_UNCHECKED}
+        StrCpy $yabDataReading ${BST_CHECKED}
+      ${endif}
+    FunctionEnd
+
+    Function un.yabDataBack
+      ; Back bypasses Leave. A disagreement always restores the safe choice.
+      StrCpy $yabDeleteConfirmed ""
+      Call un.yabReadDataChoice
+      System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData")'
+      ${if} $yabDataReading != $yabKeepAppData
+        StrCpy $yabKeepAppData ${BST_CHECKED}
+      ${endif}
+    FunctionEnd
+
+    Function un.yabDataLeave
+      Call un.yabDataBack
+      ; The page is destroyed before the section runs. Only carry a verified
+      ; unchecked choice forward, bound to this installation and scope.
+      ${if} $yabKeepAppData == ${BST_UNCHECKED}
+        StrCpy $yabDeleteConfirmed "page"
+        StrCpy $yabDeleteDir $INSTDIR
+        StrCpy $yabDeleteScope $installMode
+      ${endif}
     FunctionEnd
 
     Function un.yabRemoveAppData
@@ -123,6 +197,18 @@
       ${if} $yabKeepAppData != ${BST_UNCHECKED}
         Return
       ${endif}
+      ${if} $yabDeleteConfirmed == "page"
+        ${if} $yabDataReading != ${BST_UNCHECKED}
+        ${orIf} $yabDeleteDir != $INSTDIR
+        ${orIf} $yabDeleteScope != $installMode
+          Return
+        ${endif}
+      ${elseIf} $yabDeleteConfirmed != "silent"
+        Return
+      ${elseIfNot} ${Silent}
+        Return
+      ${endif}
+      StrCpy $yabDeleteConfirmed ""
       StrCpy $0 $INSTDIR
       StrCpy $1 $installMode
       !ifmacrodef UAC_AsUser_Call
@@ -136,10 +222,7 @@
       !else
         Call un.yabRemoveAccountData
       !endif
-      IfFileExists "$INSTDIR\config" +4 0
-      IfFileExists "$INSTDIR\data" +3 0
-      Delete "$INSTDIR\.yab-data-owner"
-      Delete "$INSTDIR\desktop-update.json"
+      !insertmacro yabRemoveDataMarkers
       ClearErrors
     FunctionEnd
 
@@ -272,7 +355,7 @@
 !macroend
 
 !macro yabUninstallDataPage
-  UninstPage custom un.yabDataPageCreate
+  UninstPage custom un.yabDataPageCreate un.yabDataLeave
 !macroend
 
 !ifmacrondef yabUnregisteredUninstallNotice
@@ -309,6 +392,7 @@
   !endif
   Call un.yabInitTheme
   StrCpy $yabKeepAppData ${BST_CHECKED}
+  StrCpy $yabDeleteConfirmed ""
   ; Honor the existing explicit silent-uninstall flag; ordinary /S keeps data.
   ${GetParameters} $R0
   ClearErrors
@@ -323,6 +407,7 @@
       Abort "$(yabDeleteRequiresSilent)"
     ${endif}
     StrCpy $yabKeepAppData ${BST_UNCHECKED}
+    StrCpy $yabDeleteConfirmed "silent"
   ${endif}
 !macroend
 
