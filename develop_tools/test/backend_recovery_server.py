@@ -49,6 +49,8 @@ def main():
     def set_with_failure(service, config, params):
         if params['key'] == 'main_story_regions' and params['value'] == 'reject':
             raise ValueError('模拟章节保存失败')
+        if params['key'] == 'name' and params['value'] == 'reject rename':
+            raise ValueError('模拟改名失败')
         result = config_set(service, config, params)
         if params.get('value') == '192.0.2.33':
             time.sleep(0.5)  # allow the page to switch profiles before the acknowledgement

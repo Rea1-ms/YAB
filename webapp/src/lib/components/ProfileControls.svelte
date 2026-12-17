@@ -35,7 +35,7 @@
   let showRename = $state(false);
   let renameValue = $state('');
   let renameDir = $state('');
-  let saveName: ((name: string) => Promise<boolean>) | undefined;
+  let saveName = $state<(name: string) => Promise<boolean>>();
   $effect(() => {
     if (showRename && dir !== renameDir) showRename = false;
     if (!showRename) {
@@ -90,7 +90,12 @@
     const submit = saveName;
     if (target !== dir || !submit) return;
     const saved = await submit(name);
-    if (target === dir && submit === saveName && (saved || get(editor(target).conflict)))
+    if (
+      target === dir &&
+      submit === saveName &&
+      renameValue.trim() === name &&
+      (saved || get(editor(target).conflict))
+    )
       showRename = false;
   }
 
@@ -147,19 +152,21 @@
   />
 </Modal>
 
-<Modal
-  bind:open={showRename}
-  title={$t('重命名「{0}」').replace('{0}', () => currentName)}
-  confirmText="确定"
-  onconfirm={doRename}
->
-  <input
-    class="input"
-    aria-label={$t('新的显示名称')}
-    placeholder={$t('新的显示名称')}
-    bind:value={renameValue}
-  />
-</Modal>
+{#key saveName}
+  <Modal
+    bind:open={showRename}
+    title={$t('重命名「{0}」').replace('{0}', () => currentName)}
+    confirmText="确定"
+    onconfirm={doRename}
+  >
+    <input
+      class="input"
+      aria-label={$t('新的显示名称')}
+      placeholder={$t('新的显示名称')}
+      bind:value={renameValue}
+    />
+  </Modal>
+{/key}
 
 <Modal bind:open={showDelete} title={$t('删除配置')} confirmText="删除" danger onconfirm={doDelete}>
   <p>{$t('确认删除配置「{0}」？该操作不可恢复。').replace('{0}', () => currentName)}</p>

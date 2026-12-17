@@ -211,8 +211,8 @@ class ProfileEditor {
 
   // The dialog owns this snapshot. Opening or cancelling it never marks the page dirty.
   beginRename() {
-    const revision = this.base?._revision;
-    return (name: string) => this.save('set', { name }, { revision });
+    const session = { revision: this.base?._revision };
+    return (name: string) => this.save('set', { name }, session);
   }
 
   save(method: string, values: ConfigArgs, rename?: { revision: unknown }): Promise<boolean> {
@@ -231,10 +231,11 @@ class ProfileEditor {
     this.changes = this.changes.filter((c) => !Object.keys(c.values).every((k) => k in values));
     this.changes.push(change);
     this.publish();
-    return (this.queue = this.queue.then(() => this.send(change, rename?.revision)));
+    return (this.queue = this.queue.then(() => this.send(change, rename)));
   }
 
-  private async send(change: Change, revision = this.base?._revision): Promise<boolean> {
+  private async send(change: Change, rename?: { revision: unknown }): Promise<boolean> {
+    const revision = rename ? rename.revision : this.base?._revision;
     if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
     const { method, values } = change;
     const key = Object.keys(values)[0];
@@ -244,6 +245,8 @@ class ProfileEditor {
     this.busy = false;
     if (result?.type === 'ack') {
       const written = result.snapshot;
+      // A later edit in the same dialog may build only on its own successful write.
+      if (rename) rename.revision = written._revision;
       if (revision !== written._revision) {
         this.ignored.add(revision);
         if (this.ignored.size > 128) this.ignored.delete(this.ignored.values().next().value!);
