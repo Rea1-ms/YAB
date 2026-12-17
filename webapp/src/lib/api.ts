@@ -5,6 +5,7 @@ import type {
   ConfigArgs,
   EventItem,
   HelpLangEntry,
+  LogEntry,
   PushChannel,
   ShaTestResult,
   UpdateInfo,
@@ -31,6 +32,11 @@ async function request<Result>(
 }
 
 export const api = {
+  async diagnostics(): Promise<LogEntry[]> {
+    const response = await fetch('/api/diagnostics', { cache: 'no-store', redirect: 'error' });
+    if (!response.ok) throw new Error('无法读取系统日志');
+    return response.json();
+  },
   profiles: {
     create: (name: string) => request<null>('ConfigScan', 'add', { name }),
     remove: (dir: string) => request<null>('ConfigScan', 'delete', { name: dir }),

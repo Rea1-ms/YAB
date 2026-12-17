@@ -242,7 +242,7 @@
         id={assetsId}
         visible={!assetsHidden || !showTasks}
       />
-    {:else if section === 'logs'}<RunLog {entries} />
+    {:else if section === 'logs'}{#key dir}<RunLog {entries} />{/key}
     {:else if section === 'shortcuts' && showShortcuts}
       {#each tools as tool (tool.id)}
         {#each tool.contributions?.home ?? [] as card (card.id)}

@@ -20,6 +20,8 @@ from server.app import SPAStaticFiles, create_app
 def main():
     scratch = Path(sys.argv[1]).resolve()
     os.chdir(scratch)
+    for name in ('YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'YAB_LOG_ROOT', 'BAAS_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
+        os.environ.pop(name, None)
     path = scratch / 'config/account/config.json'
     path.parent.mkdir(parents=True)
     data = json.loads(DEFAULT_CONFIG)
@@ -27,6 +29,9 @@ def main():
     data.update(name='通知验证', push_telegram_bot_token='offline-ui-token',
                 push_telegram_chat_id='-123', push_telegram_proxy='http://127.0.0.1:1080')
     path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    second = scratch / 'config/default_config/config.json'
+    second.parent.mkdir()
+    second.write_text(DEFAULT_CONFIG, encoding='utf-8')
     calls = []
 
     def deliver(method, _url, **_kwargs):
@@ -41,16 +46,36 @@ def main():
                       'app_id': kwargs['app_id']})
         (scratch / 'deliveries.json').write_text(json.dumps(calls), encoding='utf-8')
 
-    with socket.socket() as listener, patch('server.service.BaasService.init_ocr'), \
+    with socket.socket() as listener, \
             patch('requests.Session.request', side_effect=deliver), \
             patch('core.notification._notify', side_effect=native_delivery):
         listener.bind(('127.0.0.1', 0))
         listener.listen()
         port = listener.getsockname()[1]
         app = create_app(serve_webapp=False, access_token='', listener={'host': '127.0.0.1', 'port': port})
-        app.routes.append(Mount('/', SPAStaticFiles(directory=os.environ['YAB_PUSH_TEST_FRONTEND'], html=True)))
-        print(f'PUSH_UI_URL=http://127.0.0.1:{port}', flush=True)
-        uvicorn.Server(uvicorn.Config(app, log_level='error')).run(sockets=[listener])
+        from starlette.routing import Route
+        from starlette.responses import JSONResponse
+        from server.diagnostics import Journal
+        from server.service import BaasService
+
+        Journal().event(3, 'system-example password=ISOLATED_MARK')
+
+        def seed(service, *args):
+            service.hub.log('account', 1, 'needle ignored')
+            service.hub.log('account', 2, 'NEEDLE first password=ISOLATED_MARK')
+            service.hub.log('account', 2, 'other')
+            service.hub.log('default_config', 2, 'another profile')
+
+            async def append(request):
+                service.hub.log('account', 2, 'needle second')
+                return JSONResponse({})
+
+            app.routes.insert(0, Route('/fixture', append))
+
+        with patch.object(BaasService, 'init_ocr', seed):
+            app.routes.append(Mount('/', SPAStaticFiles(directory=os.environ['YAB_PUSH_TEST_FRONTEND'], html=True)))
+            print(f'PUSH_UI_URL=http://127.0.0.1:{port}', flush=True)
+            uvicorn.Server(uvicorn.Config(app, log_level='error')).run(sockets=[listener])
 
 
 if __name__ == '__main__':
