@@ -5,6 +5,7 @@ import os
 import shutil
 import threading
 import time
+from uuid import uuid4
 from dataclasses import asdict
 from pathlib import Path
 
@@ -88,6 +89,7 @@ class BaasService:
         self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
         self._stop_events = {}
+        self._exit_codes = {}
         self._desktop_update_pending = False
         self.config_errors = {}
         self.listener = None
@@ -151,6 +153,7 @@ class BaasService:
         with self._control_lock:
             return self.states.setdefault(config, {
                 'running': False, 'button': '启动', 'current': '', 'waiting': [], 'runtime_device': None,
+                'mode': None, 'run_id': None, 'started_at': None, 'ended_at': None, 'exit_code': None,
             }).copy()
 
     def _set_state(self, config, **patch):
@@ -220,6 +223,7 @@ class BaasService:
             self._set_state(config, current=tasks[0] if tasks else '', waiting=tasks[1:])
 
     def _on_exit(self, config, code):
+        self._exit_codes[config] = code
         self._on_button(config, '启动')
         self.hub.log(config, 1, '-- YAB Exited --')
 
@@ -247,6 +251,31 @@ class BaasService:
         )
         return task
 
+    def control(self, config, action, params):
+        # Legacy UI commands are unconditional. Maintenance names the run under the launch lock.
+        if not params:
+            return self.start(config) if action == 'start' else self.stop(config)
+        with self._control_lock:
+            state = self.get_state(config)
+            if (not state['run_id'] or state['run_id'] != params.get('run_id')
+                    or state['mode'] != 'scheduler' or state['current'] == '正在停止'
+                    or state['running'] != (action == 'stop')):
+                raise ValueError('运行已变化')
+            if action == 'stop':
+                self.stop(config)
+                return state['run_id']
+            if self._busy(config) or state['exit_code'] != 130:
+                raise ValueError('不能恢复此运行')
+            self.start(config)
+            return self.get_state(config)['run_id']
+
+    def _finish(self, config, code):
+        self._exit_codes.pop(config, None)
+        self.threads.pop(config, None)
+        self._stop_events.pop(config, None)
+        self._set_state(config, running=False, button='启动', current='', waiting=[],
+                        runtime_device=None, ended_at=time.time(), exit_code=code)
+
     def start(self, config):
         return self._launch(config)
 
@@ -261,24 +290,24 @@ class BaasService:
                 if task is not None:
                     raise ValueError('配置正在运行，请先停止')
                 return
-            t = self._create_thread(config)
-            cancelled = threading.Event()
-            args = (config, t, task, cancelled)
-            if plugin is not None:
-                args += (plugin,)
-            worker = threading.Thread(target=self._run, args=args,
-                                      daemon=True, name=f'baas-{config}')
-            self.threads[config] = t
-            self.workers[config] = worker
-            self._stop_events[config] = cancelled
-            self._set_state(config, running=True, button='停止', current='初始化', waiting=[], runtime_device=None)
+            self._set_state(config, running=True, button='停止', current='初始化', waiting=[],
+                            runtime_device=None, mode='scheduler' if task is None else 'single',
+                            run_id=uuid4().hex, started_at=time.time(), ended_at=None, exit_code=None)
             try:
+                t = self._create_thread(config)
+                cancelled = threading.Event()
+                args = (config, t, task, cancelled)
+                if plugin is not None:
+                    args += (plugin,)
+                worker = threading.Thread(target=self._run, args=args,
+                                          daemon=True, name=f'baas-{config}')
+                self.threads[config] = t
+                self.workers[config] = worker
+                self._stop_events[config] = cancelled
                 worker.start()
             except Exception:
-                self._set_state(config, running=False, button='启动', current='', waiting=[], runtime_device=None)
-                self.threads.pop(config, None)
+                self._finish(config, 1)
                 self.workers.pop(config, None)
-                self._stop_events.pop(config, None)
                 raise
 
             if plugin is not None:
@@ -325,16 +354,16 @@ class BaasService:
             else:
                 self._set_state(config, current=task)
                 self.hub.log(config, 1, f'Run task: {task}')
-                t.send('solve', task)
+                if t.send('solve', task) is False:
+                    error = RuntimeError('单次任务未完成')
         except Exception as e:
             error = e
             self.hub.log(config, 3, f'Script error: {e}')
         finally:
             with self._control_lock:
                 if self.threads.get(config) is t:
-                    self._set_state(config, running=False, button='启动', current='', waiting=[], runtime_device=None)
-                    self.threads.pop(config, None)
-                    self._stop_events.pop(config, None)
+                    code = self._exit_codes.get(config, 0)
+                    self._finish(config, 1 if error else 130 if cancelled.is_set() else code)
             if plugin is not None:
                 _, outcome = plugin
                 if cancelled.is_set():

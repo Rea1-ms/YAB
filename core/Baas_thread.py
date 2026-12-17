@@ -486,6 +486,8 @@ class Baas_thread:
                         retry_at = self.defer_for_maintenance()
         except Exception:
             self.logger.error(traceback.format_exc())
+            if self.exit_signal is not None:
+                self.exit_signal.emit(1)
 
     def defer_for_maintenance(self):
         retry_at = self.scheduler.defer_for_maintenance()

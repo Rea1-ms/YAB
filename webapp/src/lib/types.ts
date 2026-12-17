@@ -46,6 +46,11 @@ export interface LogEntry {
 
 /** State topic：运行状态 */
 export interface RuntimeState {
+  mode?: 'scheduler' | 'single' | null;
+  run_id?: string | null;
+  started_at?: number | null;
+  ended_at?: number | null;
+  exit_code?: number | null;
   runtime_device?: string | null;
   running: boolean;
   button: string;

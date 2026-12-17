@@ -107,8 +107,8 @@ def register_topics(hub: Hub, service: BaasService):
     hub.register_provider('EventConfig', service.provide_event_config)
     hub.register_provider('Panels', service.provide_panels)
 
-    hub.register_rpc('State', 'start', lambda config, _params: service.start(config))
-    hub.register_rpc('State', 'stop', lambda config, _params: service.stop(config))
+    hub.register_rpc('State', 'start', lambda config, params: service.control(config, 'start', params))
+    hub.register_rpc('State', 'stop', lambda config, params: service.control(config, 'stop', params))
     hub.register_rpc('State', 'run_task', lambda config, params: service.run_task(config, params['task']))
 
     register_write('ConfigScan', 'add', lambda _config, params: service.config_add(params['name']))

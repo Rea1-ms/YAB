@@ -359,6 +359,44 @@ class WorkerTests(ScratchTest):
         self.addCleanup(finish)
         return task
 
+    def test_run_identity_and_conditional_control(self):
+        s = self.service
+        self.assertIsNone(s.get_state('account')['run_id'])
+        t = self.task()
+        s.start('account')
+        self.assertTrue(t.executing.wait(2))
+        first = s.get_state('account')
+        self.assertEqual(first['mode'], 'scheduler')
+        self.assertIsNone(first['ended_at'])
+        s.start('account')
+        self.assertEqual(first, s.get_state('account'))
+        with self.assertRaises(ValueError):
+            s.control('account', 'stop', {'run_id': 'old'})
+        self.assertEqual(s.control('account', 'stop', {'run_id': first['run_id']}), first['run_id'])
+        t.release.set()
+        s.workers['account'].join(2)
+        last = s.get_state('account')
+        self.assertEqual(last['exit_code'], 130)
+        self.assertGreaterEqual(last['ended_at'], first['started_at'])
+        t = self.task()
+        s.run_task('account', 'test')
+        second = s.get_state('account')
+        self.assertNotEqual(first['run_id'], second['run_id'])
+        self.assertEqual(second['mode'], 'single')
+        self.assertIsNone(second['exit_code'])
+        t.release.set()
+        s.workers['account'].join(2)
+        self.assertEqual(s.get_state('account')['exit_code'], 0)
+
+    def test_create_failure_is_terminal(self):
+        self.service._create_thread = Mock(side_effect=RuntimeError)
+        with self.assertRaises(RuntimeError):
+            self.service.start('account')
+        state = self.service.get_state('account')
+        self.assertTrue(state['run_id'])
+        self.assertEqual(state['exit_code'], 1)
+        self.assertFalse(state['running'])
+
     def test_runtime_device_push_reconnect_and_stop(self):
         task = self.task(block_init=True)
         self.service.start('account')
