@@ -35,6 +35,8 @@ class Hub:
         self._pending = []
         self._pending_lock = threading.Lock()
         self._flush_scheduled = False
+        # Loop-owned send tails for topics whose pushes are complete snapshots.
+        self._full_sends = {}  # (ws, topic) -> last scheduled send or None
 
     # ---------- registration ----------
 
@@ -81,22 +83,31 @@ class Hub:
     def _broadcast(self, topic, op, value):
         msg = json.dumps({'t': topic, 'o': op, 'v': value}, ensure_ascii=False, default=str)
         for ws in list(self.topics.get(topic, ())):
-            self._send(ws, msg)
+            key = (ws, topic)
+            if key in self._full_sends:
+                self._queue_full(key, msg)
+            else:
+                self._send(ws, msg)
 
-    def _send(self, ws, text):
+    def _queue_full(self, key, text):
+        # A slow send cannot be overtaken by a later snapshot on this subscription.
+        tail = self._send(key[0], text, self._full_sends[key])
+        self._full_sends[key] = tail
+        return tail
+
+    def _send(self, ws, text, previous=None):
         async def _send():
             try:
+                if previous is not None:
+                    await previous
                 await ws.send_text(text)
             except Exception:
                 self._drop(ws)
 
-        asyncio.ensure_future(_send())
+        return asyncio.create_task(_send())
 
     def _drop(self, ws):
-        for topic in self.subs.get(ws, ()):  # noqa
-            targets = self.topics.get(topic)
-            if targets:
-                targets.discard(ws)
+        self.disconnect(ws)
 
     # ---------- connection lifecycle (loop context) ----------
 
@@ -105,6 +116,7 @@ class Hub:
 
     def disconnect(self, ws):
         for topic in self.subs.pop(ws, ()):  # noqa
+            self._full_sends.pop((ws, topic), None)
             targets = self.topics.get(topic)
             if targets:
                 targets.discard(ws)
@@ -118,16 +130,41 @@ class Hub:
             if provider is None:
                 await ws.send_text(json.dumps({'t': topic, 'e': f'Unknown topic: {prefix}'}))
                 return
+            ordered = prefix in ('State', 'ConfigArg')
+            if ordered:
+                # Register before yielding. A concurrent full push supersedes the
+                # provider result, but every transition must still be delivered.
+                key = (ws, topic)
+                first = key not in self._full_sends
+                self._register(ws, topic)
+                before = self._full_sends.setdefault(key, None)
             try:
                 full = await asyncio.to_thread(provider, arg or None)
-            except ConfigFileError as error:
+            except BaseException as error:
+                if ordered and first:
+                    await self.unsubscribe(ws, topic)
+                if not isinstance(error, ConfigFileError):
+                    raise
                 await ws.send_text(json.dumps({'t': topic, 'e': str(error)}, ensure_ascii=False))
                 return
-        self.subs.setdefault(ws, set()).add(topic)
-        self.topics.setdefault(topic, set()).add(ws)
+            if ordered:
+                if key not in self._full_sends:
+                    return
+                tail = self._full_sends[key]
+                if tail is before:
+                    msg = json.dumps({'t': topic, 'o': 'full', 'v': full}, ensure_ascii=False, default=str)
+                    tail = self._queue_full(key, msg)
+                await asyncio.shield(tail)
+                return
+        self._register(ws, topic)
         await ws.send_text(json.dumps({'t': topic, 'o': 'full', 'v': full}, ensure_ascii=False, default=str))
 
+    def _register(self, ws, topic):
+        self.subs.setdefault(ws, set()).add(topic)
+        self.topics.setdefault(topic, set()).add(ws)
+
     async def unsubscribe(self, ws, topic):
+        self._full_sends.pop((ws, topic), None)
         self.subs.get(ws, set()).discard(topic)
         targets = self.topics.get(topic)
         if targets:

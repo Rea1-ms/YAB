@@ -1,5 +1,6 @@
 """Offline regressions for worker ownership, startup, paths, and gestures."""
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -63,6 +64,133 @@ class FakeTask:
         else:
             self.executing.set()
             self.release.wait(5)
+
+
+class StateSubscriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def race(self, repeat, stop):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        frames = []
+
+        class Socket:
+            async def send_text(self, text):
+                frames.append(json.loads(text)['v'])
+
+        ws = Socket()
+        hub.connect(ws)
+        topic = 'State:account'
+        captured = asyncio.Event()
+        release = threading.Event()
+        with patch('server.service.config_path'), patch('server.plugins.manager.PluginManager'):
+            service = BaasService(hub)
+            service.ocr_ready = True
+            task = FakeTask(service, 'account')
+            service._create_thread = Mock(return_value=task)
+            service.start('account')
+            try:
+                self.assertTrue(await asyncio.to_thread(task.executing.wait, 2))
+                task.device_signal.emit('192.0.2.1:5555')
+                await asyncio.sleep(0)
+                if repeat:
+                    hub.register_provider('State', service.get_state)
+                    await hub.subscribe(ws, topic)
+
+                def paused(config):
+                    snapshot = service.get_state(config)
+                    loop.call_soon_threadsafe(captured.set)
+                    if not release.wait(5):
+                        raise TimeoutError('state provider blocked')
+                    return snapshot
+
+                hub.register_provider('State', paused)
+                subscription = asyncio.create_task(hub.subscribe(ws, topic))
+                await asyncio.wait_for(captured.wait(), 2)
+                if stop:
+                    service.stop('account')
+                    task.release.set()
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                    self.assertFalse(service.workers['account'].is_alive())
+                else:
+                    task.device_signal.emit(None)
+                    task.device_signal.emit('192.0.2.2:5555')
+                # FIFO marker after push callbacks, then after their scheduled sends.
+                drained = asyncio.Event()
+                loop.call_soon(loop.call_soon, drained.set)
+                await asyncio.wait_for(drained.wait(), 2)
+                release.set()
+                await asyncio.wait_for(subscription, 2)
+                actual = service.get_state('account')
+                trace = [(v['running'], v['runtime_device']) for v in frames]
+                self.assertEqual(frames[-1], actual, trace)
+                expected = [(True, '192.0.2.1:5555')] if repeat else []
+                expected.append((True, None))
+                if stop:
+                    expected.extend([(True, None), (False, None)])
+                else:
+                    expected.append((True, '192.0.2.2:5555'))
+                self.assertEqual(trace, expected)
+            finally:
+                release.set()
+                task.release.set()
+                await asyncio.to_thread(service.workers['account'].join, 2)
+                hub.disconnect(ws)
+
+    async def test_slow_snapshot_preserves_push_order_without_blocking_other_topics(self):
+        from server.hub import Hub
+
+        hub = Hub()
+        hub.set_loop(asyncio.get_running_loop())
+        topic = 'State:account'
+        hub.register_provider('State', lambda _: 'initial')
+        blocked, release, other = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        sent = []
+
+        class Socket:
+            async def send_text(self, text):
+                frame = json.loads(text)
+                if frame['t'] == topic:
+                    if frame['v'] == 'initial':
+                        blocked.set()
+                        await release.wait()
+                    sent.append(frame['v'])
+                elif frame['o'] == 'add':
+                    other.set()
+
+        ws = Socket()
+        hub.connect(ws)
+        await hub.subscribe(ws, 'Log:account')
+        pending = asyncio.create_task(hub.subscribe(ws, topic))
+        try:
+            await asyncio.wait_for(blocked.wait(), 2)
+            hub.push(topic, 'full', None)
+            hub.push(topic, 'full', 'new')
+            hub.log('account', 1, 'progress')
+            await asyncio.wait_for(other.wait(), 2)
+            self.assertEqual(sent, [])
+        finally:
+            release.set()
+            await asyncio.wait_for(pending, 2)
+        hub.register_provider('State', lambda _: 'new')
+        await hub.subscribe(ws, topic)
+        self.assertEqual(sent, ['initial', None, 'new', 'new'])
+        await hub.unsubscribe(ws, topic)
+        self.assertNotIn(ws, hub.topics[topic])
+        hub.disconnect(ws)
+
+    async def test_first_subscription_stop(self):
+        await self.race(False, True)
+
+    async def test_first_subscription_switch(self):
+        await self.race(False, False)
+
+    async def test_repeat_subscription_stop(self):
+        await self.race(True, True)
+
+    async def test_repeat_subscription_switch(self):
+        await self.race(True, False)
 
 
 class WorkerTests(ScratchTest):
