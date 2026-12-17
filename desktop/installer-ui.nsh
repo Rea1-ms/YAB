@@ -298,8 +298,15 @@ Var yabSidebarBitmap
         Call un.InstModeChange
         ${NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
         ${if} $0 == ${BST_CHECKED}
+          ${if} $installMode != "all"
+            Call un.yabResetDataChoice
+          ${endif}
           StrCpy $installMode "all"
         ${else}
+          ${if} $installMode != "CurrentUser"
+          ${orIf} $0 != ${BST_UNCHECKED}
+            Call un.yabResetDataChoice
+          ${endif}
           StrCpy $installMode "CurrentUser"
         ${endif}
       FunctionEnd

@@ -10,7 +10,7 @@ const { desktopLocations } = require('../runtime.cjs');
 const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
-  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json',
 ]);
 
 async function nsisCompiler() {
@@ -128,6 +128,16 @@ SectionEnd
   assert.equal(otherPaths.userData, path.join(local, 'YAB/all-users/data'));
 });
 
+test('compiled multi-user initialization binds cleanup to the requested registration and directory', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('uninstall-targets-');
+  require('./uninstall-targets.cjs')(path.resolve(__dirname, '..'), compiler, scratch);
+  t.diagnostic(`Mock registrations and cleanup paths: ${scratch}`);
+});
+
 test('compiled uninstall policy preserves data by default and during upgrades', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -238,6 +248,12 @@ Function un.onInit
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
   ReadEnvStr $installMode "YAB_PREVIEW_MODE"
   ReadEnvStr $testInner "YAB_PREVIEW_INNER"
+  StrCpy $yabEntryDir $INSTDIR
+  @{if} $installMode == "all"
+    StrCpy $yabRegisteredMachine $INSTDIR
+  @{else}
+    StrCpy $yabRegisteredUser $INSTDIR
+  @{endif}
   StrCpy $testUpdated "0"
   StrCpy $testEmptyAttempts 0
   ReadEnvStr $testEmptyBusy "YAB_PREVIEW_EMPTY_BUSY"
@@ -350,7 +366,7 @@ SectionEnd
       execute(uninstaller, ['/S', ...scenario.args, `_?=${directory}`], {
         env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0',
           YAB_PREVIEW_LANGUAGE: scenario.language || '2052', YAB_PREVIEW_READING: scenario.reading || '0',
-          YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'current', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
+          YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'CurrentUser', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
       });
       const lines = (await fs.readFile(path.join(scratch, 'result.txt'), 'utf8')).trim().split(/\r?\n/);
       assert.equal(lines[0], `state=${scenario.state}`, scenario.name);
@@ -1660,7 +1676,10 @@ RequestExecutionLevel user
 !macroend
 Function un.onInit
   ReadEnvStr $LANGUAGE "YAB_PREVIEW_LANGUAGE"
-  StrCpy $installMode "current"
+  StrCpy $installMode "CurrentUser"
+  StrCpy $yabEntryDir $INSTDIR
+  StrCpy $yabRegisteredUser $INSTDIR
+  StrCpy $yabRegisteredMachine ""
   !insertmacro customUnInit
 FunctionEnd
 Function un.inspectWelcome

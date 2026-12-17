@@ -112,6 +112,17 @@
     Var yabDeleteConfirmed
     Var yabDeleteDir
     Var yabDeleteScope
+    Var yabEntryDir
+    Var yabRegisteredUser
+    Var yabRegisteredMachine
+    Var yabRequestedScope
+
+    Function un.yabResetDataChoice
+      StrCpy $yabKeepAppData ${BST_CHECKED}
+      StrCpy $yabDeleteConfirmed ""
+      StrCpy $yabDeleteDir ""
+      StrCpy $yabDeleteScope ""
+    FunctionEnd
 
     ; Back may return to the scope selector. Only restore a choice made
     ; for the very same installation, never transfer it to a new target.
@@ -120,7 +131,7 @@
       ${if} $yabDeleteDir S!= $INSTDIR
       ${orIf} $yabDeleteScope S!= $installMode
       ${orIf} $INSTDIR == ""
-        StrCpy $yabKeepAppData ${BST_CHECKED}
+        Call un.yabResetDataChoice
       ${endif}
     FunctionEnd
 
@@ -191,7 +202,7 @@
       Call un.yabReadDataChoice
       System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData")'
       ${if} $yabDataReading != $yabKeepAppData
-        StrCpy $yabKeepAppData ${BST_CHECKED}
+        Call un.yabResetDataChoice
       ${endif}
     FunctionEnd
 
@@ -212,10 +223,13 @@
       ${if} $yabKeepAppData != ${BST_UNCHECKED}
         Return
       ${endif}
+      ${if} $yabDeleteDir S!= $INSTDIR
+      ${orIf} $yabDeleteScope S!= $installMode
+        Call un.yabResetDataChoice
+        Return
+      ${endif}
       ${if} $yabDeleteConfirmed == "page"
         ${if} $yabDataReading != ${BST_UNCHECKED}
-        ${orIf} $yabDeleteDir S!= $INSTDIR
-        ${orIf} $yabDeleteScope S!= $installMode
           Return
         ${endif}
       ${elseIf} $yabDeleteConfirmed != "silent"
@@ -245,9 +259,10 @@
     ; without treating the trailing uninstaller directory as more switches.
     Function un.yabSilentDataChoice
       System::Store S
+      StrCpy $yabRequestedScope ""
       StrCpy $6 0 ; cleanup flags
       StrCpy $7 0 ; silent flags
-      StrCpy $8 0 ; scope selectors
+      StrCpy $8 0 ; only accept an elevation prefix at the start
       StrCpy $9 0 ; unknown or conflicting arguments
       System::Call 'kernel32::GetCommandLineW() p.r0'
       System::Call 'shell32::CommandLineToArgvW(p r0, *i .r1) p.r2'
@@ -257,6 +272,7 @@
           IntOp $1 $1 - 1
           IntPtrOp $3 $3 + ${NSIS_PTR_SIZE}
           System::Call '*$3(w.r5)'
+          IntOp $8 $8 + 1
           StrCpy $0 $5 3
           ${if} $0 == "_?="
             ${exitDo}
@@ -266,9 +282,40 @@
             IntOp $7 $7 + 1
           ${elseIf} $5 == "/currentuser"
           ${orIf} $5 == "/allusers"
-            IntOp $8 $8 + 1
+            ${if} $yabRequestedScope != ""
+              StrCpy $9 1
+            ${endif}
+            ${if} $5 == "/allusers"
+              StrCpy $yabRequestedScope "all"
+            ${else}
+              StrCpy $yabRequestedScope "CurrentUser"
+            ${endif}
           ${elseIf} $5 S!= "--keep-shortcuts"
-            StrCpy $9 1
+            ; The elevation plugin prefixes the original command with
+            ; /UAC:%X /NCRC. Only the actual inner machine process may use it.
+            !ifdef UAC_IsInnerInstance
+            StrCpy $0 $5 5
+            ${if} $8 == 1
+            ${andIf} $0 S== "/UAC:"
+            ${andIf} $1 > 1
+            ${andIf} $installMode == "all"
+            ${andIf} ${UAC_IsInnerInstance}
+              StrCpy $0 $5 "" 5
+              IntFmt $4 "%X" "0x$0"
+              IntOp $1 $1 - 1
+              IntPtrOp $3 $3 + ${NSIS_PTR_SIZE}
+              System::Call '*$3(w.r5)'
+              ${if} $0 S!= $4
+              ${orIf} $0 == "0"
+              ${orIf} $5 S!= "/NCRC"
+                StrCpy $9 1
+              ${endif}
+            ${else}
+              StrCpy $9 1
+            ${endif}
+            !else
+              StrCpy $9 1
+            !endif
           ${endif}
         ${loop}
         System::Call 'kernel32::LocalFree(p r2)'
@@ -278,15 +325,32 @@
           System::Store L
           Abort "$(yabCannotDeleteOnUpdate)"
         ${endif}
+        ; The builder parses raw options, then reads the registration again.
+        ; Neither a fallback folder nor a different scope grants permission.
+        ${if} $installMode == "all"
+          StrCpy $yabDeleteDir $yabRegisteredMachine
+        ${elseIf} $installMode == "CurrentUser"
+          StrCpy $yabDeleteDir $yabRegisteredUser
+        ${else}
+          StrCpy $9 1
+        ${endif}
+        ${if} $yabRequestedScope != ""
+        ${andIf} $yabRequestedScope S!= $installMode
+          StrCpy $9 1
+        ${endif}
         ${ifNot} ${Silent}
         ${orIf} $7 != 1
         ${orIf} $6 != 1
-        ${orIf} $8 > 1
+        ${orIf} $yabDeleteDir == ""
+        ${orIf} $yabRegisteredMachine == $yabRegisteredUser
+        ${orIf} $yabDeleteDir S!= $INSTDIR
+        ${orIf} $yabEntryDir S!= $INSTDIR
         ${orIf} $9 != 0
           System::Store L
           Abort "$(yabDeleteRequiresSilent)"
         ${endif}
         StrCpy $yabKeepAppData ${BST_UNCHECKED}
+        StrCpy $yabDeleteScope $installMode
         StrCpy $yabDeleteConfirmed "silent"
       ${endif}
       System::Store L
@@ -433,6 +497,10 @@
 ; These are the two InstallLocation values read by the assisted installer.
 ; Its silent old-version removal also supports legacy registrations without them.
 !macro yabRequireUninstallRegistration
+  ; Take the snapshot before initMultiUser changes flags or overwrites INSTDIR.
+  StrCpy $yabEntryDir $INSTDIR
+  StrCpy $yabRegisteredUser $perUserInstallationFolder
+  StrCpy $yabRegisteredMachine $perMachineInstallationFolder
   ${ifNot} ${Silent}
     StrCpy $R0 $perUserInstallationFolder
     ${if} ${isForAllUsers}
