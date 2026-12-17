@@ -2,8 +2,6 @@ param([int]$PreviewProcessId, [string]$Executable, [string]$ReportPath, [string]
 $ErrorActionPreference = 'Stop'
 # Inspect only the explicitly launched, isolated preview. Never search by the
 # product name or send input to another installer or a running application.
-$preview = Get-Process -Id $PreviewProcessId
-if ($preview.Path -ne $Executable) { throw 'The preview process does not match the requested executable.' }
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -15,6 +13,8 @@ public class YabPopupSample {
     public string Prompt { get; set; }
     public uint Thread { get; set; }
     public bool Themed { get; set; }
+    public bool InitiallyThemed { get; set; }
+    public bool Redrawn { get; set; }
     public int Body { get; set; }
     public int Footer { get; set; }
     public int Button { get; set; }
@@ -47,33 +47,45 @@ public static class YabDialogProbe {
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr bitmap);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint flags);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     struct Rect { public int Left, Top, Right, Bottom; }
     static int[] RenderedPixels(IntPtr window, params int[] points) {
-        Rect rect; GetClientRect(window, out rect);
-        IntPtr source = GetDC(window), dc = CreateCompatibleDC(source);
-        IntPtr bitmap = CreateCompatibleBitmap(source, rect.Right, rect.Bottom);
-        IntPtr original = SelectObject(dc, bitmap);
+        var pixels = new int[points.Length / 2];
+        Array.Fill(pixels, -1);
+        Rect rect;
+        if (window == IntPtr.Zero || !GetClientRect(window, out rect) || rect.Right <= 0 || rect.Bottom <= 0) return pixels;
+        IntPtr source = GetDC(window);
+        if (source == IntPtr.Zero) return pixels;
+        IntPtr dc = IntPtr.Zero, bitmap = IntPtr.Zero, original = IntPtr.Zero;
         try {
-            var pixels = new int[points.Length / 2];
-            if (!PrintWindow(window, dc, 3)) {
-                for (int i = 0; i < pixels.Length; i++) pixels[i] = -1;
-                return pixels;
-            }
+            dc = CreateCompatibleDC(source);
+            if (dc == IntPtr.Zero) return pixels;
+            bitmap = CreateCompatibleBitmap(source, rect.Right, rect.Bottom);
+            if (bitmap == IntPtr.Zero) return pixels;
+            original = SelectObject(dc, bitmap);
+            if (original == IntPtr.Zero || !PrintWindow(window, dc, 3)) return pixels;
             for (int i = 0; i < pixels.Length; i++) pixels[i] = GetPixel(dc, points[2 * i], points[2 * i + 1]);
             return pixels;
         } finally {
-            SelectObject(dc, original); DeleteObject(bitmap); DeleteDC(dc); ReleaseDC(window, source);
+            if (original != IntPtr.Zero) SelectObject(dc, original);
+            if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+            if (dc != IntPtr.Zero) DeleteDC(dc);
+            ReleaseDC(window, source);
         }
     }
-    public static List<YabPopupSample> Run(int process, string kind) {
+    public static bool Dispatch(HashSet<string> handled, string prompt, Func<bool> post) {
+        if (handled.Contains(prompt)) return true;
+        return post() && handled.Add(prompt);
+    }
+    public static List<YabPopupSample> Run(Process preview, string kind) {
+        int process = preview.Id;
         var samples = new List<YabPopupSample>();
         var handled = new HashSet<string>();
         var watch = Stopwatch.StartNew();
         var visible = new List<string>();
         while (watch.ElapsedMilliseconds < 25000) {
-            try { if (Process.GetProcessById(process).HasExited) return samples; }
-            catch (ArgumentException) { return samples; }
+            if (preview.HasExited) return samples;
+            Exception failure = null;
             EnumWindows((window, state) => {
                 uint owner; uint thread = GetWindowThreadProcessId(window, out owner);
                 if (owner != process) return true;
@@ -100,7 +112,8 @@ public static class YabDialogProbe {
                     return true;
                 }, IntPtr.Zero);
                 if (button == IntPtr.Zero) return true;
-                RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x185);
+                bool initiallyThemed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero;
+                bool redrawn = RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x185);
                 Thread.Sleep(160);
                 Rect rect; GetClientRect(window, out rect);
                 // Render the explicitly owned HWND instead of reading its screen
@@ -133,18 +146,28 @@ public static class YabDialogProbe {
                     }, IntPtr.Zero);
                     return true;
                 }, IntPtr.Zero);
-                samples.Add(new YabPopupSample { Prompt = prompt, Thread = thread,
+                var sample = new YabPopupSample { Prompt = prompt, Thread = thread,
+                    InitiallyThemed = initiallyThemed, Redrawn = redrawn,
                     Themed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero,
                     Body = body, Footer = footer, Button = buttonColor, ButtonId = GetDlgCtrlID(button),
                     ButtonStyle = GetWindowLong(button, -16) & 15,
-                    StatusBackground = status, StatusCanvas = canvas, HeaderBackgrounds = headers });
-                handled.Add(prompt);
-                // Dispatch the selected real dialog command without requiring
-                // this test process to own the user's foreground window.
-                if (kind == "message") PostMessage(window, 0x111, new IntPtr(GetDlgCtrlID(button)), button);
-                else PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero);
+                    StatusBackground = status, StatusCanvas = canvas, HeaderBackgrounds = headers };
+                uint target;
+                if (preview.HasExited || GetWindowThreadProcessId(window, out target) != thread || target != process
+                    || GetWindowThreadProcessId(button, out target) != thread || target != process) {
+                    failure = new InvalidOperationException("Lost preview ownership: " + prompt);
+                    return false;
+                }
+                if (!Dispatch(handled, prompt, () => kind == "message"
+                    ? PostMessage(window, 0x111, new IntPtr(sample.ButtonId), button)
+                    : PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero))) {
+                    failure = new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "PostMessage failed: " + prompt);
+                    return false;
+                }
+                samples.Add(sample);
                 return true;
             }, IntPtr.Zero);
+            if (failure != null) throw failure;
             // The shell preview opens exactly one picker. Its caller checks
             // the actual cancellation and process exit separately.
             if (kind == "shell" && samples.Count == 1) return samples;
@@ -155,4 +178,10 @@ public static class YabDialogProbe {
     }
 }
 '@
-[YabDialogProbe]::Run($PreviewProcessId, $Kind) | ConvertTo-Json -Depth 3 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+$preview = Get-Process -Id $PreviewProcessId
+try {
+    if ($preview.Path -ne $Executable) { throw 'The preview process does not match the requested executable.' }
+    [YabDialogProbe]::Run($preview, $Kind) | ConvertTo-Json -Depth 3 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+} finally {
+    $preview.Dispose()
+}

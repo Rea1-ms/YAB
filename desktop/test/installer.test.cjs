@@ -7,6 +7,7 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
+const { checkCancel, dialogPixels, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
   'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
@@ -1661,6 +1662,7 @@ XPStyle on
 Var phase
 Var report
 Var description
+!include "${path.join(__dirname, 'modal-sample.nsh')}"
 Page custom testPage
 !insertmacro customPageAfterChangeDir
 !insertmacro MUI_PAGE_INSTFILES
@@ -1688,7 +1690,9 @@ Function inspectModal
     @{if} $phase == 0
       StrCpy $phase 1
       ; Exercise the real Cancel callback and the real native MessageBox.
-      System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 2, p 0)'
+      StrCpy $sampleAttempts 0
+      StrCpy $samplePosted 0
+      !insertmacro postPreview $HWNDPARENT @{WM_COMMAND} 2 0
     @{elseIf} $phase == 2
       System::Call 'user32::IsWindowEnabled(p $HWNDPARENT) i.r1'
       FileWriteUTF16LE $report "resumed=$1$\r$\n"
@@ -1696,7 +1700,7 @@ Function inspectModal
       FileWriteUTF16LE $report "page=$1$\r$\n"
       StrCpy $phase 3
       ; The title-bar close button must use the same confirmation.
-      System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_CLOSE}, p 0, p 0)'
+      !insertmacro postPreview $HWNDPARENT @{WM_CLOSE} 0 0
     @{endif}
     Return
   @{endif}
@@ -1707,30 +1711,17 @@ Function inspectModal
     Return
   @{endif}
   @{if} $phase == 1
-    System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r3'
-    FileWriteUTF16LE $report "themed=$3$\r$\n"
+    !insertmacro sampleModal ""
     GetDlgItem $3 $0 65535
     System::Call 'user32::GetWindowTextW(p r3, w.r4, i @{NSIS_MAX_STRLEN})'
     FileWriteUTF16LE $report "prompt=$4$\r$\n"
-    System::Call 'user32::GetClientRect(p r0, @r3)'
-    System::Call '*$3(i, i, i, i.r4)'
-    System::Call 'user32::GetDC(p r0) p.r5'
-    System::Call 'gdi32::GetPixel(p r5, i 5, i 5) i.r6'
-    FileWriteUTF16LE $report "body=$6$\r$\n"
-    IntOp $4 $4 - 5
-    System::Call 'gdi32::GetPixel(p r5, i 5, i r4) i.r6'
-    FileWriteUTF16LE $report "footer=$6$\r$\n"
-    System::Call 'user32::ReleaseDC(p r0, p r5)'
-    System::Call 'user32::GetDC(p r1) p.r5'
-    System::Call 'gdi32::GetPixel(p r5, i 8, i 7) i.r6'
-    FileWriteUTF16LE $report "button=$6$\r$\n"
-    System::Call 'user32::ReleaseDC(p r1, p r5)'
+    !insertmacro postPreview r0 @{WM_COMMAND} 7 r2
+    StrCpy $samplePosted 1
     StrCpy $phase 2
-    System::Call 'user32::PostMessageW(p r0, i @{WM_COMMAND}, p 7, p r2)'
   @{elseIf} $phase == 3
     FileWriteUTF16LE $report "close-prompt=1$\r$\n"
     @{NSD_KillTimer} inspectModal
-    System::Call 'user32::PostMessageW(p r0, i @{WM_COMMAND}, p 6, p r1)'
+    !insertmacro postPreview r0 @{WM_COMMAND} 6 r1
   @{endif}
 FunctionEnd
 Function recordExit
@@ -1745,21 +1736,8 @@ SectionEnd
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
     assert.ifError(run.error);
-    assert.equal(run.status, 1, 'Yes exits with the native user-cancel result.');
     const report = await fs.readFile(path.join(scratch, `result-${theme}.txt`), 'utf16le');
-    assert.match(report, new RegExp(`themed=${theme === 0 ? 1 : 0}\\r?\\n`));
-    assert.match(report, /prompt=你确实要退出 YAB cancel test 安装程序吗？/);
-    assert.match(report, /resumed=1\r?\npage=Keep this page/);
-    assert.match(report, /close-prompt=1\r?\nexit=1/);
-    const body = Number(report.match(/body=(\d+)/)[1]);
-    const footer = Number(report.match(/footer=(\d+)/)[1]);
-    if (theme === 0) {
-      assert.equal(body, 0x202020, 'The actual native dialog body uses the dark canvas.');
-      assert.equal(footer, 0x202020, 'The native button footer must also be dark.');
-      assert.match(report, new RegExp(`button=${0xFFCD60}\\r?\\n`), 'Reuse the wizard button renderer.');
-    } else {
-      assert.notEqual(body, 0x202020, 'Keep the standard light dialog appearance.');
-    }
+    const { body, footer } = checkCancel(report, theme, run.status);
     t.diagnostic(`theme=${theme}: body=${body}, footer=${footer}`);
   }
 });
@@ -1798,7 +1776,7 @@ RequestExecutionLevel user
 XPStyle on
 Var report
 Var step
-Var sampled
+!include "${path.join(__dirname, 'modal-sample.nsh')}"
 Var expectedButton
 Page custom testPage
 !insertmacro customPageAfterChangeDir
@@ -1825,7 +1803,8 @@ FunctionEnd
 Function showWarnings
   @{NSD_KillTimer} showWarnings
   StrCpy $step 1
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 4
   ; Same flags and prompt as the builder's process/file-in-use warning.
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDRETRY retried
@@ -1833,36 +1812,40 @@ Function showWarnings
   retried:
   FileWriteUTF16LE $report "result-1=4$\r$\n"
   StrCpy $step 2
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 2
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDCANCEL cancelled
   Abort "Cancel was not preserved"
   cancelled:
   FileWriteUTF16LE $report "result-2=2$\r$\n"
   StrCpy $step 3
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 1
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDOK confirmed
   Abort "OK was not preserved"
   confirmed:
   FileWriteUTF16LE $report "result-3=1$\r$\n"
   StrCpy $step 4
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 2
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDCANCEL declined
   Abort "Cancel was not preserved"
   declined:
   FileWriteUTF16LE $report "result-4=2$\r$\n"
   StrCpy $step 5
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   ; Windows uses IDCANCEL for the lone OK control but returns IDOK.
   StrCpy $expectedButton 2
   MessageBox MB_OK|MB_ICONSTOP "YAB 测试错误提示。" /SD IDOK
   FileWriteUTF16LE $report "result-5=1$\r$\n"
   @{NSD_KillTimer} inspectWarning
-  FileClose $report
   ; Leave the timer callback before closing the wizard's main message loop.
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_CLOSE}, p 0, p 0)'
+  !insertmacro postPreview $HWNDPARENT @{WM_CLOSE} 0 0
+  FileClose $report
 FunctionEnd
 Function inspectWarning
   System::Call 'user32::GetLastActivePopup(p $HWNDPARENT) p.r0'
@@ -1873,33 +1856,10 @@ Function inspectWarning
   @{if} $1 P= 0
     Return
   @{endif}
-  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r2'
-  ; Draw synchronously before sampling; a hidden/inactive desktop can return -1.
-  System::Call 'user32::RedrawWindow(p r0, p 0, p 0, i 0x185)'
-  System::Call 'user32::GetDC(p r0) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 5, i 5) i.r6'
-  System::Call 'user32::ReleaseDC(p r0, p r5)'
-  @{if} $6 == -1
-    Return
-  @{endif}
-  @{if} $sampled == 0
-    StrCpy $sampled 1
-    Return
-  @{endif}
-  FileWriteUTF16LE $report "themed-$step=$2$\r$\nbody-$step=$6$\r$\n"
-  System::Call 'user32::GetClientRect(p r0, @r3)'
-  System::Call '*$3(i, i, i, i.r4)'
-  IntOp $4 $4 - 5
-  System::Call 'user32::GetDC(p r0) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 5, i r4) i.r6'
-  System::Call 'user32::ReleaseDC(p r0, p r5)'
-  FileWriteUTF16LE $report "footer-$step=$6$\r$\n"
-  System::Call 'user32::GetDC(p r1) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 8, i 7) i.r6'
-  System::Call 'user32::ReleaseDC(p r1, p r5)'
-  FileWriteUTF16LE $report "button-$step=$6$\r$\n"
-  ; Click the real native button so the MessageBox returns its original ID.
-  System::Call 'user32::PostMessageW(p r1, i @{BM_CLICK}, p 0, p 0)'
+  !insertmacro sampleModal "-$step"
+  ; One real click per prompt, recorded only after a successful post.
+  !insertmacro postPreview r1 @{BM_CLICK} 0 0
+  StrCpy $samplePosted 1
 FunctionEnd
 Section
   SetErrorLevel 17
@@ -1908,20 +1868,17 @@ SectionEnd
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
     assert.ifError(run.error);
-    assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.');
     const report = await fs.readFile(path.join(scratch, `result-${palette.name}.txt`), 'utf16le');
+    assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.\n' + report);
     const themed = palette.theme === 0 && !palette.contrast;
     for (let step = 1; step <= 5; step++) {
-      assert.match(report, new RegExp(`themed-${step}=${Number(themed)}\\r?\\n`), palette.name);
-      const body = Number(report.match(new RegExp(`body-${step}=(-?\\d+)`))[1]);
-      const footer = Number(report.match(new RegExp(`footer-${step}=(-?\\d+)`))[1]);
-      assert.notEqual(body, -1, 'The body pixel must come from a rendered dialog.');
-      assert.notEqual(footer, -1, 'The footer pixel must come from a rendered dialog.');
+      const { body, footer, button } = dialogPixels(report, `-${step}`);
+      assert.match(report, new RegExp(`themed-${step}=${Number(themed)}\\r?\\n`), palette.name + '\n' + report);
       if (themed) {
         assert.equal(body, 0x202020);
         assert.equal(footer, 0x202020);
         const buttonColor = step === 2 || step === 4 ? 0x333333 : 0xFFCD60;
-        assert.match(report, new RegExp(`button-${step}=${buttonColor}\\r?\\n`));
+        assert.equal(button, buttonColor);
       }
     }
     for (const [index, expected] of [4, 2, 1, 2, 1].entries()) {
@@ -2026,15 +1983,10 @@ SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     if (uninstall) execute(generator, ['/S']);
-    const preview = spawn(executable, uninstall ? [`_?=${scratch}`] : [], { windowsHide: true, timeout: 35000 });
-    const finished = new Promise((resolve, reject) => {
-      preview.once('error', reject);
-      preview.once('exit', (code, signal) => resolve({ code, signal }));
-    });
     const pixels = path.join(scratch, `${name}-pixels.json`);
-    execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
-      '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', pixels]);
-    assert.deepEqual(await finished, { code: 0, signal: null }, name);
+    await runPreview(executable, uninstall ? [`_?=${scratch}`] : [], pid =>
+      execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
+        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels]));
     const report = await fs.readFile(path.join(scratch, `${name}.txt`), 'utf8');
     const uiThread = Number(report.match(/ui-thread=(\d+)/)?.[1]);
     const workerThread = Number(report.match(/worker-thread=(\d+)/)?.[1]);
@@ -2047,10 +1999,11 @@ SectionEnd
     const samples = JSON.parse((await fs.readFile(pixels, 'utf8')).replace(/^\uFEFF/, ''));
     assert.equal(samples.length, 6, name);
     for (const [index, sample] of samples.entries()) {
-      assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, name);
-      assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, name);
+      assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, `${name}: ${sample.Prompt}`);
+      assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, `${name}: ${sample.Prompt} ${JSON.stringify(sample)}`);
       assert.notEqual(sample.Body, -1);
       assert.notEqual(sample.Footer, -1);
+      assert.notEqual(sample.Button, -1);
       if (index > 0) {
         assert.notEqual(sample.StatusBackground, -1, `${name}: progress label exists`);
         assert.equal(sample.StatusBackground, sample.StatusCanvas, `${name}: progress label matches its page`);
@@ -2115,15 +2068,10 @@ Section
 SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
-    const preview = spawn(executable, [], { windowsHide: true, timeout: 35000 });
-    const finished = new Promise((resolve, reject) => {
-      preview.once('error', reject);
-      preview.once('exit', (code, signal) => resolve({ code, signal }));
-    });
     const pixels = path.join(scratch, `folder-${theme}.json`);
-    execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
-      '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', pixels, '-Kind', 'folder']);
-    assert.deepEqual(await finished, { code: 0, signal: null });
+    await runPreview(executable, [], pid =>
+      execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
+        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels, '-Kind', 'folder']));
     const report = await fs.readFile(path.join(scratch, `folder-${theme}.txt`), 'utf16le');
     assert.ok(report.endsWith(`selected=${scratch}\r\ncancelled=\r\n`), report);
     const dark = report.startsWith('dark=1');
@@ -2253,6 +2201,11 @@ Function inspectLicenseShield
   @{endif}
 FunctionEnd
 Function inspectModeShield
+  ; Let the real page enter its message loop before sending button clicks.
+  @{NSD_CreateTimer} driveModeShield 50
+FunctionEnd
+Function driveModeShield
+  @{NSD_KillTimer} driveModeShield
   Call readShield
   FileWrite $report "mode=$1$\r$\n"
   @{if} $testStep == 2
@@ -2269,9 +2222,13 @@ Function inspectModeShield
     Quit
   @{endif}
   SendMessage $MultiUser.InstallModePage.CurrentUser @{BM_CLICK} 0 0
+  @{NSD_GetState} $MultiUser.InstallModePage.CurrentUser $0
+  FileWrite $report "click=current,$0,$installMode$\r$\n"
   Call readShield
   FileWrite $report "current=$1$\r$\n"
   SendMessage $MultiUser.InstallModePage.AllUsers @{BM_CLICK} 0 0
+  @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
+  FileWrite $report "click=all,$0,$installMode$\r$\n"
   Call readShield
   FileWrite $report "all=$1$\r$\n"
   ; Simulate only the child notification order here. Real per-monitor moves
@@ -2323,7 +2280,7 @@ SectionEnd
     execute(executable, [], { env: { ...process.env, YAB_PREVIEW_THEME: String(theme) } });
     const lines = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf8')).trim().split(/\r?\n/);
     assert.deepEqual(lines.filter(line => !/^(bitmap|dpi|layout|dpi-reset)=/.test(line)), [
-      'welcome=0', 'license=0', 'mode=0', 'current=0', 'all=1',
+      'welcome=0', 'license=0', 'mode=0', 'click=current,1,CurrentUser', 'current=0', 'click=all,1,all', 'all=1',
       'license=0', 'welcome=0', 'license=0', 'mode=1', 'returned-all=1', 'returned-next',
     ], 'The real install-mode callback owns the shield only while its page is visible.');
     const layouts = lines.filter(line => line.startsWith('layout=')).map(line => line.slice(7).split(',').map(Number));
@@ -2404,9 +2361,9 @@ test('manual reinstall follows the selected scope and fresh directories survive 
     execute(path.join(scratch, 'routing.exe'), []);
     const lines = (await fs.readFile(path.join(scratch, 'result-' + name + '.txt'), 'utf16le')).trim().split(/\r?\n/);
     // Compare the button text the user sees, without accelerator markers or the stock Next arrow.
-    const visible = lines.map(line => line.replace(/^((?:scope|directory)\|)([^|]+)/, (_, prefix, caption) =>
+    const visible = lines.filter(line => !line.startsWith('trace|')).map(line => line.replace(/^((?:scope|directory)\|)([^|]+)/, (_, prefix, caption) =>
       prefix + caption.replaceAll('&', '').replace(/\s*>$/, '')));
-    assert.deepEqual(visible, expected, name);
+    assert.deepEqual(visible, expected, name + '\n' + lines.join('\n'));
   }
 
   await preview('current', { personal }, ['all', 'current', 'next'], [

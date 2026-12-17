@@ -137,17 +137,27 @@ Function un.inspectWelcome
   System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
 FunctionEnd
 Function un.inspectScope
+  @{NSD_CreateTimer} un.driveScope 50
+FunctionEnd
+Function un.driveScope
+  @{NSD_KillTimer} un.driveScope
   @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
   FileWriteUTF16LE $report "scope-all=$0$\r$\n"
   IntOp $scopeVisits $scopeVisits + 1
   @{if} $scopeVisits = 1
     SendMessage $MultiUser.InstallModePage.AllUsers @{BM_CLICK} 0 0
+    @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
+    FileWriteUTF16LE $report "click-all=$0,$installMode$\r$\n"
     System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
     Return
   @{endif}
   System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
 FunctionEnd
 Function un.inspectData
+  @{NSD_CreateTimer} un.driveData 50
+FunctionEnd
+Function un.driveData
+  @{NSD_KillTimer} un.driveData
   @{NSD_GetText} $yabUninstallLocation $0
   StrCmp $0 $INSTDIR +3
     SetErrorLevel 8
@@ -161,8 +171,11 @@ Function un.inspectData
   FileWriteUTF16LE $report "data=$installMode,$0,$1$\r$\n"
   IntOp $dataVisits $dataVisits + 1
   @{if} $dataVisits = 1
-    ; The real click must run after the dialog starts processing notifications.
-    System::Call 'user32::PostMessageW(p $yabKeepAppDataCheckbox, i @{BM_CLICK}, p 0, p 0)'
+    ; Await the real control notification before Back. Never supply the
+    ; expected answer to the callback or change the production selection.
+    SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
+    @{NSD_GetState} $yabKeepAppDataCheckbox $0
+    FileWriteUTF16LE $report "click-keep=$0,$yabKeepAppData$\r$\n"
     System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
   @{else}
     System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
@@ -211,10 +224,14 @@ SectionEnd
     const contents = events.filter(line => line.startsWith('data='));
     assert.equal(contents.length, 2);
     const selected = scope === 'user' ? 'current' : 'all';
+    const trace = [scope, language, ...events].join('\n');
+    if (scopePage) assert.ok(events.includes('click-all=1,all'), trace);
+    assert.ok(events.includes('click-keep=0,0'), trace);
     assert.match(contents[0], new RegExp('^data=' + selected + ',1,.+'));
     assert.match(contents[1], new RegExp('^data=' + selected + ',0,.+'));
     assert.deepEqual(events, [
-      ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'welcome', 'scope-all=1'] : []), contents[0],
+      ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'click-all=1,all', 'welcome', 'scope-all=1'] : []),
+      contents[0], 'click-keep=0,0',
       scopePage ? 'scope-all=1' : 'welcome', contents[1], 'progress-back=0',
       ...(inner === '1' ? ['launching-user=un.yabRemoveAccountData,sync=1'] : []),
       ...['config', 'data'].map(name => 'remove=' + path.join(scratch, scope === 'user' ? 'personal' : 'machine', name)),

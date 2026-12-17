@@ -123,6 +123,11 @@ Function snapshot
   GetDlgItem $0 $HWNDPARENT 1
   ${NSD_GetText} $0 $1
   System::Call 'user32::GetPropW(p r0, w "YAB.Shield") p.r2'
+  System::Call 'user32::GetWindowRect(p r0, @r4)'
+  System::Call '*$4(i.r5, i, i.r6, i)'
+  IntOp $6 $6 - $5
+  System::Call 'user32::GetPropW(p r0, w "YAB.ShieldExpansion") p.r7'
+  FileWriteUTF16LE $report "trace|step=$step|mode=$installMode|shield=$2|width=$6|expansion=$7$\r$\n"
   ${If} $page == scope
     ${NSD_GetState} $MultiUser.InstallModePage.AllUsers $3
     ${If} $3 == ${BST_CHECKED}
