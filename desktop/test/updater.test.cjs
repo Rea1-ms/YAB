@@ -253,12 +253,32 @@ test('manifests contain exact variant filenames, content digests and immutable r
     await fs.writeFile(path.join(scratch, name), Buffer.alloc(128, 6));
     const file = await createUpdateManifest(scratch, config, '0.0.2', '<plain notes>');
     const info = JSON.parse(await fs.readFile(file));
+    assert.equal(info.releaseNotes, '<plain notes>');
     assert.equal(path.basename(file), config.channel + '.yml');
     assert.equal(info.files[0].url, `${RELEASE_URL}/download/v0.0.2/${name}`);
     assert.equal(info.files[0].size, 128); assert.equal(Buffer.from(info.sha512, 'base64').length, 64);
   }
   assert.throws(() => updateConfig('offline', 'http://example.invalid'), /安全地址/);
   assert.throws(() => updateConfig('offline', 'https://user:secret@example.invalid'), /安全地址/);
+});
+
+test('all 0.0.5 clients read the seven changes without the download table', async () => {
+  const scratch = await newTestDirectory('update-notes-');
+  for (const variant of VARIANTS) {
+    const config = updateConfig(variant);
+    await fs.writeFile(path.join(scratch, installerName('0.0.5', variant)), 'sample');
+    const file = await createUpdateManifest(scratch, config, '0.0.5');
+    const updateInfo = JSON.parse(await fs.readFile(file));
+    const { updater, controller } = fixture({ config });
+    updater.checkForUpdates = async () => { updater.emit('update-available'); return { updateInfo }; };
+    const result = await controller.check();
+    assert.equal(result.phase, 'available');
+    assert.equal(result.notes.split('\n').length, 7);
+    for (const term of ['运行设备', '换日', '识别', '任务状态', '主配置', '日志', '快捷键']) {
+      assert.ok(result.notes.includes(term), term);
+    }
+    assert.doesNotMatch(result.notes, /https?:|<details>|\|/);
+  }
 });
 
 test('installation markers require a nonempty absolute location matching the running executable', async () => {
