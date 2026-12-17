@@ -80,11 +80,14 @@ def main():
                     if command == 'stop':
                         self.done.set()
                     else:
-                        self.done.wait(20)
+                        self.done.wait(90)
+                        exit_gate.wait(90)
 
             service.ocr_ready = True
             launches = []
             peak = 0
+            exit_gate = threading.Event()
+            exit_gate.set()
 
             def create(profile):
                 nonlocal peak
@@ -129,9 +132,32 @@ def main():
             async def trace(request):
                 with service._control_lock:
                     states = {d: service.get_state(d) for d in ('account', 'default_config')}
-                    return JSONResponse({'starts': launches, 'peak': peak, 'states': states})
+                    alive = {d: worker.is_alive() for d, worker in service.workers.items()}
+                    return JSONResponse({'starts': launches, 'peak': peak, 'states': states, 'alive': alive})
 
             app.routes.insert(0, Route('/fixture-trace', trace))
+
+            async def hold_exit(request):
+                if request.path_params['mode'] == 'hold':
+                    exit_gate.clear()
+                else:
+                    exit_gate.set()
+                return JSONResponse({})
+
+            async def fragments(request):
+                from core.redact import remember_private
+                secret = 'ZXcvY78A'
+                remember_private({'push_onepush': [{'provider': 'telegram', 'params': {'token': secret}}]})
+                rows = ['密', '码:FAKE-CN', 'token: |', '', 'FAKE-BLOCK', 'Authorization: Bearer ZXcv', 'Y78A']
+                for i in range(1, len(secret)):
+                    rows.extend(['raw ' + secret[:i] + '\n' + secret[i:], 'raw ' + secret[:i], secret[i:]])
+                for row in rows + ['healthy telegram json']:
+                    service.hub.log('account', 3, row)
+                    system.event(3, row)
+                return JSONResponse({})
+
+            app.routes.insert(0, Route('/fixture-exit/{mode}', hold_exit))
+            app.routes.insert(0, Route('/fixture-fragments', fragments))
 
         with patch.object(BaasService, 'init_ocr', seed):
             app.routes.append(Mount('/', SPAStaticFiles(directory=os.environ['YAB_PUSH_TEST_FRONTEND'], html=True)))

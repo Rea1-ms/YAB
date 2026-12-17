@@ -251,6 +251,16 @@ async function main() {
   assert.equal(boundary.split('\n').length, 8);
   assert.match(boundary, /A-same\n.*B-rollback\n.*repeat\n.*repeat/);
   assert.doesNotMatch(boundary, /before-clear|needle|system-/i);
+  await input('.log-level', '3', 'change');
+  await run('fetch("/fixture-fragments").then(res => res.ok)');
+  for (const file of ['task-fragments.txt', 'system-fragments.txt']) {
+    if (file.startsWith('system')) await run('document.querySelector(".system-log").click()');
+    await waitFor('document.querySelector(".log-body").textContent.includes("healthy telegram json")');
+    const fragments = await checkDownload(file);
+    assert.doesNotMatch(fragments, /FAKE-|ZXcv|Y78A/);
+    assert.equal(fragments.match(/raw \[\*\*\*\]/g).length, 14);
+    assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /FAKE-|ZXcv|Y78A/);
+  }
   await run('location.hash = "#/default_config/home"');
   await waitFor('document.querySelector(".log-body")?.textContent.includes("another profile")');
   assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /needle|system-example/i);
@@ -281,6 +291,7 @@ async function main() {
   const keys = new Map();
   let signal, release, timedOut;
   let expectedTimeout = false, failures = 0;
+  let rejectFence = false, commandFirst = false, holdStart, startSeen;
   const accepted = new Promise(resolve => { signal = resolve; });
   const acknowledgement = new Promise(resolve => { release = resolve; });
   const control = require('../hotkeys.cjs').attachHotkeys({
@@ -294,14 +305,20 @@ async function main() {
       else errors.push('shortcut failed');
     },
     request: async body => {
+      if (rejectFence && body.action === 'settle') throw new Error('offline');
       if (expectedTimeout && body.action === 'toggle') {
         timedOut = body;
-        throw new Error('timeout');
+        if (!commandFirst) throw new Error('timeout');
       }
       const res = await fetch(url + '/api/desktop-shortcuts', { method: 'POST',
         headers: { 'X-Yab-Desktop-Token': 'fixture-only' }, body: JSON.stringify(body) });
       assert.equal(res.status, 200);
       const result = await res.json();
+      if (body.action === 'toggle' && expectedTimeout) throw new Error('timeout');
+      if (body.action === 'toggle' && holdStart) {
+        startSeen();
+        await holdStart;
+      }
       if (body.action === 'toggle' && body.sequence === 1) {
         signal();
         await acknowledgement;
@@ -375,8 +392,9 @@ async function main() {
   window.destroy();
   async function waitStopped(dir, runId) {
     for (let n = 0; n < 100; n++) {
-      const state = (await trace()).states[dir];
-      if (!state.running) {
+      const status = await trace();
+      const state = status.states[dir];
+      if (!state.running && !status.alive[dir]) {
         assert.equal(state.exit_code, 130);
         assert.equal(state.run_id, runId);
         return state;
@@ -417,10 +435,100 @@ async function main() {
   await sleep(1350);
   await keys.get('Alt+F8')();
   await waitStopped('account', recovered.states.account.run_id);
+  // A request can finish while the old registration is still delivering repeats.
+  createDesktopWindow();
+  await window.loadURL(url + '/#/account/settings');
+  async function page(dir, key) {
+    await run('location.hash = "#/' + dir + '/settings"');
+    await waitFor('document.querySelector(".shortcut-settings input:enabled")?.value === ' + JSON.stringify(key));
+  }
+  await page('account', 'Alt+F8');
+  const stages = {};
+  async function observe(name, count, a, b = false) {
+    const row = stages[name] = await trace();
+    assert.equal(row.starts.length, count, name);
+    assert.equal(row.peak, 1, name);
+    for (const [dir, active] of [['account', a], ['default_config', b]]) {
+      assert.equal(row.states[dir].running, active, name);
+      assert.equal(row.alive[dir], active, name);
+      if (active) assert.equal(row.states[dir].run_id, row.starts.at(-1).run_id);
+    }
+    return row;
+  }
+  let unblock;
+  const startGate = new Promise(resolve => { startSeen = resolve; });
+  holdStart = new Promise(resolve => { unblock = resolve; });
+  await sleep(1400);
+  const former = keys.get('Alt+F8'), request = former();
+  await startGate;
+  await bind('Alt+F5');
+  await page('default_config', 'Ctrl+F7');
+  await bind('Alt+F8');
+  for (let i = 0; i < 42; i++) { await sleep(41); await former(); }
+  const held = await observe('oldOnly', 4, true);
+  unblock();
+  await request;
+  holdStart = null;
+  await sleep(41);
+  await keys.get('Alt+F8')();
+  await observe('afterHandoff', 4, true);
+
+  // The stop command returns before the original worker is allowed to finish.
+  await fetch(url + '/fixture-exit/hold');
+  await keys.get('Alt+F5')();
+  await page('account', 'Alt+F5');
+  await bind('Ctrl+F9');
+  await page('default_config', 'Alt+F8');
+  await bind('Alt+F5');
+  await sleep(1450);
+  await keys.get('Alt+F5')();
+  const retiring = await observe('stopAcknowledged', 4, true);
+  assert.equal(retiring.states.account.current, '正在停止');
+  await fetch(url + '/fixture-exit/release');
+  await waitStopped('account', held.states.account.run_id);
+  await observe('threadExited', 4, false);
+  await sleep(1400);
+  await keys.get('Alt+F5')();
+  const next = await observe('newTarget', 5, false, true);
+  await sleep(1400);
+  await keys.get('Alt+F5')();
+  await waitStopped('default_config', next.states.default_config.run_id);
+
+  await page('account', 'Ctrl+F9');
+  let previous = 'Ctrl+F9';
+  for (const [first, key, count] of [[false, 'Ctrl+F3', 5], [true, 'Ctrl+F4', 7]]) {
+    commandFirst = first;
+    expectedTimeout = rejectFence = true;
+    await sleep(1400);
+    await keys.get(previous)();
+    await bind(key);
+    const press = keys.get(key);
+    for (let i = 0; i < 37; i++) { await press(); await sleep(41); }
+    await observe(key + '-blocked', count, first);
+    rejectFence = expectedTimeout = false;
+    control.poll();
+    for (let i = 0; i < 12; i++) { await sleep(41); await press(); }
+    const after = await observe(key + '-held', count, first);
+    const replay = await fetch(url + '/api/desktop-shortcuts', { method: 'POST',
+      headers: { 'X-Yab-Desktop-Token': 'fixture-only' }, body: JSON.stringify(timedOut) });
+    assert.equal(replay.status, 409);
+    await sleep(1400);
+    await press();
+    if (first) await waitStopped('account', after.states.account.run_id);
+    else {
+      const fresh = await observe('legalRestart', 6, true);
+      await sleep(1400);
+      await press();
+      await waitStopped('account', fresh.states.account.run_id);
+    }
+    previous = key;
+  }
+  await observe('finished', 7, false);
+  assert.equal(failures, 3);
   control.close();
   assert.equal(keys.size, 0);
   assert.deepEqual(errors, []);
-  await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ measurements, mockDeliveries: 2,
+  await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ measurements, stages, mockDeliveries: 2,
     handoff: { during: during.starts, starts: second.starts, peak: second.peak,
       afterTimeout: recovered.starts, lateStatus: late.status, finalPeak: recovered.peak },
     upstream, filteredExport: true, browserFallback: true, mockHotkey: true, exitCode: stopped.exit_code }, null, 2));

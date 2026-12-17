@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 const newTestDirectory = require('./output.cjs').testDirectories(['result.json']);
 const { prepareBuildInput } = require('../build-inputs.cjs');
 
-test('notification form migrates, saves, tests and removes channels over real WebSocket', { timeout: 60000 }, async () => {
+test('notification form migrates, saves, tests and removes channels over real WebSocket', { timeout: 110000 }, async () => {
   const scratch = await newTestDirectory('onepush-ui-');
   const frontend = await prepareBuildInput('frontend');
   const env = { ...process.env, YAB_PUSH_TEST_DATA: scratch, YAB_PUSH_TEST_FRONTEND: frontend };
@@ -17,7 +17,7 @@ test('notification form migrates, saves, tests and removes channels over real We
       { env, windowsHide: true });
     let logs = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', text => { logs += text.toString(); });
-    const watchdog = setTimeout(() => { child.kill(); reject(new Error('Notification UI timed out: ' + logs)); }, 55000);
+    const watchdog = setTimeout(() => { child.kill(); reject(new Error('Notification UI timed out: ' + logs)); }, 100000);
     child.once('error', error => { clearTimeout(watchdog); reject(error); });
     child.once('exit', code => { clearTimeout(watchdog); resolve({ code, logs }); });
   });
