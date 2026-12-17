@@ -253,13 +253,19 @@ async function main() {
   assert.doesNotMatch(boundary, /before-clear|needle|system-/i);
   await input('.log-level', '3', 'change');
   await run('fetch("/fixture-fragments").then(res => res.ok)');
+  const outputs = [];
   for (const file of ['task-fragments.txt', 'system-fragments.txt']) {
     if (file.startsWith('system')) await run('document.querySelector(".system-log").click()');
     await waitFor('document.querySelector(".log-body").textContent.includes("healthy telegram json")');
-    const fragments = await checkDownload(file);
-    assert.doesNotMatch(fragments, /FAKE-|ZXcv|Y78A/);
-    assert.equal(fragments.match(/raw \[\*\*\*\]/g).length, 14);
-    assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /FAKE-|ZXcv|Y78A/);
+    outputs.push(await checkDownload(file), await run('document.querySelector(".log-body").textContent'));
+  }
+  for (const text of outputs) {
+    assert.doesNotMatch(text, /FAKE-|ZXcv|Y78A|HEAD9|TAIL7|END8/);
+    assert.equal(text.match(/raw \[\*\*\*\]/g).length, 14);
+    for (const [sample, count] of [['edge [[***]', 8], ['[***]]', 8], ['edge /[***]', 7],
+      ['[***]/', 7], ['prefix[***]', 7], ['[***]suffix', 7]]) {
+      assert.equal(text.split(sample).length - 1, count, sample);
+    }
   }
   await run('location.hash = "#/default_config/home"');
   await waitFor('document.querySelector(".log-body")?.textContent.includes("another profile")');
@@ -446,7 +452,7 @@ async function main() {
   const stages = {};
   async function observe(name, count, a, b = false) {
     const row = stages[name] = await trace();
-    assert.equal(row.starts.length, count, name);
+    assert.equal(row.starts.length, count, name + ' ' + JSON.stringify(row));
     assert.equal(row.peak, 1, name);
     for (const [dir, active] of [['account', a], ['default_config', b]]) {
       assert.equal(row.states[dir].running, active, name);
@@ -469,6 +475,8 @@ async function main() {
   unblock();
   await request;
   holdStart = null;
+  for (let i = 0; i < 43; i++) { await sleep(41); await former(); }
+  await observe('retiredAfterReply', 4, true);
   await sleep(41);
   await keys.get('Alt+F8')();
   await observe('afterHandoff', 4, true);

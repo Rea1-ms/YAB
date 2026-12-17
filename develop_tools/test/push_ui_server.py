@@ -151,6 +151,9 @@ def main():
                 rows = ['密', '码:FAKE-CN', 'token: |', '', 'FAKE-BLOCK', 'Authorization: Bearer ZXcv', 'Y78A']
                 for i in range(1, len(secret)):
                     rows.extend(['raw ' + secret[:i] + '\n' + secret[i:], 'raw ' + secret[:i], secret[i:]])
+                    for left, right in [('edge [', ']'), ('edge /', '/'), ('prefix', 'suffix')]:
+                        rows.extend([left + secret[:i], secret[i:] + right])
+                rows.extend(['edge [ZX', 'cv', 'Y7', '8A]', 'Authorization: Bearer HEAD9', 'TAIL7', '', 'END8'])
                 for row in rows + ['healthy telegram json']:
                     service.hub.log('account', 3, row)
                     system.event(3, row)
