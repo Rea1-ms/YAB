@@ -37,7 +37,10 @@ def remember_private(data):
 
 
 def redact(value):
-    text = _CONTROL.sub('', str(value))
+    try:
+        text = _CONTROL.sub('', str(value))
+    except Exception:
+        return '[***]'
     for name in ('BAAS_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
         secret = os.environ.get(name)
         if secret:

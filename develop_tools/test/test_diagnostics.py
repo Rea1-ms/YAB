@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import threading
@@ -103,3 +104,74 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('new', foreign.read_text())
         with patch('pathlib.Path.mkdir', side_effect=PermissionError):
             journal.event(1, 'write denied')
+
+    def test_channel_labels_survive_private_parameter_masking(self):
+        from core.push_config import provider_catalog
+        from core.redact import redact, remember_private
+        rows = [{'provider': item['id'], 'params': {'token': 'FAKE_CHANNEL_MARK'}}
+                for item in provider_catalog()]
+        remember_private({'push_onepush': rows})
+        for row in rows:
+            text = row['provider'] + ' FAKE_CHANNEL_MARK'
+            self.assertEqual(redact(text), row['provider'] + ' [***]')
+        self.assertEqual(redact('pass\x1b[31mword=FAKE_MARK'), '[***]')
+
+    def test_tail_rechecks_fields_and_caps_each_file(self):
+        journal = Journal()
+        journal.event(1, 'start')
+        file = self.root / 'logs/yab-system.jsonl'
+        with file.open('ab') as output:
+            output.write(b'{"t":1,"l":2,"m":"too old"}\n' + b'x' * 132000 + b'\n')
+            output.write(b'{"t":1,"l":2,"m":"\\ud800"}\n')
+            output.write(b'{"t":1,"l":2,"m":"short cookie=OTHER_MARK","hidden":"OTHER_MARK"}\n')
+        self.assertEqual(journal.tail(), [{'t': 1, 'l': 2, 'm': 'short [***]'}])
+        for i in range(550):
+            journal.event(1, str(i))
+        self.assertEqual(len(journal.tail()), 500)
+        self.assertEqual(journal.tail()[0]['m'], '50')
+
+    async def test_pending_log_does_not_hold_cache_or_delay_acknowledgements(self):
+        hub = Hub()
+        hub.set_loop(asyncio.get_running_loop())
+        hub.journal = Journal()
+        frames = []
+        slow = asyncio.Event()
+        class Socket:
+            async def send_text(self, message):
+                frame = json.loads(message)
+                if frame.get('o') == 'add':
+                    await slow.wait()
+                frames.append(frame)
+        ws = Socket()
+        hub.connect(ws)
+        hub.register_rpc('Meta', 'ping', lambda *_: 'ok')
+        blocked, release = threading.Event(), threading.Event()
+        push = hub.push
+
+        def delay(*args):
+            blocked.set()
+            release.wait(3)
+            push(*args)
+
+        hub.push = delay
+        worker = asyncio.create_task(asyncio.to_thread(hub.log, 'a', 1, 'telegram token=OTHER_MARK'))
+        try:
+            self.assertTrue(await asyncio.to_thread(blocked.wait, 2))
+            self.assertTrue(hub._log_lock.acquire(blocking=False))
+            hub._log_lock.release()
+            await hub.subscribe(ws, 'Log:a')
+            self.assertFalse(release.is_set() or worker.done())
+            self.assertEqual(frames[0]['v'][0]['m'], 'telegram [***]')
+            release.set()
+            await worker
+            await hub.rpc(ws, 'Meta', 'ping', {}, 42)
+            self.assertEqual(frames[-1]['i'], 42)
+            slow.set()
+            await asyncio.gather(*hub._writes[ws])
+            self.assertEqual(frames[-1]['v'], frames[0]['v'][0])
+            self.assertNotIn('MARK', str(frames))
+        finally:
+            release.set()
+            slow.set()
+            await worker
+            hub.disconnect(ws)

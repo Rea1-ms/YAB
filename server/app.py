@@ -64,8 +64,9 @@ class WebsocketServer:
                 await self.hub.handle(websocket, msg)
         except WebSocketDisconnect:
             pass
-        except Exception:
-            pass
+        except Exception as error:
+            if self.hub.journal:
+                self.hub.journal.failure(error)
         finally:
             self.hub.disconnect(websocket)
 
@@ -176,7 +177,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
     ws_server = WebsocketServer(hub)
 
     async def diagnostics(request):
-        if request.query_params:
+        if request.scope.get('query_string'):
             return JSONResponse([], status_code=400)
         return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
@@ -231,16 +232,23 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
 
         loop.set_exception_handler(failed)
         hub.journal.event(1, 'YAB 服务启动')
-        bootstrap_configs(service)
-        service.hub.push_full('ConfigScan')
-        service.init_ocr(derive_ocr_needed())
         try:
+            bootstrap_configs(service)
+            service.hub.push_full('ConfigScan')
+            service.init_ocr(derive_ocr_needed())
             yield
+        except Exception as error:
+            hub.journal.failure(error)
+            raise
         finally:
             loop.set_exception_handler(previous)
             hub.journal.event(1, 'YAB 服务关闭')
             await service.plugins.stop_all()
 
     token = os.environ.get('BAAS_WEBUI_TOKEN', '') if access_token is None else access_token
-    return Starlette(routes=routes, lifespan=lifespan,
+    async def internal_error(request, error):
+        hub.journal.failure(error)
+        return JSONResponse({'error': '服务内部错误'}, status_code=500)
+
+    return Starlette(routes=routes, lifespan=lifespan, exception_handlers={500: internal_error},
                      middleware=[Middleware(WebAccess, token=token)])

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 
-const sensitive = /password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|\b(?:key|auth|config|headers|params|配置)\b["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8}/i;
+const sensitive = /password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|(?:\b(?:key|auth|config|headers|params)\b|配置)["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8}/i;
 
 function redact(value, secret) {
   let text = String(value).replace(/\x1b\[[0-9;]*[a-zA-Z]|[\x00-\x08\x0b-\x1f\u200b-\u200f\ufeff]/g, '');
@@ -25,7 +25,8 @@ function connectStream(stream, accept, secret) {
       if (dropping) { dropping = false; continue; }
       const line = raw.replace(/\r$/, '');
       const clean = continuation ? '[***]' : redact(line, secret);
-      continuation = sensitive.test(line) && /[:=]\s*$/.test(line);
+      continuation = (continuation && !line.trim()) ||
+        (sensitive.test(line) && /(?:[:=]|bearer|basic|["']\s*:)\s*$/i.test(line));
       if (clean) accept(clean);
     }
     if (pending.length > 65536) {
@@ -73,4 +74,17 @@ function journal(base, secret, limit = 10 * 1024 * 1024) {
   };
 }
 
-module.exports = { redact, connectStream, journal };
+function describeFailure(error) {
+  // Retain locations only. Error messages and rejection reasons may contain raw payloads.
+  try {
+    if (!(error instanceof Error)) return 'Unhandled rejection';
+    const frames = String(error.stack).split('\n').slice(1)
+      .map(line => line.match(/(?:^|[\\/])([\w.-]+\.[cm]?js:\d+:\d+)\)?$/)?.[1])
+      .filter(Boolean).slice(-24);
+    const kind = /^(?:Type|Range|Syntax|Reference|URI|Eval|Aggregate)?Error$/.test(error.name)
+      ? error.name : 'Error';
+    return [kind, ...frames].join('\n');
+  } catch { return 'Unhandled exception'; }
+}
+
+module.exports = { redact, connectStream, journal, describeFailure };

@@ -24,7 +24,7 @@
       .map((row) => ({
         ...row,
         m: row.m.replace(
-          /(?:password|passwd|pwd|secret|token|cookie|authorization|bearer|api[-_ ]?key|webhook|credential|push_\w+|密码|令牌|密钥|口令|(?:https?|socks5?|wss?):\/\/)[\s\S]*/i,
+          /(?:password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|(?:\b(?:key|auth|config|headers|params)\b|配置)["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8})[\s\S]*/i,
           '[***]',
         ),
       }))

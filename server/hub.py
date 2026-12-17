@@ -75,11 +75,11 @@ class Hub:
 
     def log(self, config, level, message):
         message = redact(message)
+        if config == '__server__':
+            if self.journal:
+                self.journal.event(level, message)
+            return
         with self._log_lock:
-            if config == '__server__':
-                if self.journal:
-                    self.journal.event(level, message)
-                return
             entry = {'l': level, 'm': message, 't': time.time()}
             cache = self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER))
             cache.append(entry)

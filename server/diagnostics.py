@@ -119,6 +119,7 @@ class Journal:
                     t, level, msg = item['t'], item['l'], item['m']
                     if (type(t) in (int, float) and 0 < t < 1e11 and math.isfinite(t)
                             and type(level) is int and level in range(1, 5) and isinstance(msg, str)):
+                        msg.encode('utf8')  # Invalid surrogate escapes must not break the response.
                         entries.append(dict(t=t, l=level, m=redact(msg)))
                 except (ValueError, KeyError, TypeError, RecursionError):
                     continue

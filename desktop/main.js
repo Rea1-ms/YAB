@@ -94,12 +94,12 @@ const desktopUpdateToken = randomBytes(32).toString('hex');
 const preparation = new AbortController();
 const logLines = []; // 后端 stdout/stderr 环形缓冲
 const startup = new StartupProgress(app.getVersion());
-const { journal, connectStream, redact } = require('./diagnostics.cjs');
+const { journal, connectStream, redact, describeFailure } = require('./diagnostics.cjs');
 const diagnostic = journal(dataPath, desktopUpdateToken);
 const streams = new Set();
 process.on('exit', () => { for (const finish of streams) finish(); });
-process.on('uncaughtExceptionMonitor', err => diagnostic(4, err?.stack || err));
-process.on('unhandledRejection', err => diagnostic(4, err?.stack || err));
+process.on('uncaughtExceptionMonitor', err => diagnostic(4, describeFailure(err)));
+process.on('unhandledRejection', err => diagnostic(4, describeFailure(err)));
 app.on('render-process-gone', (_, contents, details) => diagnostic(4, details.reason));
 const windowModeFile = path.join(dataPath, 'desktop-settings.json');
 const windowMode = new WindowMemoryMode({
@@ -551,7 +551,7 @@ async function fatalExit(title, message, code = 1) {
       }
       await showMessage(mainWindow, { type: 'error', title, message: title, detail: message, buttons: ['退出'] });
     } catch (err) {
-      console.error(`弹窗失败: ${err.message}\n${message}`);
+      console.error(`弹窗失败: ${redact(err.message, desktopUpdateToken)}\n${message}`);
     }
   }
   await killBackendTree();
