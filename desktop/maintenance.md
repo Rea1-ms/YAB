@@ -13,6 +13,8 @@
 | 图标、安装侧栏 | generate_assets.py（素材生成工具）、assets（素材目录） | 图标尺寸、实际字体及目标位图尺寸检查 |
 | 复选框原图、许可与多尺寸图片 | generate_checkbox_assets.cjs（素材生成工具）、assets/checkbox（复选框素材）、.gitattributes（换行约定） | 原图、图片及头文件摘要，插件资源与真实控件状态检查 |
 | 网页监听、桌面浏览器入口 | webui.cjs（桌面监听设置）、main.js（主进程）、server/webui_settings.py（后端监听设置） | test/webui.test.cjs（桌面监听回归）、develop_tools/test/test_webui_settings.py（后端监听回归） |
+| 系统日志和标准输出、错误输出 | diagnostics.cjs（分行、脱敏和轮转）、main.js（进程管理） | test/diagnostics.test.cjs（拆分字符、异常、超长行和轮转），再用隔离网页核对筛选与实际导出 |
+| 全局启停快捷键 | hotkeys.cjs（绑定管理）、preload.js（主窗口接口） | test/hotkeys.test.cjs（模拟注册器）、test/push-settings.test.cjs（隔离网页与桌面入口）。覆盖冲突、换绑失败、重建配置、关窗启停及退出清理，不占用系统热键 |
 | 运行期后端崩溃 | backend-recovery.cjs（服务恢复）、main.js（进程管理）、server/service.py（任务服务） | test/backend-recovery.test.cjs（恢复与实际网页回归），核对日志、停止状态及手动启动 |
 | 帮助页配色 | webapp/src/lib/help-document.ts（文档样式处理）、webapp/src/lib/pages/Update.svelte（更新与帮助页） | test/help.test.cjs（隐藏浏览器渲染检查） |
 | 离线环境、配置迁移 | runtime.cjs（运行准备）、bundle.py（后端资源打包） | test/runtime.test.cjs（运行环境回归）及隔离数据下的完整发行验证 |
