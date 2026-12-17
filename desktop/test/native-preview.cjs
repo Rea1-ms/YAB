@@ -86,7 +86,9 @@ function checkWarning(report, step, themed) {
       if (body >= 0) assert.equal(body, 0x202020, line);
       if (footer >= 0) assert.equal(footer, 0x202020, line);
     }
-    if (button >= 0 && (button || witness > 0) && id > 0 && style !== 0) {
+    if (button >= 0 && (button || witness > 0)) {
+      assert.ok(button === 0xffcd60 || button === 0x333333, line);
+      if (id <= 0 || style === 0) continue;
       assert.ok([0, 1].includes(style & 15), line);
       assert.equal(button, id === 1 || (style & 15) === 1 ? 0xffcd60 : 0x333333, line);
     }

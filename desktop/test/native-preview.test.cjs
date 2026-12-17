@@ -111,6 +111,12 @@ test('checks the actual warning control and default style in every palette', () 
         checkWarning(mixed([0, 0, color, 9]), n, dark);
         assert.throws(() => checkWarning(ready + retry, n, dark), /Missing active/);
         if (dark) {
+          for (const [buttonId, rawStyle] of [[id, 0], [0, 16 + style], [0, 0]]) {
+            const pending = pixel => ready + 'capture-' + n + '=1,' +
+              [canvas, canvas, pixel, 9, buttonId, rawStyle, 1].join(',') + '\n' + retry;
+            checkWarning(pending(color), n, dark);
+            assert.throws(() => checkWarning(pending(0xffffff), n, dark), /capture-/);
+          }
           assert.throws(() => checkWarning(mixed([0xffffff, 0xf0f0f0, -1, -1]), n, dark), /capture-/);
           assert.throws(() => checkWarning(mixed([-1, -1, 1, 9]), n, dark), /capture-/);
         }
