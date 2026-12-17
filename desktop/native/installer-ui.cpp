@@ -346,6 +346,9 @@ struct ButtonState {
     bool nativeShield = false;
     int width = 0;
     int backOffset = 0;
+    // Preserve the unexpanded row if a failed rollback cannot be measured.
+    bool pending = false;
+    int baseWidth = 0, backLeft = 0;
 };
 
 static LRESULT CALLBACK ControlProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
@@ -380,6 +383,11 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
     if (!GetWindowRect(window, &rect) || (back && !GetWindowRect(back, &other))) return;
     MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&rect), 2);
     if (back) MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&other), 2);
+    if (state->pending) {
+        state->width = rect.right - rect.left - state->baseWidth;
+        state->backOffset = back ? state->backLeft - other.left : 0;
+        state->pending = false;
+    }
     const int previous = state->width;
     const int baseWidth = rect.right - rect.left - previous;
     int expansion = 0;
@@ -425,23 +433,25 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
         state->width = expansion;
         state->backOffset = back ? expansion : 0;
     } else {
-        // Recover from a partial commit, even if restoring the old property
-        // fails. Track actual offsets independently for the next clear.
-        RECT actual = {};
-        if (GetWindowRect(window, &actual)) {
-            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&actual), 2);
-            state->width = actual.right - actual.left - baseWidth;
-        }
-        if (back && GetWindowRect(back, &actual)) {
-            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&actual), 2);
-            state->backOffset += other.left - actual.left;
-        }
-        if (state->width != previous || (back && state->backOffset != previousBack)) {
-            const bool restored = moveRow(0, 0);
+        // Either EndDeferWindowPos can fail after moving just one button.
+        // Measure both controls again even when the rollback reports failure.
+        state->baseWidth = baseWidth;
+        state->backLeft = other.left + previousBack;
+        const auto measure = [&]() {
+            RECT next = {}, prior = {};
+            if (!GetWindowRect(window, &next) || (back && !GetWindowRect(back, &prior))) return false;
+            if (back) MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&prior), 2);
+            state->width = next.right - next.left - baseWidth;
+            state->backOffset = back ? state->backLeft - prior.left : 0;
+            return true;
+        };
+        if (!measure() || state->width != previous || (back && state->backOffset != previousBack)) {
+            moveRow(0, 0);
             if (ButtonData(window) != state) return;
-            if (restored) {
-                state->width = previous;
-                state->backOffset = previousBack;
+            if (!measure()) {
+                state->pending = true;
+                RemoveProp(window, L"YAB.ShieldExpansion");
+                return;
             }
         }
         if (state->width && !remember(state->width)) RemoveProp(window, L"YAB.ShieldExpansion");
@@ -581,13 +591,71 @@ static bool DrawButton(HWND window, NMCUSTOMDRAW* draw) {
     return true;
 }
 
-static void UpdateProgress(bool sample = true, UINT_PTR generation = 0) {
+static thread_local HWND progressPage = nullptr, originalStatus = nullptr;
+static thread_local UINT_PTR pageGeneration = 0;
+static void UpdateProgress(bool sample = true, UINT_PTR generation = 0);
+
+// A recycled HWND can have the same parent and control ID. Give each member
+// of this page a generation, independent of the button and dialog subclasses.
+static LRESULT CALLBACK ProgressMember(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
+    UINT_PTR, DWORD_PTR token) {
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(window, ProgressMember, subclassId);
+        if (token == pageGeneration) {
+            ++pageGeneration;
+            BindProgress(nullptr, {});
+            progressPage = originalStatus = progressBar = statusLabel = totalProgressBar = nullptr;
+        }
+    }
+    if (token == pageGeneration && window == progressBar && message == refreshProgressMessage) {
+        UpdateProgress(false, wparam);
+        return 0;
+    }
+    const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+    // A new range may temporarily contain the previous writer's position.
+    if (token == pageGeneration && window == progressBar
+        && (message == PBM_SETPOS || message == PBM_DELTAPOS || message == PBM_STEPIT)) UpdateProgress();
+    return result;
+}
+
+static bool CurrentProgress(UINT_PTR token) {
+    if (!progressPage || token != pageGeneration) return false;
+    for (auto window : {progressPage, originalStatus, progressBar, statusLabel, totalProgressBar}) {
+        DWORD_PTR id = 0;
+        if (!window || !GetWindowSubclass(window, ProgressMember, subclassId, &id) || id != token
+            || (window != progressPage && GetParent(window) != progressPage)) return false;
+    }
+    return GetDlgItem(progressPage, 1006) == originalStatus && GetDlgItem(progressPage, 1004) == progressBar
+        && GetDlgItem(progressPage, 0x7F10) == statusLabel && GetDlgItem(progressPage, 0x7F11) == totalProgressBar;
+}
+
+static bool TrackProgress(HWND page, HWND original) {
+    ++pageGeneration;
+    progressPage = page;
+    originalStatus = original;
+    for (auto window : {page, original, progressBar, statusLabel, totalProgressBar}) {
+        if (!SetWindowSubclass(window, ProgressMember, subclassId, pageGeneration)) break;
+    }
+    if (CurrentProgress(pageGeneration)) return true;
+    for (auto window : {page, original, progressBar, statusLabel, totalProgressBar}) {
+        DWORD_PTR id = 0;
+        if (GetWindowSubclass(window, ProgressMember, subclassId, &id) && id == pageGeneration)
+            RemoveWindowSubclass(window, ProgressMember, subclassId);
+    }
+    progressPage = originalStatus = nullptr;
+    return false;
+}
+
+static void UpdateProgress(bool sample, UINT_PTR generation) {
     int bounded = -1;
-    if (!IsWindow(statusLabel) || !IsWindow(progressBar)) return;
+    const auto token = pageGeneration;
+    if (!CurrentProgress(token)) return;
     if (sample) {
         PBRANGE range = {};
         SendMessage(progressBar, PBM_GETRANGE, FALSE, reinterpret_cast<LPARAM>(&range));
+        if (!CurrentProgress(token)) return;
         const int position = static_cast<int>(SendMessage(progressBar, PBM_GETPOS, 0, 0));
+        if (!CurrentProgress(token)) return;
         const int local = range.iHigh > range.iLow
             ? MulDiv(position - range.iLow, 100, range.iHigh - range.iLow) : 0;
         bounded = local < 0 ? 0 : local > 100 ? 100 : local;
@@ -597,19 +665,19 @@ static void UpdateProgress(bool sample = true, UINT_PTR generation = 0) {
     // Keep NSIS and Nsis7z's original range/position intact. They share a raw
     // progress control and may restore older values when extraction finishes.
     ShowWindow(progressBar, SW_HIDE);
+    if (!CurrentProgress(token)) return;
     SendMessage(totalProgressBar, PBM_SETPOS, snapshot.percent, 0);
+    if (!CurrentProgress(token)) return;
     const auto text = snapshot.text + L"  " + std::to_wstring(snapshot.percent) + L"%";
     SetWindowText(statusLabel, text.c_str());
+    if (!CurrentProgress(token)) return;
     ShowWindow(statusLabel, SW_SHOWNA);
+    if (!CurrentProgress(token)) return;
     InvalidateRect(statusLabel, nullptr, TRUE);
     UpdateWindow(statusLabel);
 }
 
 static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR data) {
-    if (message == refreshProgressMessage && window == progressBar) {
-        UpdateProgress(false, wparam);
-        return 0;
-    }
     // Restore the baseline before Windows scales the dialog. Otherwise the
     // old pixel expansion is scaled and then subtracted as an unscaled value.
     if (message == WM_DPICHANGED_BEFOREPARENT) LayoutShieldButton(window, false);
@@ -624,34 +692,29 @@ static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LP
         || (message == WM_SETTEXT && GetProp(window, L"YAB.Shield"))) {
         LayoutShieldButton(window);
     }
-    if (window == progressBar && (message == PBM_SETPOS || message == PBM_DELTAPOS || message == PBM_STEPIT)) UpdateProgress();
-    // A new range may temporarily contain the previous writer's position.
-    // Wait for its first position update before mapping the next stage.
     if (message == WM_NCDESTROY) {
         RemoveProp(window, L"YAB.Shield");
         RemoveProp(window, L"YAB.ShieldExpansion");
         RemoveWindowSubclass(window, ControlProc, subclassId);
         delete reinterpret_cast<ButtonState*>(data);
-        if (window == progressBar) {
-            BindProgress(nullptr, {});
-            progressBar = totalProgressBar = statusLabel = nullptr;
-        }
     }
     return result;
 }
 
 static void RefreshProgressLayout() {
-    if (!IsWindow(statusLabel) || !IsWindow(progressBar) || !IsWindow(totalProgressBar)) return;
-    const HWND page = GetParent(progressBar);
-    const HWND original = GetDlgItem(page, 1006);
+    const auto token = pageGeneration;
+    if (!CurrentProgress(token)) return;
+    const HWND page = progressPage, original = originalStatus;
     for (const auto& pair : {std::pair<HWND, HWND>{original, statusLabel}, {progressBar, totalProgressBar}}) {
-        if (!IsWindow(pair.first)) continue;
-        RECT rect;
-        GetWindowRect(pair.first, &rect);
+        RECT rect = {};
+        if (!CurrentProgress(token) || !GetWindowRect(pair.first, &rect)) return;
         MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
         SetWindowPos(pair.second, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
             SWP_NOZORDER | SWP_NOACTIVATE);
-        SendMessage(pair.second, WM_SETFONT, SendMessage(pair.first, WM_GETFONT, 0, 0), TRUE);
+        if (!CurrentProgress(token)) return;
+        const auto font = SendMessage(pair.first, WM_GETFONT, 0, 0);
+        if (!CurrentProgress(token)) return;
+        SendMessage(pair.second, WM_SETFONT, font, TRUE);
     }
 }
 
@@ -671,13 +734,18 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
         // DefDlgProc handles the suggested rectangle and native child layout
         // in PMv2. FontProc restores runtime font overrides after that pass.
         const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
-        PostMessage(window, refreshDpiMessage, 0, 0);
+        DWORD_PTR data = 0;
+        if (GetWindowSubclass(window, DialogProc, subclassId, &data)
+            && !PostMessage(window, refreshDpiMessage, 0, 0)) {
+            // The default procedure has already applied the suggested rectangle.
+            SendMessage(window, refreshDpiMessage, 0, 0);
+        }
         return result;
     }
     if (message == refreshDpiMessage) {
         if (window == wizardWindow) ApplyWizardIcons(window);
         EnumChildWindows(window, RefreshControlDpi, 0);
-        RefreshProgressLayout();
+        if (window == wizardWindow || window == progressPage) RefreshProgressLayout();
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         return 0;
     }
@@ -953,7 +1021,8 @@ extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, Stack
     ObserveMessageBoxes();
     auto text = Pop(stack);
     BindProgress(nullptr, {});
-    statusLabel = totalProgressBar = nullptr;
+    ++pageGeneration;
+    progressPage = originalStatus = statusLabel = totalProgressBar = nullptr;
     const HWND page = FindWindowEx(parent, nullptr, L"#32770", nullptr);
     progressBar = GetDlgItem(page, 1004);
     const HWND original = GetDlgItem(page, 1006);
@@ -968,7 +1037,7 @@ extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, Stack
         }
     }
     RECT rect;
-    GetWindowRect(original, &rect);
+    if (!GetWindowRect(original, &rect)) return;
     MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
     // A separate label cannot be blanked by SetDetailsPrint none, which the
     // builder runs again after page callbacks and skips restoring after UAC.
@@ -977,12 +1046,16 @@ extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, Stack
         page, reinterpret_cast<HMENU>(0x7F10), nullptr, nullptr);
     if (!statusLabel) return;
     SendMessage(statusLabel, WM_SETFONT, SendMessage(original, WM_GETFONT, 0, 0), TRUE);
-    GetWindowRect(progressBar, &rect);
+    if (!GetWindowRect(progressBar, &rect)) {
+        DestroyWindow(statusLabel);
+        statusLabel = nullptr;
+        return;
+    }
     MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
     totalProgressBar = CreateWindowEx(0, PROGRESS_CLASS, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
         rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
         page, reinterpret_cast<HMENU>(0x7F11), nullptr, nullptr);
-    if (!totalProgressBar || !SetWindowSubclass(progressBar, ControlProc, subclassId, 0)) {
+    if (!totalProgressBar || !SetWindowSubclass(page, DialogProc, subclassId, 0) || !TrackProgress(page, original)) {
         // Only release the overlays just created here. The original NSIS
         // controls have not been hidden or modified yet.
         if (totalProgressBar) DestroyWindow(totalProgressBar);
@@ -990,15 +1063,20 @@ extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, Stack
         progressBar = totalProgressBar = statusLabel = nullptr;
         return;
     }
+    const auto token = pageGeneration;
     ShowWindow(original, SW_HIDE);
+    if (!CurrentProgress(token)) return;
     SendMessage(totalProgressBar, PBM_SETRANGE32, 0, 100);
+    if (!CurrentProgress(token)) return;
     if (dark && !highContrast) {
         SetWindowTheme(totalProgressBar, L" ", L" ");
+        if (!CurrentProgress(token)) return;
         SendMessage(totalProgressBar, PBM_SETBKCOLOR, 0, RGB(48, 48, 48));
+        if (!CurrentProgress(token)) return;
         SendMessage(totalProgressBar, PBM_SETBARCOLOR, 0, RGB(80, 160, 224));
+        if (!CurrentProgress(token)) return;
     }
     BindProgress(progressBar, std::move(text));
-    SetWindowSubclass(page, DialogProc, subclassId, 0);
     UpdateProgress(false);
 }
 
