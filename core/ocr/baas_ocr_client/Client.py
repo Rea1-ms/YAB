@@ -105,17 +105,32 @@ class BaasOcrClient:
         return requests.post(url, json=data)
 
     def enable_thread_pool(self, count=4):
-        url = self.config.base_url + "/enable_thread_pool"
         data = {
             "thread_count": count
         }
-        return requests.post(url, json=data)
+        return self._local_post("/enable_thread_pool", data)
 
     def disable_thread_pool(self):
         url = self.config.base_url + "/disable_thread_pool"
         return requests.post(url)
 
     START_TIMEOUT = 30
+    REQUEST_TIMEOUT = (1, 30)
+
+    def check_listener(self):
+        with self._lock:
+            if (self._child is None or self._child.poll() is not None
+                    or not self._owns_listener() or self._child.poll() is not None):
+                raise RuntimeError("识别子进程已退出或不再监听原端口")
+
+    def _local_post(self, path, data):
+        with self._lock, requests.Session() as session:
+            self.check_listener()
+            session.trust_env = False
+            response = session.post(self._endpoint + path, json=data, timeout=self.REQUEST_TIMEOUT,
+                                    allow_redirects=False)
+            self.check_listener()
+            return response
 
     @property
     def server_process(self):
@@ -126,6 +141,11 @@ class BaasOcrClient:
             if self._child is not None:
                 if self._child.poll() is None:
                     if self._ready:
+                        try:
+                            self.check_listener()
+                        except Exception:
+                            self.stop_server(timeout=0.5)
+                            raise
                         return
                     raise RuntimeError("上次识别子进程尚未退出")
                 self.stop_server()
@@ -133,6 +153,8 @@ class BaasOcrClient:
                 raise RuntimeError("托管识别服务仅支持本机回环地址")
             if sys.platform == "linux" and not os.access(self.exe_path, os.X_OK):
                 subprocess.run(["chmod", "+x", self.exe_path], check=True)
+            self._port = int(self.config.port)
+            self._endpoint = f'http://127.0.0.1:{self._port}'
             self._child = subprocess.Popen(
                 self.exe_path, cwd=self.runtime_folder_path(),
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -152,14 +174,13 @@ class BaasOcrClient:
         try:
             process = psutil.Process(self._child.pid)
             connections = getattr(process, 'net_connections', None) or process.connections
-            return any(c.status == psutil.CONN_LISTEN and c.laddr.port == self.config.port
+            return any(c.status == psutil.CONN_LISTEN and c.laddr.port == self._port
                        and c.laddr.ip in ('127.0.0.1', '0.0.0.0') for c in connections('tcp4'))
         except psutil.NoSuchProcess:
             return False
 
     def _wait_for_server(self):
         deadline = time.monotonic() + self.START_TIMEOUT
-        url = f'http://127.0.0.1:{self.config.port}'
         with requests.Session() as session:
             session.trust_env = False
             while time.monotonic() < deadline:
@@ -168,7 +189,7 @@ class BaasOcrClient:
                     raise RuntimeError(f"识别子进程提前退出，退出码 {code}")
                 if self._owns_listener():
                     try:
-                        with session.get(url, timeout=(0.2, 0.3), allow_redirects=False, stream=True) as response:
+                        with session.get(self._endpoint, timeout=(0.2, 0.3), allow_redirects=False, stream=True) as response:
                             # The bundled native server has no GET / route. Models are tested next.
                             if (response.status_code in (200, 404) and self._owns_listener()
                                     and self._child.poll() is None):
@@ -208,14 +229,13 @@ class BaasOcrClient:
             atexit.unregister(self.stop_server)
 
     def init_model(self, language: list[str], gpu_id=-1, num_thread=4, EnableCpuMemoryArena=False):
-        url = self.config.base_url + "/init_model"
         data = {
             "language": language,
             "gpu_id": gpu_id,
             "num_thread": num_thread,
             "EnableCpuMemoryArena": EnableCpuMemoryArena
         }
-        return requests.post(url, json=data)
+        return self._local_post("/init_model", data)
 
     def release_model(self, language: list[str]):
         url = self.config.base_url + "/release_model"
@@ -323,7 +343,9 @@ class BaasOcrClient:
             },
         }
         self.get_request_data(data, pass_method, origin_image, local_path, shared_memory_name)
-        if pass_method in [0, 2]:
+        if pass_method == 2:
+            return self._local_post("/ocr_for_single_line", data)
+        if pass_method == 0:
             return requests.post(url, json=data)
         elif pass_method == 1:
             image_bytes = self.get_image_bytes(origin_image)

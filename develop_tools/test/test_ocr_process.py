@@ -1,5 +1,7 @@
 """Exercise only isolated children, never the configured OCR port."""
+import http.server
 import os
+import threading
 import socket
 import subprocess
 import sys
@@ -25,6 +27,9 @@ class OcrProcessTests(unittest.TestCase):
                 patch.object(Client, 'ServerConfig', return_value=config), \
                 patch.dict(os.environ, YAB_OCR_DATA_DIR=str(self.folder)):
             self.client = Client.BaasOcrClient()
+        detect = patch.object(Baas_ocr, '_detect_usable_port')
+        detect.start()
+        self.addCleanup(detect.stop)
         self.client.START_TIMEOUT = 0.25
         self.client.runtime_folder_path = lambda: self.folder
 
@@ -35,6 +40,7 @@ class OcrProcessTests(unittest.TestCase):
             # Windows venv launchers delegate to a grandchild, which must not pass ownership.
             child = spawn([sys._base_executable, '-c', source], **kwargs)
             self.addCleanup(self.reap, child)
+            self.addCleanup(self.client.stop_server)
             return child
         return patch.object(Client.subprocess, 'Popen', side_effect=start)
 
@@ -44,6 +50,128 @@ class OcrProcessTests(unittest.TestCase):
             child.kill()
         child.wait(3)
         child.stdin.close()
+
+    def fake_server(self, mode='', redirect=''):
+        self.client.START_TIMEOUT = 5
+        self.client.stop_server()
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            self.client.config.port = sock.getsockname()[1]
+            self.client.config.base_url = f'http://127.0.0.1:{self.client.config.port}'
+        self.client.REQUEST_TIMEOUT = (0.2, 0.2)
+        return self.launch(f"""
+import http.server, json, pathlib, sys, threading, time
+mode = {mode!r}
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(404)
+        self.end_headers()
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        with open('requests.txt', 'a') as log:
+            print(self.path, file=log)
+        if mode == 'slow' + self.path:
+            time.sleep(0.8)
+        if mode == 'redirect' + self.path:
+            self.send_response(307)
+            self.send_header('Location', {redirect!r})
+        else:
+            self.send_response(500 if mode == 'error' + self.path else 200)
+        if mode == 'lost' + self.path:
+            self.server.server_close()
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(time=1, text='' if mode == 'empty' else 'A',
+                                         char_scores=[] if mode == 'empty' else [0.9])).encode())
+server = http.server.HTTPServer(('127.0.0.1', {self.client.config.port}), Handler)
+def serve():
+    server.timeout = 0.02
+    while server.fileno() != -1:
+        server.handle_request()
+        if mode == 'drop' and pathlib.Path('drop').exists():
+            server.server_close()
+            pathlib.Path('dropped').touch()
+threading.Thread(target=serve, daemon=True).start()
+sys.stdin.readline()
+""")
+
+    def initialize(self):
+        with patch.object(Client, 'BaasOcrClient', return_value=self.client), patch.dict(
+                os.environ, {'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1'}):
+            return Baas_ocr(Mock(), ['en-us'])
+
+    def test_initialization_rejects_every_redirect_and_bypasses_proxy(self):
+        received = []
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                received.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"time":1,"text":"X","char_scores":[1]}')
+
+        with http.server.HTTPServer(('127.0.0.1', 0), Other) as other:
+            thread = threading.Thread(target=other.serve_forever, daemon=True)
+            thread.start()
+            url = f'http://127.0.0.1:{other.server_port}'
+            try:
+                for path in ('/enable_thread_pool', '/init_model', '/ocr_for_single_line'):
+                    with self.subTest(path=path), self.fake_server('redirect' + path, url):
+                        with self.assertRaises(Client.OcrInternalError):
+                            self.initialize()
+                        self.assertIsNone(self.client.server_process)
+                        self.assertEqual(received, [])
+                with self.fake_server(), patch.dict(os.environ, {
+                        'http_proxy': url, 'HTTP_PROXY': url, 'no_proxy': '', 'NO_PROXY': ''}), patch.object(
+                            Client, 'BaasOcrClient', return_value=self.client):
+                    Baas_ocr(Mock(), ['en-us'])
+                    self.client.stop_server()
+                self.assertEqual(received, [])
+                self.assertEqual((self.folder / 'requests.txt').read_text().splitlines()[-3:],
+                                 ['/enable_thread_pool', '/init_model', '/ocr_for_single_line'])
+            finally:
+                other.shutdown()
+                thread.join()
+
+    def test_actual_model_initialization_failures(self):
+        for mode in ('slow/enable_thread_pool', 'slow/init_model', 'slow/ocr_for_single_line',
+                     'error/init_model', 'error/ocr_for_single_line', 'lost/ocr_for_single_line', 'empty'):
+            with self.subTest(mode=mode), self.fake_server(mode):
+                with self.assertRaises((RuntimeError, Client.OcrInternalError, Client.requests.Timeout)):
+                    self.initialize()
+                self.assertIsNone(self.client.server_process)
+                self.assertFalse(self.client._ready)
+
+    def test_repeat_after_listener_loss(self):
+        with self.fake_server('drop'):
+            self.drop_listener()
+            with self.assertRaises(RuntimeError):
+                self.client.start_server()
+            self.assertIsNone(self.client.server_process)
+
+    def drop_listener(self):
+        self.client.start_server()
+        (self.folder / 'drop').touch()
+        for _ in range(200):
+            if (self.folder / 'dropped').exists():
+                break
+            time.sleep(0.01)
+        self.assertFalse(self.client._owns_listener())
+
+    def test_repeat_after_listener_takeover(self):
+        with self.fake_server('drop') as spawn:
+            self.drop_listener()
+            with socket.socket() as other:
+                other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                other.bind(('127.0.0.1', self.client.config.port))
+                other.listen()
+                other.settimeout(0.05)
+                with self.assertRaises(RuntimeError):
+                    self.client.start_server()
+                self.assertIsNone(self.client.server_process)
+                self.assertEqual(spawn.call_count, 1)
+                with self.assertRaises(socket.timeout):
+                    other.accept()
 
     def test_early_exit(self):
         self.client.START_TIMEOUT = 10
@@ -59,7 +187,6 @@ class OcrProcessTests(unittest.TestCase):
             other.listen()
             other.settimeout(0.05)
             with self.launch('import sys; sys.stdin.readline()'), \
-                    patch.object(Client.requests, 'get', return_value=Mock(status_code=200)), \
                     self.assertRaises(RuntimeError):
                 self.client.start_server()
             self.assertIsNone(self.client.server_process)
