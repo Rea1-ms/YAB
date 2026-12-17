@@ -69,11 +69,10 @@ desktopBackend.subscribe((backend) => {
 function mergeLogs(previous: LogEntry[], incoming: LogEntry[]): LogEntry[] {
   const seen = new Set<string>();
   return [...previous, ...incoming]
-    .sort((a, b) => a.t - b.t)
-    .filter((entry) => {
-      const key = JSON.stringify([entry.t, entry.l, entry.m]);
-      if (seen.has(key)) return false;
-      seen.add(key);
+    .filter(({ id }) => {
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
       return true;
     })
     .slice(-LOG_MAX);
@@ -93,7 +92,7 @@ function subDir(dir: string, s: DirStores): void {
         } else if (msg.o === 'add') {
           s.log.update((cur) => {
             const add = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [msg.v as LogEntry];
-            return [...cur, ...add].slice(-LOG_MAX);
+            return mergeLogs(cur, add);
           });
         }
       }),

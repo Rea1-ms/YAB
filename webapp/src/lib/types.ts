@@ -39,6 +39,7 @@ export interface ConfigEntry {
 export type LogLevel = 1 | 2 | 3 | 4;
 
 export interface LogEntry {
+  id?: string;
   l: LogLevel;
   m: string;
   t: number; // epoch 秒

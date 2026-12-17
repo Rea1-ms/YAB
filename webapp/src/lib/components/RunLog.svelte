@@ -10,17 +10,22 @@
   let logHeight = $state(0);
   let followEnabled = $state(true);
   let nearBottom = $state(true);
-  let clearedThrough = $state(-Infinity);
+  let cleared = $state.raw(new Set<string | LogEntry>());
   let query = $state('');
   let level = $state(0);
   let system = $state<LogEntry[] | null>(null);
   let loading = $state(false);
-  let systemClear = $state(-Infinity);
+  let systemClear = $state.raw(new Set<string>());
+  const systemId = (row: LogEntry) => row.id ?? JSON.stringify([row.t, row.l, row.m]);
   const levels = ['全部等级', '普通信息', '警告', '错误', '严重错误'];
   const keyword = $derived(query.trim().toLowerCase());
   const visible = $derived(
     (system ?? entries)
-      .filter(({ t, l }) => t > (system ? systemClear : clearedThrough) && (!level || level === l))
+      .filter(
+        (row) =>
+          !(system ? systemClear.has(systemId(row)) : cleared.has(row.id ?? row)) &&
+          (!level || level === row.l),
+      )
       .map((row) => ({
         ...row,
         m: row.m.replace(
@@ -85,8 +90,8 @@
   });
 
   function clearLog(): void {
-    if (system) systemClear = system.at(-1)?.t ?? systemClear;
-    else clearedThrough = entries.at(-1)?.t ?? clearedThrough;
+    if (system) systemClear = new Set(system.map(systemId));
+    else cleared = new Set(entries.map((row) => row.id ?? row));
     nearBottom = true;
   }
 

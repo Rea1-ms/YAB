@@ -204,25 +204,53 @@ async function main() {
   await run('fetch("/fixture").then(res => res.ok)');
   await waitFor('document.querySelectorAll(".log-line").length === 2');
   assert.equal(await run('document.querySelector(".log-actions [aria-pressed]").ariaPressed'), 'false');
-  await run('navigator.clipboard.writeText = async text => {window.copiedLog=text}; document.querySelector("[aria-label=复制日志]").click()');
-  const copied = await run('window.copiedLog');
+  async function checkDownload(filename) {
+    const visible = await run('document.querySelector(".log-body").textContent');
+    assert.doesNotMatch(visible, /MARK|MOCK-/);
+    await run('navigator.clipboard.writeText = async text => {window.copiedLog=text}; document.querySelector("[aria-label=复制日志]").click()');
+    const copied = await run('window.copiedLog');
+    assert.doesNotMatch(copied, /MARK|MOCK-/);
+    const destination = path.join(scratch, filename);
+    const done = new Promise(resolve => window.webContents.session.once('will-download', (_, item) => {
+      item.setSavePath(destination);
+      item.once('done', (_, state) => resolve(state));
+    }));
+    await run('document.querySelector(".export-log").click()');
+    assert.equal(await done, 'completed');
+    assert.equal(await fs.readFile(destination, 'utf8'), copied);
+    return copied;
+  }
+  const copied = await checkDownload('filtered.txt');
   assert.match(copied, /first.*\n.*second/);
-  assert.doesNotMatch(copied, /MARK|other|ignored/);
-  const destination = path.join(scratch, 'filtered.txt');
-  const done = new Promise(resolve => window.webContents.session.once('will-download', (_, item) => {
-    item.setSavePath(destination);
-    item.once('done', (_, state) => resolve(state));
-  }));
-  await run('document.querySelector(".export-log").click()');
-  assert.equal(await done, 'completed');
-  assert.equal(await fs.readFile(destination, 'utf8'), copied);
+  assert.doesNotMatch(copied, /other|ignored/);
   await input('.log-search', 'absent');
   assert.equal(await run('document.querySelector(".export-log").disabled'), true);
   await input('.log-search', '');
   await input('.log-level', '0', 'change');
+  async function clearDisplay() {
+    await run('document.querySelector("[aria-label=清空当前日志显示]").click()');
+    await waitFor('document.querySelectorAll(".log-line").length === 0');
+  }
+  await run('fetch("/boundary/before").then(res => res.ok)');
+  await waitFor('document.querySelector(".log-body").textContent.includes("before-clear")');
+  await clearDisplay();
   await run('document.querySelector(".system-log").click()');
   await waitFor('document.querySelector(".log-body")?.textContent.includes("system-example")');
   assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /MARK|needle/i);
+  assert.match(await checkDownload('system-before.txt'), /system-example/);
+  await clearDisplay();
+  await run('fetch("/boundary/after").then(res => res.ok)');
+  await run('document.querySelector(".system-log + button").click()');
+  await waitFor('document.querySelector(".log-body").textContent.includes("system-rollback")');
+  const refreshed = await checkDownload('system-after.txt');
+  assert.match(refreshed, /system-same/);
+  assert.doesNotMatch(refreshed, /system-example|system-before/);
+  await run('document.querySelector(".system-log").click()');
+  await waitFor('document.querySelector(".log-body").textContent.includes("json telegram final")');
+  const boundary = await checkDownload('boundary.txt');
+  assert.equal(boundary.split('\n').length, 8);
+  assert.match(boundary, /A-same\n.*B-rollback\n.*repeat\n.*repeat/);
+  assert.doesNotMatch(boundary, /before-clear|needle|system-/i);
   await run('location.hash = "#/default_config/home"');
   await waitFor('document.querySelector(".log-body")?.textContent.includes("another profile")');
   assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /needle|system-example/i);
@@ -241,6 +269,10 @@ async function main() {
       backgroundThrottling: false, preload: path.join(root, 'desktop/preload.js') } });
   window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
   const { ipcMain } = require('electron');
+  require('../window-mode.cjs').attachWindowSettings(ipcMain, {
+    mode: { closeAction: '仅关闭窗口' }, filename: path.join(scratch, 'desktop-settings.json'),
+    getWindow: () => window, pageUrl: () => url,
+  });
   ipcMain.handle('yab-backend:get', () => ({ revision: 0, generation: 0, recovering: false, logs: [] }));
   ipcMain.handle('yab-update:get', () => ({ enabled: false, phase: 'idle' }));
   const keys = new Map();
@@ -266,6 +298,12 @@ async function main() {
     await run('document.querySelector(".shortcut-settings .primary").click()');
     await waitFor(shortcutReady);
   };
+  await waitFor(shortcutReady);
+  await section('global-settings');
+  await waitFor('document.querySelector(".desktop-settings .head")');
+  await run('document.querySelector(".desktop-settings .head").click()');
+  await waitFor('document.querySelector("#desktop-close-action:enabled")?.value === "仅关闭窗口"');
+  await section('profile-settings');
   await waitFor(shortcutReady);
   assert.equal(keys.size, 0);
   await bind('F7');

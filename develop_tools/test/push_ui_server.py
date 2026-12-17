@@ -59,7 +59,12 @@ def main():
         from server.diagnostics import Journal
         from server.service import BaasService
 
-        Journal().event(3, 'system-example password=ISOLATED_MARK')
+        system = Journal()
+        system.event(3, 'system-example password=ISOLATED_MARK')
+        system.event(2, 'Authorization: Bearer')
+        system.event(2, 'MOCK-SYSTEM')
+        with patch('server.diagnostics.time.time', return_value=2000):
+            system.event(2, 'system-before')
 
         def seed(service, *args):
             # Exercise real scheduler ownership and stopping without loading a device.
@@ -88,6 +93,23 @@ def main():
                 service.hub.log('account', 2, 'needle second')
                 return JSONResponse({})
 
+            async def boundaries(request):
+                phase = request.path_params['phase']
+                if phase == 'before':
+                    with patch('server.hub.time.time', return_value=2000):
+                        service.hub.log('account', 2, 'before-clear')
+                elif phase == 'after':
+                    with patch('server.hub.time.time', return_value=2000):
+                        service.hub.log('account', 2, 'A-same')
+                        system.event(1, 'system-same')
+                    with patch('server.hub.time.time', return_value=1000):
+                        for text in ['B-rollback', 'repeat', 'repeat', 'Authorization: Bearer',
+                                     'MOCK-SPLIT', 'pass\nword=MOCK-INLINE', 'json telegram final']:
+                            service.hub.log('account', 2, text)
+                        system.event(1, 'system-rollback')
+                return JSONResponse({})
+
+            app.routes.insert(0, Route('/boundary/{phase}', boundaries))
             app.routes.insert(0, Route('/fixture', append))
             async def snapshot(request):
                 return JSONResponse(service.get_state('account'))

@@ -22,5 +22,6 @@ test('notification form migrates, saves, tests and removes channels over real We
     child.once('exit', code => { clearTimeout(watchdog); resolve({ code, logs }); });
   });
   assert.equal(result.code, 0, result.logs);
+  assert.doesNotMatch(result.logs, /No handler registered|Error occurred in handler|UnhandledPromiseRejection|Uncaught Exception/i);
   assert.match(result.logs, /PUSH_SETTINGS_OK/);
 });

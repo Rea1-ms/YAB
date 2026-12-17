@@ -41,9 +41,17 @@
   const waiting = $derived($stateStore?.waiting ?? []);
   const preview = $derived(waiting.slice(0, queuePreviewSize));
   const remaining = $derived(waiting.slice(queuePreviewSize));
-  const entries = $derived(
-    [...$logStore, ...$desktopBackend.logs].sort((a, b) => a.t - b.t).slice(-500),
-  );
+  // Keep append order within each source even when the system clock goes back.
+  const entries = $derived.by(() => {
+    const recovery = $desktopBackend.logs;
+    const rows = [];
+    let i = 0;
+    for (const row of $logStore) {
+      while (i < recovery.length && recovery[i].t < row.t) rows.push(recovery[i++]);
+      rows.push(row);
+    }
+    return [...rows, ...recovery.slice(i)].slice(-500);
+  });
 
   const defaultSections = ['tasks', 'assets', 'logs', 'shortcuts'];
   let sections = $state(defaultSections);

@@ -21,7 +21,7 @@ class BackendRecovery {
   report(message, level = 3) {
     message = require('./diagnostics.cjs').redact(message);
     this.log(message);
-    this.state.logs.push({ l: level, m: message, t: Date.now() / 1000 });
+    this.state.logs.push({ id: require('node:crypto').randomUUID(), l: level, m: message, t: Date.now() / 1000 });
     this.state.logs = this.state.logs.slice(-100);
     this.state.revision++;
     for (const listener of this.listeners) listener(this.snapshot());
