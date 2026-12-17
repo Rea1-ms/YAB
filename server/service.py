@@ -20,6 +20,7 @@ from core.config.config_io import (
     update_events,
     validate_event_settings,
 )
+from core.redact import redact
 from core.paths import profiles_dir
 from server.hub import Hub
 
@@ -99,7 +100,7 @@ class BaasService:
         self.plugins = PluginManager(data_path('plugins').parent, self, profile_root=profiles_dir())
 
     def report_config_error(self, config, error):
-        self.config_errors[config] = error
+        self.config_errors[config] = redact(error)
         self.hub.log(config, 3, error)
 
     def provide_config_scan(self):
@@ -185,9 +186,9 @@ class BaasService:
                     self._autostart()
             except Exception as e:
                 self.ocr_ready = False
-                self.ocr_error = str(e)
+                self.ocr_error = redact(e)
                 self.hub.log('__server__', 3, f'OCR init failed: {e}')
-                self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': str(e)})
+                self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': self.ocr_error})
 
         threading.Thread(target=_init, daemon=True, name='baas-ocr-init').start()
 

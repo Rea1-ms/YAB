@@ -10,6 +10,8 @@ from server.webui_settings import load_settings, validate_settings
 
 
 def main():
+    from server.diagnostics import Journal, install
+    install(Journal())
     parser = argparse.ArgumentParser(description='YAB WebUI server')
     parser.add_argument('--host', help='override configured listen host, default 127.0.0.1')
     parser.add_argument('--port', type=int, help='override configured listen port, default 22267')
@@ -40,7 +42,10 @@ def main():
         opener = threading.Timer(1.5, lambda: webbrowser.open(url))
         opener.daemon = True
         opener.start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level='warning', use_colors=False)
+    from copy import deepcopy
+    log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config['formatters']['default'] = {'()': 'server.diagnostics.SafeFormatter'}
+    uvicorn.run(app, log_config=log_config, host=args.host, port=args.port, log_level='warning', use_colors=False, proxy_headers=False, access_log=False)
 
 
 if __name__ == '__main__':

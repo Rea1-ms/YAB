@@ -167,10 +167,18 @@ class SPAStaticFiles(StaticFiles):
 
 def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette:
     hub = Hub()
+    from server.diagnostics import Journal
+    hub.journal = Journal()
     service = BaasService(hub)
+    hub.run_id = lambda config: service.states.get(config, {}).get('run_id')
     service.listener = listener
     register_topics(hub, service)
     ws_server = WebsocketServer(hub)
+
+    async def diagnostics(request):
+        if request.query_params:
+            return JSONResponse([], status_code=400)
+        return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': get_version(),
@@ -198,6 +206,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
     routes = [
         Route('/api/plugins/{command}', plugin_endpoint(service), methods=['POST']),
         WebSocketRoute('/api/ws', ws_server.endpoint),
+        Route('/api/diagnostics', diagnostics),
         Route('/api/health', health),
         Route('/api/desktop-update', desktop_update, methods=['POST']),
     ]
@@ -209,13 +218,27 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         routes.append(Mount('/', SPAStaticFiles(directory=dist, html=True), name='webapp'))
 
     async def lifespan(_app):
-        hub.set_loop(asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        previous = loop.get_exception_handler()
+
+        def failed(_, context):
+            error = context.get('exception')
+            if error:
+                hub.journal.failure(error)
+            else:
+                hub.journal.event(3, 'Async task failed')
+
+        loop.set_exception_handler(failed)
+        hub.journal.event(1, 'YAB 服务启动')
         bootstrap_configs(service)
         service.hub.push_full('ConfigScan')
         service.init_ocr(derive_ocr_needed())
         try:
             yield
         finally:
+            loop.set_exception_handler(previous)
+            hub.journal.event(1, 'YAB 服务关闭')
             await service.plugins.stop_all()
 
     token = os.environ.get('BAAS_WEBUI_TOKEN', '') if access_token is None else access_token

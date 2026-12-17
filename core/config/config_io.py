@@ -59,7 +59,9 @@ def schema_version(path, data):
 
 
 def read_main_config(path):
+    from core.redact import remember_private
     data, original = read_json(path, dict)
+    remember_private(data)
     return data, original, schema_version(path, data)
 
 

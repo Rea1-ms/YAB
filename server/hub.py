@@ -4,6 +4,7 @@ import threading
 import time
 from collections import deque
 
+from core.redact import redact
 from core.config.config_io import ConfigFileError
 
 
@@ -31,6 +32,9 @@ class Hub:
         self.topics = {}  # topic -> set(ws)
         self.providers = {}  # prefix -> callable(config|None) -> full value
         self.rpc_handlers = {}  # (prefix, fn) -> callable(config|None, params) -> result
+        self.journal = None
+        self.run_id = lambda config: None
+        self._log_lock = threading.RLock()
         self.log_cache = {}  # config -> deque[entry]
         self._pending = []
         self._pending_lock = threading.Lock()
@@ -70,10 +74,18 @@ class Hub:
         self.push(topic, 'full', value)
 
     def log(self, config, level, message):
-        entry = {'l': level, 'm': message, 't': time.time()}
-        cache = self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER))
-        cache.append(entry)
+        message = redact(message)
+        with self._log_lock:
+            if config == '__server__':
+                if self.journal:
+                    self.journal.event(level, message)
+                return
+            entry = {'l': level, 'm': message, 't': time.time()}
+            cache = self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER))
+            cache.append(entry)
         self.push(f'Log:{config}', 'add', entry)
+        if self.journal:
+            self.journal.event(level, message, config, self.run_id(config))
 
     def _flush(self):
         with self._pending_lock:
@@ -136,7 +148,8 @@ class Hub:
     async def subscribe(self, ws, topic):
         prefix, _, arg = topic.partition(':')
         if prefix == 'Log':
-            full = list(self.log_cache.get(arg, ()))
+            with self._log_lock:
+                full = list(self.log_cache.get(arg, ()))
         else:
             provider = self.providers.get(prefix)
             if provider is None:
@@ -162,7 +175,7 @@ class Hub:
                         await self.unsubscribe(ws, topic)
                 if not isinstance(error, ConfigFileError):
                     raise
-                await ws.send_text(json.dumps({'t': topic, 'e': str(error)}, ensure_ascii=False))
+                await ws.send_text(json.dumps({'t': topic, 'e': redact(error)}, ensure_ascii=False))
                 return
             if ordered:
                 if self._full_reads.get(key) is not generation:
@@ -208,7 +221,7 @@ class Hub:
             result = await asyncio.to_thread(handler, arg or None, params or {})
             error = None
         except Exception as e:
-            result, error = None, str(e)
+            result, error = None, redact(e)
         await ws.send_text(
             json.dumps({'t': topic, 'i': rpc_id, 'e': error, 'r': result}, ensure_ascii=False, default=str))
 
