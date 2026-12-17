@@ -217,8 +217,7 @@ class BaasService:
                 self._set_state(config, button=state, running=False, runtime_device=None)
 
     def _on_update(self, config, tasks):
-        event = self._stop_events.get(config)
-        if event is not None and event.is_set():
+        if config in self._exit_codes:
             return
         tasks = list(tasks)
         if tasks == ['暂无任务']:
@@ -227,9 +226,12 @@ class BaasService:
             self._set_state(config, current=tasks[0] if tasks else '', waiting=tasks[1:])
 
     def _on_exit(self, config, code):
-        self._exit_codes[config] = code
-        self._on_button(config, '启动')
-        self.hub.log(config, 1, '-- YAB Exited --')
+        with self._control_lock:
+            if type(code) is not int or config not in self._stop_events or config in self._exit_codes:
+                return
+            self._exit_codes[config] = code
+            self._on_button(config, '启动')
+            self.hub.log(config, 1, '-- YAB Exited --')
 
     # ---------- script control ----------
 
@@ -322,6 +324,13 @@ class BaasService:
         initialized = False
         confirmed = None
 
+        def record_failure(exc):
+            nonlocal error
+            error = exc
+            with self._control_lock:
+                if self.threads.get(config) is t:
+                    self._exit_codes.setdefault(config, 1)
+
         def report_device(serial):
             nonlocal confirmed
             with self._control_lock:
@@ -339,7 +348,7 @@ class BaasService:
             if cancelled.is_set():
                 return
             if not t.init_all_data():
-                error = RuntimeError('设备初始化失败')
+                record_failure(RuntimeError('设备初始化失败'))
                 self.hub.log(config, 3, 'Initialization Failed')
                 return
             with self._control_lock:
@@ -361,15 +370,15 @@ class BaasService:
             else:
                 self.hub.log(config, 1, f'Run task: {task}')
                 if t.send('solve', task) is False:
-                    error = RuntimeError('单次任务未完成')
+                    record_failure(RuntimeError('单次任务未完成'))
         except Exception as e:
-            error = e
+            record_failure(e)
             self.hub.log(config, 3, f'Script error: {e}')
         finally:
             with self._control_lock:
                 if self.threads.get(config) is t:
-                    code = self._exit_codes.get(config, 0)
-                    self._finish(config, 130 if cancelled.is_set() else 1 if error else code)
+                    # Preserve the first exit or stop result until the worker has finished.
+                    self._finish(config, self._exit_codes.get(config, 0))
             if plugin is not None:
                 _, outcome = plugin
                 if cancelled.is_set():
@@ -385,6 +394,7 @@ class BaasService:
             t = self.threads.get(config)
             cancelled = self._stop_events.get(config)
             if cancelled is not None:
+                self._exit_codes.setdefault(config, 130)
                 cancelled.set()
             if t is not None:
                 self._set_state(config, running=True, button='停止', current='正在停止', runtime_device=None)

@@ -338,6 +338,158 @@ class StateSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         await self.race(True, False)
 
 
+class SchedulerExitTests(ScratchTest):
+    """Use the real scheduler and solve loop, with only device/task dependencies stubbed."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.scratch / 'config/account'
+        path.mkdir(parents=True)
+        (path / 'config.json').write_text('{}', encoding='utf-8')
+        self.service = BaasService(FakeHub())
+        self.service.ocr_ready = True
+        self.service.main = Mock()
+
+    def run_schedule(self, action, code, *, wake=False, refresh=False, cleanup=None, phase='current_task', then='退出 Baas', on_error=None,
+                     retries=False, single=False):
+        from core.Baas_thread import Baas_thread, func_dict
+
+        service = self.service
+        previous = service.get_state('account')['run_id']
+        task = object.__new__(Baas_thread)
+        task.flag_run = True
+        task.init_all_data = Mock(return_value=True)
+        task.last_refresh_u2_time = 0 if refresh else time.time()
+        task.logger = Mock()
+        task.daily_config_refresh = Mock()
+        task.config = SimpleNamespace(then=then)
+        task.exit_emulator = Mock(return_value=False)
+        task.deal_with_func_call_timeout = Mock(return_value=True)
+        task.config_set = SimpleNamespace(config=task.config)
+        task.scheduler = Mock()
+        due = dict(pre_task=[], current_task='pass', post_task=[])
+        due[phase] = 'demo' if phase == 'current_task' else ['demo']
+
+        # The scheduler resets the closed flag at startup, so supply it on the first heartbeat.
+        def next_task():
+            if task.scheduler.heartbeat.call_count == 1:
+                task._game_closed = wake
+                return due
+            task.task_finish_to_main_page = False
+            return None
+
+        task.scheduler.heartbeat.side_effect = next_task
+        task.scheduler.is_wait_long.return_value = True
+
+        def create(config, **signals):
+            task.exit_signal = signals['exit_signal']
+            task.button_signal = signals['button_signal']
+            return task
+
+        service.main.get_thread.side_effect = create
+        original = task.thread_starter
+
+        def loop():
+            original()
+            if cleanup:
+                cleanup(task)
+
+        task.thread_starter = loop
+        execute = Mock(side_effect=action)
+        commands = {'pass': lambda _: True, 'demo': execute, 'restart': execute, 'refresh_uiautomator2': execute}
+        service.hub.messages.clear()
+        with patch('core.config.config_set.ConfigSet'), patch.dict(func_dict, commands), \
+                patch('core.Baas_thread.push', side_effect=on_error), patch('core.exception.traceback.print_exc'), \
+                patch('core.Baas_thread.time.sleep'):
+            if single:
+                service.run_task('account', 'demo')
+            else:
+                service.start('account')
+            service.workers['account'].join(3)
+        self.assertFalse(service.workers['account'].is_alive())
+        self.assertEqual(execute.call_count, 3 if retries else 1)
+        execute.assert_called_with(task)
+        state = service.get_state('account')
+        self.assertNotEqual(state['run_id'], previous)
+        frames = [v for topic, op, v in service.hub.messages if topic == 'State:account' and op == 'full']
+        self.assertTrue(all(f['run_id'] == state['run_id'] for f in frames))
+        self.assertTrue(all(f['running'] and f['exit_code'] is None for f in frames[:-1]))
+        self.assertEqual(frames[-1], state)
+        self.assertFalse(state['running'])
+        self.assertIsNotNone(state['ended_at'])
+        self.assertEqual(state['exit_code'], code)
+        return task
+
+    def test_internal_exception_and_new_run(self):
+        first = self.run_schedule(ZeroDivisionError('task fault'), 1)
+        first.logger.error.assert_any_call('Script Error Occurred')
+
+        def success(task):
+            first.exit_signal.emit(7)
+            return True
+
+        self.run_schedule(success, 0)
+
+    def test_false_in_each_phase_and_wake(self):
+        for phase in ('pre_task', 'current_task', 'post_task'):
+            with self.subTest(phase=phase):
+                self.run_schedule(lambda _: False, 1, phase=phase)
+        self.run_schedule(lambda _: False, 1, wake=True)
+
+    def test_wake_failure(self):
+        self.run_schedule(RuntimeError('restart failed'), 1, wake=True)
+
+    def test_refresh_failure_prevents_task(self):
+        self.run_schedule(lambda _: False, 1, refresh=True)
+
+    def test_retries_exhausted(self):
+        from core.exception import FunctionCallTimeout
+
+        for single in (False, True):
+            with self.subTest(single=single):
+                self.run_schedule(FunctionCallTimeout(), 1, retries=True, single=single)
+
+    def test_human_intervention_requested_without_user_stop(self):
+        from core.exception import RequestHumanTakeOver
+
+        self.run_schedule(RequestHumanTakeOver('device error'), 1)
+
+    def test_user_stop_during_task(self):
+        def cancel(task):
+            self.service.stop('account')
+            raise RuntimeError('cancelled')
+
+        self.run_schedule(cancel, 130)
+        self.run_schedule(lambda _: self.service.stop('account') or False, 130)
+
+    def test_failure_survives_cleanup_and_late_stop(self):
+        def cleanup(task):
+            task.exit_baas()
+            self.service.stop('account')
+
+        self.run_schedule(lambda _: False, 1, cleanup=cleanup)
+
+    def test_stop_while_reporting_error(self):
+        self.run_schedule(RuntimeError('task fault'), 1, on_error=lambda *_: self.service.stop('account'))
+
+    def test_emulator_exit_failure(self):
+        for action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+            with self.subTest(action=action):
+                task = self.run_schedule(lambda _: True, 1, then=action)
+                task.exit_emulator.assert_called_once_with()
+
+    def test_invalid_exit_does_not_hide_failure(self):
+        def fail(task):
+            task.exit_signal.emit(None)
+            task.exit_signal.emit(False)
+            return False
+
+        self.run_schedule(fail, 1)
+
+    def test_normal_exit_survives_late_failure(self):
+        self.run_schedule(lambda _: True, 0, cleanup=lambda task: task.exit_signal.emit(9))
+
+
 class WorkerTests(ScratchTest):
     def setUp(self):
         super().setUp()
@@ -414,6 +566,25 @@ class WorkerTests(ScratchTest):
         self.assertTrue(state['run_id'])
         self.assertEqual(state['exit_code'], 1)
         self.assertFalse(state['running'])
+
+    def test_stop_during_failure_logging(self):
+        service = self.service
+
+        def on_log(config, level, message):
+            if level == 3:
+                service.stop(config)
+
+        service.hub.log = on_log
+        for init in (True, False):
+            with self.subTest(init=init):
+                task = self.task()
+                if init:
+                    task.init_all_data = Mock(return_value=False)
+                else:
+                    task.send = Mock(side_effect=lambda cmd: None if cmd == 'stop' else 1 / 0)
+                service.start('account')
+                service.workers['account'].join(2)
+                self.assertEqual(service.get_state('account')['exit_code'], 1)
 
     def test_runtime_device_push_reconnect_and_stop(self):
         task = self.task(block_init=True)
