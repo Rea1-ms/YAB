@@ -247,6 +247,94 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
   }
   await route('account');
   console.log('REOPEN_REVISIONS_OK');
+
+  // A text edit can finish without a write. Count requests, not just successful replies.
+  await run(`(() => {
+    const send = WebSocket.prototype.send;
+    window.textWrites = [];
+    WebSocket.prototype.send = function (data) {
+      const request = JSON.parse(data);
+      if (request.f === 'set') window.textWrites.push(request.v);
+      return send.call(this, data);
+    };
+  })()`);
+  async function advanced() {
+    await run("location.hash = '#/account/advanced'");
+    await until('!!document.querySelector(".adv-row")');
+    return await run(field + '.value');
+  }
+  async function revert(original, target = field) {
+    // Both input events and blur are synchronous, before the debounce can fire.
+    await run(`(() => {
+      const el = ${target};
+      el.focus();
+      for (const value of ['temporary', ${JSON.stringify(original)}]) {
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      el.blur();
+    })()`);
+  }
+  async function cleanRevert(address, renameFirst) {
+    let original = await advanced();
+    if (renameFirst) {
+      original = 'new name';
+      await typeName(field, original, true);
+      const saved = await localWrite('set', p => p.value === original);
+      assert.equal(saved.result.type, 'ack');
+      assert.equal((await read('account')).name, original);
+    }
+    const count = await run('window.textWrites.length');
+    await revert(original);
+    await route('account');
+    await changeAddress(address);
+    await until(`document.querySelector('#adbIP').value === '${address}' || !!document.querySelector('aside[role=alert]')`);
+    const actual = await run(`[document.querySelector('#adbIP').value,
+      !!document.querySelector('aside[role=alert]'), window.textWrites.length]`);
+    console.log('REVERT', original, address, actual, 'writes before', count);
+    assert.deepEqual(actual, [address, false, count]);
+    assert.equal((await read('account')).name, original);
+    assert.equal(await peer.webContents.executeJavaScript('document.querySelector("#adbIP").value'), address);
+  }
+  await cleanRevert('192.0.2.85', false);
+  await cleanRevert('192.0.2.86', true);
+
+  const original = await advanced();
+  await typeName("document.querySelector('.adv-row textarea')", '["other draft"]');
+  await revert(original);
+  await changeAddress('192.0.2.87');
+  await until('!!document.querySelector("aside[role=alert]")');
+  assert.equal(await run('document.querySelector(".adv-row textarea").value'), '["other draft"]');
+  assert.equal(await run('window.textWrites.length'), 1);
+  await click('aside[role=alert] button:not(.primary)');
+  await until('!document.querySelector("aside[role=alert]")');
+
+  // The original value now represents a real change because a write is in flight.
+  const releaseWrite = await submit('account', 'pending name', 'ack', field);
+  await typeName(field, original, true);
+  assert.equal((await read('account')).name, 'pending name');
+  assert.equal(await run('window.textWrites.length'), 2);
+  await run(`(${holdNextName})()`);
+  await releaseWrite();
+  await until('!!window.nameReplies["new name"]?.release');
+  assert.equal(await run('window.nameReplies["new name"].status'), 'ack');
+  assert.equal(await run('window.textWrites[2].revision === window.nameReplies["pending name"].revision'), true);
+  console.log('HELD_NAME', await run('window.nameReplies["new name"].id'), 'account', original, 'ack');
+  await run('window.nameReplies["new name"].release()');
+  console.log('RELEASE_NAME account', original, 'ack');
+  await checkFiles(original, (await read('second')).name);
+  await route('account');
+  await changeAddress('192.0.2.88');
+  await until('document.querySelector("#adbIP").value === "192.0.2.88"');
+  assert.equal(await run('window.textWrites.length'), 3);
+  // Restoring a different text key must not pin a stale value over a real peer edit.
+  await advanced();
+  const addressField = field.replace("'name'", "'adbIP'");
+  await revert('192.0.2.88', addressField);
+  await changeAddress('192.0.2.89');
+  await until(`${addressField}.value === '192.0.2.89' && !document.querySelector('aside[role=alert]')`);
+  assert.equal(await run('window.textWrites.length'), 3);
+  console.log('TEXT_REVERT_OK');
 }
 
 module.exports = { checkRenameReplies };

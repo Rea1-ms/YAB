@@ -189,6 +189,27 @@ class ProfileEditor {
     this.drafts.set(key, ++this.input);
   }
 
+  trackText(key: string, value: string) {
+    const input = this.drafts.get(key);
+    return () => {
+      // A displayed value can be optimistic. Only the stored value ends an unchanged edit.
+      if (
+        input === undefined ||
+        this.drafts.get(key) !== input ||
+        this.base?.[key] !== value ||
+        (this.writing && key in this.writing.values) ||
+        this.changes.some((change) => key in change.values)
+      )
+        return;
+      this.drafts.delete(key);
+      if (!this.writing && this.latest && !this.drafts.size && !this.changes.length) {
+        this.base = this.latest;
+        this.latest = undefined;
+        this.publish();
+      }
+    };
+  }
+
   receive(snapshot: ConfigArgs) {
     if (this.ignored.has(String(snapshot._revision))) return;
     if (this.base && (this.writing || this.drafts.size || this.changes.length)) {
