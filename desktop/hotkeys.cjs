@@ -24,7 +24,9 @@ class Hotkeys {
     this.busy = new Set();
     this.busyKeys = new Set();
     this.lastPress = new Map();
-    this.handoffs = new Map();
+    // Each key remembers which registrations actually observed this press.
+    // A weak set avoids keeping retired registrations alive through rebinds.
+    this.pressSources = new Map();
     this.canTrigger = canTrigger;
     this.closed = false;
     for (const item of saved) {
@@ -34,6 +36,12 @@ class Hotkeys {
     }
   }
 
+  recordPress(item, now) {
+    this.lastPress.set(item.key, now);
+    if (!this.pressSources.has(item.key)) this.pressSources.set(item.key, new WeakSet());
+    this.pressSources.get(item.key).add(item);
+  }
+
   register(item) {
     const { dir, id, key } = item;
     if (!key || normalize(key) !== key) throw new Error('invalid');
@@ -41,20 +49,16 @@ class Hotkeys {
       if (this.closed) return;
       const now = performance.now();
       const last = this.lastPress.get(key) ?? -Infinity;
-      if (now - last >= 1300) this.handoffs.delete(key);
+      const continuous = now - last < 1300;
+      if (!continuous) this.pressSources.delete(key);
       if (this.active.get(dir) !== item || this.profiles.get(dir) !== id) {
-        // A retired owner has no command authority. Only its uninterrupted
-        // repeats across an in-flight handoff count as continued key input.
-        if (this.handoffs.get(key) === item) this.lastPress.set(key, now);
+        // A retired source may only extend the same uninterrupted input.
+        // It never gains command authority, regardless of reply ordering.
+        if (this.pressSources.get(key)?.has(item)) this.lastPress.set(key, now);
         return;
       }
-      if (!this.canTrigger(dir, key)) {
-        // Repeats during a timeout are still part of the original press.
-        this.lastPress.set(key, now);
-        return;
-      }
-      this.lastPress.set(key, now);
-      if (now - last < 1300 || this.busy.has(dir) || this.busyKeys.has(key)) return;
+      this.recordPress(item, now);
+      if (!this.canTrigger(dir, key) || continuous || this.busy.has(dir) || this.busyKeys.has(key)) return;
       this.busy.add(dir);
       this.busyKeys.add(key);
       try { await this.toggle(dir, id, key); }
@@ -62,8 +66,7 @@ class Hotkeys {
         // A handoff may deliver only retired callbacks during the request.
         // Start a fresh quiet interval at completion, not at the first press.
         if (!this.closed && this.active.get(dir) !== item) {
-          this.handoffs.set(key, item);
-          this.lastPress.set(key, performance.now());
+          this.recordPress(item, performance.now());
         }
         this.busy.delete(dir);
         this.busyKeys.delete(key);
@@ -125,7 +128,7 @@ class Hotkeys {
 
   close() {
     this.closed = true;
-    this.handoffs.clear();
+    this.pressSources.clear();
     this.suspend();
   }
 }

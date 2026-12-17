@@ -458,3 +458,69 @@ for (const mode of ['old', 'current', 'mixed']) {
     }
   });
 }
+
+for (const order of ['reply', 'same-turn', 'rebind']) {
+  test('continuous presses outlive chained handoffs: ' + order, async t => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    for (const source of ['old', 'middle', 'mixed', 'new']) {
+      const keys = new Map(), starts = [], live = new Set();
+      let release, fail = false, rejected;
+      const manager = new Hotkeys({
+        register(key, fn) { keys.set(key, fn); return true; },
+        unregister(key) { keys.delete(key); },
+      }, async dir => {
+        if (live.delete(dir)) return;
+        starts.push(dir);
+        live.add(dir);
+        if (dir === 'a') await new Promise(resolve => { release = resolve; });
+      }, () => {
+        if (fail) { rejected = keys.get('Alt+Q'); throw new Error('save failed'); }
+      });
+      const key = 'Ctrl+F9';
+      manager.sync({ a: '1', b: '2', c: '3', d: '4' });
+      manager.bind('a', key);
+      const old = keys.get(key), pending = old();
+      if (order !== 'rebind') release();
+      if (order === 'reply') await pending;
+      fail = true;
+      assert.throws(() => manager.bind('a', 'Alt+Q'), /save failed/);
+      fail = false;
+      assert.equal(keys.get(key), old);
+      manager.bind('a', 'Alt+A');
+      manager.bind('b', key);
+      const middle = keys.get(key);
+      if (order === 'rebind') release();
+      await pending;
+      if (source === 'middle' || source === 'mixed') await middle();
+      manager.bind('b', '');
+      manager.bind('c', key);
+      const current = keys.get(key);
+      for (let n = 0; n < 43; n++) {
+        now += 41;
+        const fn = source === 'mixed' ? [old, middle, current][n % 3] :
+          { old, middle, new: current }[source];
+        await fn();
+      }
+      now += 41;
+      await current();
+      assert.deepEqual(starts, ['a'], source);
+      assert.deepEqual([...live], ['a']);
+      assert.equal(keys.get(key), current);
+      manager.bind('d', 'Alt+Q');
+      await rejected();
+      await keys.get('Alt+Q')();
+      assert.deepEqual([...live], ['a', 'd']);
+      now += 1300;
+      await old(); await middle();
+      await keys.get('Alt+A')();
+      await current();
+      assert.deepEqual(starts, ['a', 'd', 'c']);
+      assert.deepEqual([...live], ['d', 'c']);
+      now += 1300;
+      await current(); await keys.get('Alt+Q')();
+      assert.equal(live.size, 0);
+      manager.close();
+    }
+  });
+}
