@@ -216,6 +216,9 @@ class BaasService:
                 self._set_state(config, button=state, running=False, runtime_device=None)
 
     def _on_update(self, config, tasks):
+        event = self._stop_events.get(config)
+        if event is not None and event.is_set():
+            return
         tasks = list(tasks)
         if tasks == ['暂无任务']:
             self._set_state(config, current='暂无任务', waiting=[])
@@ -339,20 +342,22 @@ class BaasService:
                 self.hub.log(config, 3, 'Initialization Failed')
                 return
             with self._control_lock:
+                if self.threads.get(config) is not t:
+                    return
                 initialized = True
                 report_device(confirmed)
+                if task is not None and not cancelled.is_set():
+                    self._set_state(config, current=task)
             if cancelled.is_set():
                 t.send('stop')
                 return
             if plugin is not None:
                 handler, _ = plugin
-                self._set_state(config, current=task)
                 result = handler(t)
             elif task is None:
                 self.hub.log(config, 1, 'Starting YAB...')
                 t.send('start')
             else:
-                self._set_state(config, current=task)
                 self.hub.log(config, 1, f'Run task: {task}')
                 if t.send('solve', task) is False:
                     error = RuntimeError('单次任务未完成')
@@ -363,7 +368,7 @@ class BaasService:
             with self._control_lock:
                 if self.threads.get(config) is t:
                     code = self._exit_codes.get(config, 0)
-                    self._finish(config, 1 if error else 130 if cancelled.is_set() else code)
+                    self._finish(config, 130 if cancelled.is_set() else 1 if error else code)
             if plugin is not None:
                 _, outcome = plugin
                 if cancelled.is_set():
@@ -386,6 +391,8 @@ class BaasService:
                 self.hub.log(config, 1, 'Stop requested by user')
 
     def run_task(self, config, task):
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError('单次任务名称不能为空')
         return self._launch(config, task)
 
     # ---------- plugin actions ----------

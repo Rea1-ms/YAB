@@ -388,6 +388,24 @@ class WorkerTests(ScratchTest):
         s.workers['account'].join(2)
         self.assertEqual(s.get_state('account')['exit_code'], 0)
 
+    def test_exit_signal_and_run_reset(self):
+        ids = set()
+        for code in (7, 0, 2):
+            task = self.task()
+            self.service.start('account')
+            self.assertTrue(task.executing.wait(2))
+            current = self.service.get_state('account')
+            self.assertNotIn(current['run_id'], ids)
+            ids.add(current['run_id'])
+            self.assertIsNone(current['exit_code'])
+            self.service._on_exit('account', code)
+            task.release.set()
+            self.service.workers['account'].join(2)
+            self.assertEqual(self.service.get_state('account')['exit_code'], code)
+            self.assertNotIn('account', self.service.threads)
+        with self.assertRaises(ValueError):
+            self.service.run_task('account', None)
+
     def test_create_failure_is_terminal(self):
         self.service._create_thread = Mock(side_effect=RuntimeError)
         with self.assertRaises(RuntimeError):
@@ -444,6 +462,7 @@ class WorkerTests(ScratchTest):
             task.device_signal.emit('stale')
             self.assertIsNone(self.service.get_state('account')['runtime_device'])
             self.assertFalse(self.service.get_state('account')['running'])
+            self.assertEqual(self.service.get_state('account')['exit_code'], 1)
             if not success:
                 self.assertFalse(any(v['runtime_device'] for _, _, v in self.service.hub.messages))
 
@@ -456,7 +475,11 @@ class WorkerTests(ScratchTest):
             self.addCleanup(task.release.set)
             self.assertTrue(task.executing.wait(2))
             task.device_signal.emit('USB-' + name)
+        self.assertNotEqual(self.service.get_state('account')['run_id'],
+                            self.service.get_state('default_config')['run_id'])
         self.service.stop('account')
+        self.service._on_update('account', ['late'])
+        self.assertEqual(self.service.get_state('account')['current'], '正在停止')
         self.assertIsNone(self.service.get_state('account')['runtime_device'])
         self.assertEqual(self.service.get_state('default_config')['runtime_device'], 'USB-default_config')
 
