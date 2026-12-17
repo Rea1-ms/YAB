@@ -312,12 +312,22 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
     }
     const int change = expansion - previous;
     if (!change) return;
-    if (expansion) SetProp(window, L"YAB.ShieldExpansion", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(expansion)));
-    else RemoveProp(window, L"YAB.ShieldExpansion");
+    // Never change the baseline unless the next layout can recover it.
+    const auto remember = [window](int width) {
+        return SetProp(window, L"YAB.ShieldExpansion", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(width)));
+    };
+    if (expansion && !remember(expansion)) return;
     // Keep the right edge and Cancel fixed, moving Back by the same amount.
     // Restore both controls as soon as the next action no longer elevates.
-    SetWindowPos(window, nullptr, rect.left - change, rect.top, baseWidth + expansion,
-        rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!SetWindowPos(window, nullptr, rect.left - change, rect.top, baseWidth + expansion,
+        rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE)) {
+        if (expansion) {
+            if (previous) remember(previous);
+            else RemoveProp(window, L"YAB.ShieldExpansion");
+        }
+        return;
+    }
+    if (!expansion) RemoveProp(window, L"YAB.ShieldExpansion");
     const HWND back = GetDlgItem(parent, 3);
     if (back) {
         GetWindowRect(back, &rect);
@@ -487,8 +497,14 @@ static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LP
     // old pixel expansion is scaled and then subtracted as an unscaled value.
     if (message == WM_DPICHANGED_BEFOREPARENT) LayoutShieldButton(window, false);
     if (message == BCM_SETSHIELD) {
-        if (lparam) SetProp(window, L"YAB.Shield", reinterpret_cast<HANDLE>(1));
-        else RemoveProp(window, L"YAB.Shield");
+        if (!lparam) RemoveProp(window, L"YAB.Shield");
+        else if (!SetProp(window, L"YAB.Shield", reinterpret_cast<HANDLE>(1))) {
+            // Let the native button display its own shield. The parent must
+            // not paint an unmarked custom button over the native result.
+            LayoutShieldButton(window, false);
+            RemoveWindowSubclass(window, ControlProc, subclassId);
+            return DefSubclassProc(window, message, wparam, lparam);
+        }
     }
     const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
     if (message == BCM_SETSHIELD || message == WM_DPICHANGED_AFTERPARENT
@@ -577,7 +593,9 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
         GetClassName(draw->hdr.hwndFrom, type, 32);
         if (draw->hdr.code == NM_CUSTOMDRAW && draw->dwDrawStage == CDDS_PREPAINT && lstrcmp(type, L"Button") == 0) {
             const auto style = GetWindowLongPtr(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK;
-            if (style != BS_GROUPBOX && style != BS_OWNERDRAW) {
+            DWORD_PTR data = 0;
+            if (style != BS_GROUPBOX && style != BS_OWNERDRAW
+                && GetWindowSubclass(draw->hdr.hwndFrom, ControlProc, subclassId, &data)) {
                 if (DrawButton(draw->hdr.hwndFrom, draw)) return CDRF_SKIPDEFAULT;
             }
         }
@@ -619,7 +637,7 @@ static BOOL CALLBACK AttachControl(HWND window, LPARAM) {
     if (lstrcmp(type, L"Button") == 0 && !highContrast && graphicsToken) {
         const auto style = GetWindowLongPtr(window, GWL_STYLE) & BS_TYPEMASK;
         if (style != BS_GROUPBOX && style != BS_OWNERDRAW) {
-            SetWindowSubclass(window, ControlProc, subclassId, 0);
+            if (!SetWindowSubclass(window, ControlProc, subclassId, 0)) return TRUE;
             // Keep group boxes' disabled theme and existing owner-draw controls.
             // Custom drawing retains native button input and accessibility.
             SetWindowTheme(window, L"Explorer", nullptr);
@@ -663,9 +681,15 @@ static LRESULT CALLBACK ThemeMessageBox(int code, WPARAM wparam, LPARAM lparam) 
         GetWindowThreadProcessId(window, &process);
         if (lstrcmp(type, L"#32770") == 0 && process == GetCurrentProcessId() && owned
             && !(GetWindowLongPtr(window, GWL_STYLE) & WS_CHILD) && GetDlgItem(window, 0xFFFF)
-            && standardButtons && standardChildren) {
-            SetProp(window, L"YAB.MessageBox", reinterpret_cast<HANDLE>(1));
-            SetWindowSubclass(window, DialogProc, subclassId, 0);
+            && standardButtons && standardChildren && statusBrush && !GetProp(window, L"YAB.MessageBox")) {
+            // Keep the entire system dialog intact if only part of the
+            // theme can be attached. The hook chain must still run.
+            if (!SetProp(window, L"YAB.MessageBox", reinterpret_cast<HANDLE>(1)))
+                return CallNextHookEx(messageBoxHook, code, wparam, lparam);
+            if (!SetWindowSubclass(window, DialogProc, subclassId, 0)) {
+                RemoveProp(window, L"YAB.MessageBox");
+                return CallNextHookEx(messageBoxHook, code, wparam, lparam);
+            }
             EnumChildWindows(window, AttachControl, 0);
             const BOOL enabled = TRUE;
             if (FAILED(DwmSetWindowAttribute(window, 20, &enabled, sizeof(enabled)))) {
