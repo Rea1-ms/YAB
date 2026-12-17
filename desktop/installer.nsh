@@ -113,8 +113,19 @@
     Var yabDeleteDir
     Var yabDeleteScope
 
-    Function un.yabDataPageCreate
+    ; Back may return to the scope selector. Only restore a choice made
+    ; for the very same installation, never transfer it to a new target.
+    Function un.yabPrepareDataChoice
       StrCpy $yabDeleteConfirmed ""
+      ${if} $yabDeleteDir S!= $INSTDIR
+      ${orIf} $yabDeleteScope S!= $installMode
+      ${orIf} $INSTDIR == ""
+        StrCpy $yabKeepAppData ${BST_CHECKED}
+      ${endif}
+    FunctionEnd
+
+    Function un.yabDataPageCreate
+      Call un.yabPrepareDataChoice
       ${if} ${isUpdated}
         Abort
       ${endif}
@@ -154,9 +165,15 @@
 
     Function un.yabDataChoiceChanged
       Pop $0
+      StrCpy $yabKeepAppData ${BST_CHECKED}
+      StrCpy $yabDeleteConfirmed ""
       ${if} $0 P= $yabKeepAppDataCheckbox
         Call un.yabReadDataChoice
         StrCpy $yabKeepAppData $yabDataReading
+        ${if} $yabKeepAppData == ${BST_UNCHECKED}
+          StrCpy $yabDeleteDir $INSTDIR
+          StrCpy $yabDeleteScope $installMode
+        ${endif}
       ${endif}
     FunctionEnd
 
@@ -170,7 +187,7 @@
 
     Function un.yabDataBack
       ; Back bypasses Leave. A disagreement always restores the safe choice.
-      StrCpy $yabDeleteConfirmed ""
+      Call un.yabPrepareDataChoice
       Call un.yabReadDataChoice
       System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData")'
       ${if} $yabDataReading != $yabKeepAppData
@@ -184,8 +201,6 @@
       ; unchecked choice forward, bound to this installation and scope.
       ${if} $yabKeepAppData == ${BST_UNCHECKED}
         StrCpy $yabDeleteConfirmed "page"
-        StrCpy $yabDeleteDir $INSTDIR
-        StrCpy $yabDeleteScope $installMode
       ${endif}
     FunctionEnd
 
@@ -199,8 +214,8 @@
       ${endif}
       ${if} $yabDeleteConfirmed == "page"
         ${if} $yabDataReading != ${BST_UNCHECKED}
-        ${orIf} $yabDeleteDir != $INSTDIR
-        ${orIf} $yabDeleteScope != $installMode
+        ${orIf} $yabDeleteDir S!= $INSTDIR
+        ${orIf} $yabDeleteScope S!= $installMode
           Return
         ${endif}
       ${elseIf} $yabDeleteConfirmed != "silent"
@@ -224,6 +239,57 @@
       !endif
       !insertmacro yabRemoveDataMarkers
       ClearErrors
+    FunctionEnd
+
+    ; GetOptions accepts prefixes and values. Parse complete Windows arguments
+    ; without treating the trailing uninstaller directory as more switches.
+    Function un.yabSilentDataChoice
+      System::Store S
+      StrCpy $6 0 ; cleanup flags
+      StrCpy $7 0 ; silent flags
+      StrCpy $8 0 ; scope selectors
+      StrCpy $9 0 ; unknown or conflicting arguments
+      System::Call 'kernel32::GetCommandLineW() p.r0'
+      System::Call 'shell32::CommandLineToArgvW(p r0, *i .r1) p.r2'
+      ${if} $2 P<> 0
+        StrCpy $3 $2
+        ${doWhile} $1 > 1
+          IntOp $1 $1 - 1
+          IntPtrOp $3 $3 + ${NSIS_PTR_SIZE}
+          System::Call '*$3(w.r5)'
+          StrCpy $0 $5 3
+          ${if} $0 == "_?="
+            ${exitDo}
+          ${elseIf} $5 S== "--delete-app-data"
+            IntOp $6 $6 + 1
+          ${elseIf} $5 S== "/S"
+            IntOp $7 $7 + 1
+          ${elseIf} $5 == "/currentuser"
+          ${orIf} $5 == "/allusers"
+            IntOp $8 $8 + 1
+          ${elseIf} $5 S!= "--keep-shortcuts"
+            StrCpy $9 1
+          ${endif}
+        ${loop}
+        System::Call 'kernel32::LocalFree(p r2)'
+      ${endif}
+      ${if} $6 > 0
+        ${if} ${isUpdated}
+          System::Store L
+          Abort "$(yabCannotDeleteOnUpdate)"
+        ${endif}
+        ${ifNot} ${Silent}
+        ${orIf} $7 != 1
+        ${orIf} $6 != 1
+        ${orIf} $8 > 1
+        ${orIf} $9 != 0
+          System::Store L
+          Abort "$(yabDeleteRequiresSilent)"
+        ${endif}
+        StrCpy $yabKeepAppData ${BST_UNCHECKED}
+        StrCpy $yabDeleteConfirmed "silent"
+      ${endif}
+      System::Store L
     FunctionEnd
 
     Function un.yabRemoveAccountData
@@ -393,22 +459,7 @@
   Call un.yabInitTheme
   StrCpy $yabKeepAppData ${BST_CHECKED}
   StrCpy $yabDeleteConfirmed ""
-  ; Honor the existing explicit silent-uninstall flag; ordinary /S keeps data.
-  ${GetParameters} $R0
-  ClearErrors
-  ${GetOptions} $R0 "--delete-app-data" $R1
-  ${ifNot} ${Errors}
-    ; The builder's default uninstaller also interprets this flag after our
-    ; callbacks. Reject combinations that could bypass the user's choice.
-    ${if} ${isUpdated}
-      Abort "$(yabCannotDeleteOnUpdate)"
-    ${endif}
-    ${ifNot} ${Silent}
-      Abort "$(yabDeleteRequiresSilent)"
-    ${endif}
-    StrCpy $yabKeepAppData ${BST_UNCHECKED}
-    StrCpy $yabDeleteConfirmed "silent"
-  ${endif}
+  Call un.yabSilentDataChoice
 !macroend
 
 !macro customUnInstall

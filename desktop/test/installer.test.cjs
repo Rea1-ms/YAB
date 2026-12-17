@@ -252,8 +252,44 @@ Function un.onInit
   @{GetParameters} $R0
   @{GetOptions} $R0 "--uncheck" $R1
   @{ifNot} @{Errors}
-    StrCpy $yabKeepAppData @{BST_UNCHECKED}
-    @{if} $testReading == "back"
+    StrCpy $yabKeepAppDataCheckbox 0
+    StrCpy $testReading 0
+    Push 0
+    Call un.yabDataChoiceChanged
+    ReadEnvStr $testReading "YAB_PREVIEW_READING"
+    StrCpy $R4 $testReading 7
+    @{if} $R4 == "target-"
+      StrCpy $R5 $testReading
+      StrCpy $testReading 0
+      Call un.yabDataBack
+      @{if} $R5 == "target-dir"
+        StrCpy $INSTDIR "$INSTDIR-changed"
+      @{elseIf} $R5 != "target-same"
+        @{if} $installMode == "all"
+          StrCpy $installMode "current"
+        @{else}
+          StrCpy $installMode "all"
+        @{endif}
+      @{endif}
+      Call un.yabPrepareDataChoice
+      StrCpy $testReading $yabKeepAppData
+      @{if} $R5 == "target-round"
+        Call un.yabDataBack
+        ReadEnvStr $installMode "YAB_PREVIEW_MODE"
+        Call un.yabPrepareDataChoice
+        StrCpy $testReading $yabKeepAppData
+      @{elseIf} $R5 == "target-again"
+        StrCpy $testReading 0
+        Push 0
+        Call un.yabDataChoiceChanged
+      @{endif}
+      Call un.yabDataLeave
+      ; Restore the fixture before the mock cleanup checks the bound target.
+      ReadEnvStr $installMode "YAB_PREVIEW_MODE"
+      @{if} $R5 == "target-dir"
+        StrCpy $INSTDIR $INSTDIR -8
+      @{endif}
+    @{elseIf} $testReading == "back"
       StrCpy $testReading 0
       Call un.yabDataBack
     @{elseIf} $testReading == "stale"
@@ -295,6 +331,14 @@ SectionEnd
       { name: 'machine owner clears their data', args: ['--uncheck'], state: 0, remove: true, folder: machineDir },
       { name: 'other machine user clears only their own data', args: ['--uncheck'], state: 0, remove: true, folder: otherDir },
       { name: 'machine update keeps data', args: ['--updated', '--uncheck'], state: 0, folder: machineDir },
+      ...['--delete-app-data=false', '--delete-app-data=0', '--delete-app-data-extra',
+        '--delete-app-dat', '--delete-app-data false', '--note=--delete-app-data'].map(arg =>
+        ({ name: arg, args: [arg], state: 1, remove: false })),
+      ...[undefined, machineDir].flatMap(folder =>
+        ['target-dir', 'target-switch', 'target-round', 'target-same', 'target-again'].map(reading => ({
+          name: reading, args: ['--uncheck'], folder, reading,
+          state: ['target-same', 'target-again'].includes(reading) ? 0 : 1, remove: reading === 'target-same',
+        }))),
       ...['2052', '1028', '1033'].flatMap(language => [undefined, machineDir].flatMap(folder =>
         ['1', '2', 'failed', 'back', 'stale', 'changed', '0'].map(reading => ({
           name: [language, folder || 'personal', reading].join(' '), args: ['--uncheck'], reading,
@@ -331,8 +375,13 @@ SectionEnd
           'Each final retry includes child directories, not just the installation root.');
       }
     }
-    const before = await fs.readFile(path.join(scratch, 'result.txt'), 'utf8');
-    for (const args of [['/S', '--updated', '--delete-app-data'], ['--delete-app-data']]) {
+    const before = 'cleanup must not run';
+    await fs.writeFile(path.join(scratch, 'result.txt'), before);
+    for (const args of [
+      ['/S', '--delete-app-data', '--keep-app-data'], ['/S', '--delete-app-data', '--delete-app-data'],
+      ['/S', '--delete-app-data', '/allusers', '/currentuser'], ['/S', '--delete-app-data', '--updated'],
+      ['/S', '--updated', '--delete-app-data'], ['--delete-app-data'],
+    ]) {
       const result = spawnSync(uninstaller, [...args, `_?=${installDir}`], {
         encoding: 'utf8', windowsHide: true, timeout: 30000,
       });
