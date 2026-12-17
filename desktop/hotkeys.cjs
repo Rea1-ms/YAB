@@ -14,7 +14,7 @@ function normalize(value) {
 }
 
 class Hotkeys {
-  constructor(registry, toggle, save, saved = []) {
+  constructor(registry, toggle, save, saved = [], canTrigger = () => true) {
     this.registry = registry;
     this.toggle = toggle;
     this.save = save;
@@ -22,6 +22,9 @@ class Hotkeys {
     this.entries = new Map();
     this.active = new Map();
     this.busy = new Set();
+    this.busyKeys = new Set();
+    this.lastPress = new Map();
+    this.canTrigger = canTrigger;
     this.closed = false;
     for (const item of saved) {
       if (item && typeof item.dir === 'string' && typeof item.id === 'string' && item.key) {
@@ -33,14 +36,26 @@ class Hotkeys {
   register(item) {
     const { dir, id, key } = item;
     if (!key || normalize(key) !== key) throw new Error('invalid');
-    let last = -Infinity;
     const trigger = async () => {
+      if (this.closed || this.active.get(dir) !== item || this.profiles.get(dir) !== id) return;
+      // A held key can outlive a registration. Ignore stale callbacks before
+      // updating the shared repeat window. Never queue a second toggle.
       const now = performance.now();
-      const repeat = now - last < 1300;
-      last = now;
-      if (repeat || this.busy.has(dir) || this.closed || this.active.get(dir) !== item || this.profiles.get(dir) !== id) return;
+      if (!this.canTrigger(dir, key)) {
+        // Repeats during a timeout are still part of the original press.
+        if (this.lastPress.has(key)) this.lastPress.set(key, now);
+        return;
+      }
+      const last = this.lastPress.get(key) ?? -Infinity;
+      this.lastPress.set(key, now);
+      if (now - last < 1300 || this.busy.has(dir) || this.busyKeys.has(key)) return;
       this.busy.add(dir);
-      try { await this.toggle(dir, id); } finally { this.busy.delete(dir); }
+      this.busyKeys.add(key);
+      try { await this.toggle(dir, id, key); }
+      finally {
+        this.busy.delete(dir);
+        this.busyKeys.delete(key);
+      }
     };
     if (!this.registry.register(key, trigger)) throw new Error('conflict');
   }
@@ -115,23 +130,49 @@ function attachHotkeys({ ipcMain, registry, filename, getWindow, pageUrl, reques
           new Set(saved.map(row => row.key)).size !== saved.length) throw new Error('invalid');
     }
   } catch { saved = []; corrupt = true; }
-  const manager = new Hotkeys(registry, async (dir, id) => {
-    if (!ready()) return;
-    try { await request({ action: 'toggle', dir, id }); }
-    catch { failed(); }
+  // A socket timeout doesn't cancel an already dispatched server operation.
+  // Fence its sequence under the backend launch lock before reusing either
+  // the target or the accelerator. Only the fence, never the toggle, is retried.
+  let sequence = 0;
+  const uncertain = new Map();
+  function available(dir, key) {
+    return ready() && !uncertain.has(dir) && ![...uncertain.values()].some(item => item.key === key);
+  }
+  function settle(dir, item) {
+    item.pending ??= Promise.resolve().then(() =>
+      request({ action: 'settle', dir, sequence: item.sequence })
+    ).then(result => {
+      if (result?.settled !== item.sequence) throw new Error('unavailable');
+      if (uncertain.get(dir) === item) uncertain.delete(dir);
+    }).catch(() => { item.pending = null; });
+    return item.pending;
+  }
+  const manager = new Hotkeys(registry, async (dir, id, key) => {
+    const ticket = ++sequence;
+    try { await request({ action: 'toggle', dir, id, sequence: ticket }); }
+    catch {
+      const item = { key, sequence: ticket };
+      uncertain.set(dir, item);
+      await settle(dir, item);
+      failed();
+    }
   }, entries => {
     const pending = filename + '.' + randomUUID();
     const data = JSON.stringify(entries);
     if (Buffer.byteLength(data) > 65536) throw new Error('too large');
     fs.writeFileSync(pending, data, { flag: 'wx', mode: 0o600 });
     fs.renameSync(pending, filename);
-  }, saved);
+  }, saved, available);
 
   let pending;
   function refresh() {
     if (!ready() || corrupt || manager.closed) return Promise.reject(new Error('unavailable'));
     pending ??= request({ action: 'list' }).then(list => {
       if (!ready() || manager.closed) throw new Error('unavailable');
+      if (!list || typeof list !== 'object' || Array.isArray(list) ||
+          Object.values(list).some(id => id !== null && (typeof id !== 'string' || !id))) {
+        throw new Error('unavailable');
+      }
       manager.sync(list);
     }).catch(error => {
       manager.suspend();
@@ -164,7 +205,10 @@ function attachHotkeys({ ipcMain, registry, filename, getWindow, pageUrl, reques
   });
   const poll = () => {
     if (!ready()) manager.suspend();
-    else if (!corrupt && manager.entries.size) void refresh().catch(failed);
+    else if (!corrupt) {
+      for (const [dir, item] of uncertain) void settle(dir, item);
+      if (manager.entries.size) void refresh().catch(failed);
+    }
   };
   const timer = setInterval(poll, 3000);
   timer.unref();

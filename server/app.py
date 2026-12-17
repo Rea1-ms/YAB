@@ -200,9 +200,17 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             params = json.loads(body)
             if params == {'action': 'list'}:
                 return JSONResponse(await asyncio.to_thread(service.shortcut_profiles))
-            if (isinstance(params, dict) and set(params) == {'action', 'dir', 'id'}
+            if not isinstance(params, dict) or not isinstance(params.get('dir'), str):
+                return JSONResponse({}, status_code=400)
+            directory, sequence = params['dir'], params.get('sequence')
+            if 'sequence' in params and (type(sequence) is not int or not 0 < sequence < 2**53):
+                return JSONResponse({}, status_code=400)
+            if set(params) == {'action', 'dir', 'sequence'} and params['action'] == 'settle':
+                await asyncio.to_thread(service.settle_shortcut, directory, sequence)
+                return JSONResponse({'settled': sequence})
+            if (set(params) in ({'action', 'dir', 'id'}, {'action', 'dir', 'id', 'sequence'})
                     and params['action'] == 'toggle'):
-                await asyncio.to_thread(service.toggle_shortcut, params.get('dir'), params.get('id'))
+                await asyncio.to_thread(service.toggle_shortcut, directory, params['id'], sequence)
                 return JSONResponse({})
         except (ValueError, RuntimeError, OSError, RecursionError):
             return JSONResponse({}, status_code=409)

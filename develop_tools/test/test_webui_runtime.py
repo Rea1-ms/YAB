@@ -511,6 +511,113 @@ class WorkerTests(ScratchTest):
         self.addCleanup(finish)
         return task
 
+    def test_shortcut_races_panel_single_task_and_timeout_fence(self):
+        from concurrent.futures import ThreadPoolExecutor
+        s = self.service
+        identity = s.shortcut_id('account')
+        original_run = s._run
+        for sequence, owner in enumerate(('shortcut', 'single', 'panel'), 1):
+            with self.subTest(owner=owner):
+                entered = threading.Event()
+                release = threading.Event()
+                task = FakeTask(s, 'account')
+                launches = []
+
+                def create(config):
+                    launches.append(s.get_state(config))
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError('launch gate')
+                    return task
+
+                # Keep the worker alive until all contenders have observed it,
+                # even if stop wins before initialization on a busy machine.
+                finish = threading.Event()
+
+                def run(*args):
+                    finish.wait(5)
+                    original_run(*args)
+
+                s._run = run
+                s._create_thread = create
+
+                def toggle():
+                    s.toggle_shortcut('account', identity, sequence)
+
+                def single():
+                    s.run_task('account', 'mail')
+
+                def panel():
+                    s.start('account')
+
+                def fence():
+                    s.settle_shortcut('account', sequence)
+
+                calls = {'shortcut': toggle, 'panel': panel, 'single': single}
+                first = calls.pop(owner)
+                # The first request is inside _launch. Every other entry must
+                # observe this same run before deciding whether to proceed.
+                waiting = threading.Barrier(4)
+
+                def contend(call):
+                    waiting.wait(5)
+                    try:
+                        call()
+                    except ValueError:
+                        return 'rejected'
+                    return 'accepted'
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    try:
+                        initial = pool.submit(first)
+                        self.assertTrue(entered.wait(3))
+                        others = [pool.submit(contend, fn) for fn in (*calls.values(), fence)]
+                        waiting.wait(5)
+                        release.set()
+                        initial.result(timeout=5)
+                        results = [job.result(timeout=5) for job in others]
+                        self.assertEqual(results[-1], 'accepted')
+                        self.assertEqual(len(launches), 1)
+                        state = s.get_state('account')
+                        self.assertEqual(state['run_id'], launches[0]['run_id'])
+                        self.assertEqual(state['mode'], 'single' if owner == 'single' else 'scheduler')
+                        self.assertTrue(state['running'])
+                        if owner == 'single':
+                            self.assertNotIn('stop', task.commands)
+                        with self.assertRaises(ValueError):
+                            toggle()
+                    finally:
+                        release.set()
+                        finish.set()
+                        task.release.set()
+                        if worker := s.workers.get('account'):
+                            worker.join(3)
+                            self.assertFalse(worker.is_alive())
+                self.assertFalse(s.get_state('account')['running'])
+
+    def test_stop_pending_rejects_new_modes_and_allows_next_run(self):
+        s = self.service
+        task = self.task()
+        identity = s.shortcut_id('account')
+        s.toggle_shortcut('account', identity, 1)
+        self.assertTrue(task.executing.wait(3))
+        current = s.get_state('account')
+        s.toggle_shortcut('account', identity, 2)
+        with self.assertRaises(ValueError):
+            s.toggle_shortcut('account', identity, 3)
+        with self.assertRaises(ValueError):
+            s.run_task('account', 'mail')
+        s.start('account')
+        self.assertEqual(s.get_state('account')['run_id'], current['run_id'])
+        self.assertEqual(task.commands.count('stop'), 1)
+        task.release.set()
+        s.workers['account'].join(3)
+        self.assertEqual(s.get_state('account')['exit_code'], 130)
+        next_task = self.task()
+        s.toggle_shortcut('account', identity, 4)
+        self.assertTrue(next_task.executing.wait(3))
+        self.assertNotEqual(s.get_state('account')['run_id'], current['run_id'])
+
     def test_run_identity_and_conditional_control(self):
         s = self.service
         self.assertIsNone(s.get_state('account')['run_id'])

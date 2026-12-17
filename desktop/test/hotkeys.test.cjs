@@ -122,3 +122,179 @@ test('loopback literals use the same local boundary as the service', () => {
     assert.equal(isLoopback(host), false, host);
   }
 });
+
+test('a held accelerator and a pending target both survive repeated handoffs', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const keys = new Map(), running = new Set(), starts = [];
+  let peak = 0, release, gate, fail = false, rejected;
+  const manager = new Hotkeys({
+    register(key, fn) { if (keys.has(key)) return false; keys.set(key, fn); return true; },
+    unregister(key) { keys.delete(key); },
+  }, async dir => {
+    if (!running.delete(dir)) {
+      running.add(dir);
+      starts.push(dir);
+      peak = Math.max(peak, running.size);
+    }
+    if (gate) await gate;
+  }, () => {
+    if (fail) { rejected = keys.get('Alt+F8'); throw new Error('write failed'); }
+  });
+  manager.sync({ a: '1', b: '2', c: '3' });
+  const key = 'Ctrl+F9';
+  manager.bind('a', key);
+  manager.bind('c', 'Alt+F7');
+  const stale = [];
+  for (let i = 0; i < 32; i++) {
+    const [from, to] = i % 2 ? ['b', 'a'] : ['a', 'b'];
+    const old = keys.get(key);
+    stale.push(old);
+    now += 2000;
+    gate = new Promise(resolve => { release = resolve; });
+    const active = old();
+    fail = true;
+    assert.throws(() => manager.bind(from, 'Alt+F8'), /write failed/);
+    fail = false;
+    await rejected();
+    assert.equal(keys.get(key), old);
+    manager.bind(from, 'Shift+Alt+T');
+    manager.bind(to, 'ctrl+f9');
+    now += 5000;
+    const other = keys.get(key);
+    await Promise.all([...stale.map(fn => fn()), other(), keys.get('Alt+Shift+T')()]);
+    assert.deepEqual([...running], [from]);
+    release();
+    await active;
+    gate = null;
+    // Repeated presses keep extending the repeat window, including across a rebind.
+    for (let j = 0; j < 100; j++) {
+      now += 100;
+      await other();
+    }
+    assert.deepEqual([...running], [from]);
+    now += 2000;
+    const stop = keys.get('Alt+Shift+T')();
+    await Promise.all([stop, keys.get('Alt+Shift+T')()]);
+    manager.bind(from, '');
+    assert.equal(running.size, 0);
+    assert.equal(starts.length, i + 1);
+  }
+  assert.equal(peak, 1);
+  assert.deepEqual(starts, Array.from({ length: 32 }, (_, i) => i % 2 ? 'b' : 'a'));
+  now += 2000;
+  gate = new Promise(resolve => { release = resolve; });
+  const a = keys.get(key)(), c = keys.get('Alt+F7')();
+  assert.deepEqual([...running], ['a', 'c']);
+  assert.equal(peak, 2);
+  release();
+  await Promise.all([a, c]);
+  manager.close();
+  await Promise.all(stale.map(fn => fn()));
+  assert.equal(starts.length, 34);
+});
+
+test('timeout quarantines only the affected key and directory until a matching fence', async t => {
+  let now = 0, invoke, fences = 0, failures = 0, blocked = true;
+  t.mock.method(performance, 'now', () => now);
+  const base = await require('./output.cjs').testDirectories([])('hotkey-');
+  const pageUrl = () => 'http://127.0.0.1:32123/';
+  const senderFrame = { url: pageUrl() }, sender = { mainFrame: senderFrame };
+  const event = { sender, senderFrame }, keys = new Map(), starts = [], live = new Set();
+  let peak = 0;
+  const owner = attachHotkeys({
+    ipcMain: { handle(_, fn) { invoke = fn; } }, pageUrl,
+    filename: require('node:path').join(base, 'bindings.json'),
+    getWindow: () => ({ isDestroyed: () => false, webContents: sender }),
+    registry: {
+      register(key, fn) { keys.set(key, fn); return true; },
+      unregister(key) { keys.delete(key); },
+    },
+    ready: () => true, failed: () => { failures++; },
+    request: async body => {
+      if (body.action === 'list') return { a: '1', b: '2', c: '3' };
+      if (body.action === 'settle') {
+        fences++;
+        if (fences === 1) throw new Error('offline');
+        return { settled: blocked ? 0 : body.sequence };
+      }
+      if (body.sequence === 1) throw new Error('timeout');
+      if (!live.delete(body.dir)) {
+        live.add(body.dir);
+        starts.push(body.dir);
+        peak = Math.max(peak, live.size);
+      }
+      return {};
+    },
+  });
+  const bind = async (d, k, id) => assert.equal((await invoke(event, d, k, id)).error, '');
+  await bind('a', 'Ctrl+F9', '1');
+  await keys.get('Ctrl+F9')();
+  await bind('a', 'Alt+A', '1');
+  await bind('b', 'Ctrl+F9', '2');
+  await bind('c', 'Ctrl+C', '3');
+  now += 5000;
+  owner.poll();
+  await new Promise(resolve => setImmediate(resolve));
+  await Promise.all([...keys.values()].map(fn => fn()));
+  assert.deepEqual([...live], ['c']);
+  assert.equal(failures, 1);
+  now += 2000;
+  await keys.get('Ctrl+F9')();
+  blocked = false;
+  owner.poll();
+  await new Promise(resolve => setImmediate(resolve));
+  now += 40; // The user is still holding the key when the fence returns.
+  await keys.get('Ctrl+F9')();
+  assert.deepEqual([...live], ['c']);
+  now += 2000;
+  await keys.get('Ctrl+C')();
+  await keys.get('Ctrl+F9')();
+  assert.deepEqual(starts, ['c', 'b']);
+  assert.deepEqual([...live], ['b']);
+  assert.equal(peak, 1);
+  owner.close();
+});
+
+test('a delayed stop cannot replay as a start on a newly bound target', async t => {
+  let now = 0, release;
+  t.mock.method(performance, 'now', () => now);
+  const keys = new Map(), starts = [], live = new Set();
+  let peak = 0;
+  const manager = new Hotkeys({
+    register(key, fn) { keys.set(key, fn); return true; },
+    unregister(key) { keys.delete(key); },
+  }, async dir => {
+    if (live.has(dir)) {
+      await new Promise(resolve => { release = resolve; });
+      live.delete(dir);
+    } else {
+      starts.push(dir);
+      live.add(dir);
+      peak = Math.max(peak, live.size);
+    }
+  }, () => {});
+  const key = 'Ctrl+F9';
+  manager.sync({ a: '1', b: '2' });
+  manager.bind('a', key);
+  const old = keys.get(key);
+  await old();
+  now += 2000;
+  const stopping = old();
+  manager.bind('a', '');
+  manager.bind('b', key);
+  now += 10000;
+  await Promise.all([old(), keys.get(key)()]);
+  assert.deepEqual([...live], ['a']);
+  release();
+  await stopping;
+  await keys.get(key)();
+  assert.equal(live.size, 0);
+  now += 2000;
+  await old();
+  await keys.get(key)();
+  assert.deepEqual(starts, ['a', 'b']);
+  assert.deepEqual([...live], ['b']);
+  assert.equal(peak, 1);
+  manager.close();
+});

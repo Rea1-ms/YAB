@@ -50,11 +50,25 @@ class Shortcuts(unittest.IsolatedAsyncioTestCase):
             (profile / 'config.json').write_text('{"name":"changed"}')
             await send(toggle)
             start.assert_called_once_with('b')
+            # A lost reply can precede or follow the server accepting the request.
+            fence = {'action': 'settle', 'dir': 'b', 'sequence': 5}
+            for invalid in [True, 0, -1, None, '5', 2**53]:
+                await send(dict(fence, sequence=invalid), 400)
+            await send(fence, 403, client='192.0.2.5')
+            self.assertEqual(await send(fence), {'settled': 5})
+            await send(dict(toggle, sequence=5), 409)
+            await send(dict(toggle, sequence=4), 409)
+            start.assert_called_once_with('b')
+            await send(dict(toggle, sequence=6))
+            await send(fence)
+            await send(dict(toggle, sequence=6), 409)
+            self.assertEqual(start.call_count, 2)
+            start.reset_mock()
             profile.rename(base / 'old')
             profile.mkdir()
             (profile / 'config.json').write_text('{}')
             await send(toggle, 409)
-            start.assert_called_once_with('b')
+            start.assert_not_called()
             stop.assert_not_called()
 
             service = BaasService(Hub())

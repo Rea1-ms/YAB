@@ -91,6 +91,7 @@ class BaasService:
         self.workers = {}  # config -> threading.Thread
         self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
+        self._shortcut_sequences = {}  # Main-process request numbers, scoped by profile.
         self._stop_events = {}
         self._exit_codes = {}
         self._desktop_update_pending = False
@@ -309,8 +310,18 @@ class BaasService:
                 profiles[name] = None
         return profiles
 
-    def toggle_shortcut(self, config, identity):
+    def settle_shortcut(self, config, sequence):
+        # Waiting for this lock also waits for any accepted start/stop to finish.
+        # If a timed-out request arrives later, its sequence is already consumed.
         with self._control_lock:
+            self._shortcut_sequences[config] = max(sequence, self._shortcut_sequences.get(config, 0))
+
+    def toggle_shortcut(self, config, identity, sequence=None):
+        with self._control_lock:
+            if sequence is not None:
+                if sequence <= self._shortcut_sequences.get(config, 0):
+                    raise ValueError('快捷键请求已失效')
+                self._shortcut_sequences[config] = sequence
             if not identity or self.shortcut_id(config) != identity or self._desktop_update_pending:
                 raise ValueError('配置已变更')
             state = self.get_state(config)
