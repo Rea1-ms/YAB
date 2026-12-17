@@ -76,10 +76,11 @@ def get_version():
 
 
 @dataclass
-class _ShortcutStop:
+class _ShortcutRun:
     config: str
     run_id: str
-    worker: threading.Thread
+    keys: set[str]
+    stopping: bool = False
     finished: bool = False
 
 
@@ -100,7 +101,7 @@ class BaasService:
         self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
         self._shortcut_sequences = {}  # Main-process request numbers, scoped by profile.
-        self._shortcut_stops = {}  # accelerator -> original run awaiting actual worker exit
+        self._shortcut_runs = {}  # worker -> launch and stop accelerators, under _control_lock
         self._stop_events = {}
         self._exit_codes = {}
         self._desktop_update_pending = False
@@ -293,10 +294,9 @@ class BaasService:
         self._stop_events.pop(config, None)
         self._set_state(config, running=False, button='启动', current='', waiting=[],
                         runtime_device=None, ended_at=time.time(), exit_code=code)
-        for stop in self._shortcut_stops.values():
-            if (stop.config == config and stop.worker is threading.current_thread()
-                    and stop.run_id == self.states[config]['run_id']):
-                stop.finished = True
+        run = self._shortcut_runs.get(threading.current_thread())
+        if run and run.config == config and run.run_id == self.states[config]['run_id']:
+            run.finished = True
 
     @staticmethod
     def shortcut_id(config):
@@ -339,11 +339,12 @@ class BaasService:
                 raise ValueError('配置已变更')
             # A stop acknowledgement is not proof of exit. Only the original
             # worker can mark its run finished; it must also have returned.
-            if key in self._shortcut_stops:
-                previous = self._shortcut_stops[key]
-                if not previous.finished or previous.worker.is_alive():
+            for worker, run in list(self._shortcut_runs.items()):
+                if run.finished and not worker.is_alive():
+                    del self._shortcut_runs[worker]
+                elif key in run.keys and (run.stopping or run.finished or not worker.is_alive()
+                                          or self.get_state(run.config)['run_id'] != run.run_id):
                     return False
-                del self._shortcut_stops[key]
             state = self.get_state(config)
             if self._busy(config):
                 if (not state['running'] or state['mode'] != 'scheduler'
@@ -353,10 +354,16 @@ class BaasService:
                     worker = self.workers.get(config)
                     if not worker or not state['run_id'] or not worker.is_alive():
                         raise ValueError('无法确认运行状态')
-                    self._shortcut_stops[key] = _ShortcutStop(config, state['run_id'], worker)
+                    run = self._shortcut_runs.setdefault(worker, _ShortcutRun(config, state['run_id'], set()))
+                    run.keys.add(key)
                 self.stop(config)
             else:
                 self.start(config)
+                if key:
+                    # The launch lock also prevents the worker finishing before
+                    # its identity has been recorded for other stop entry points.
+                    self._shortcut_runs[self.workers[config]] = _ShortcutRun(
+                        config, self.get_state(config)['run_id'], {key})
 
     def start(self, config):
         return self._launch(config)
@@ -467,6 +474,12 @@ class BaasService:
     def stop(self, config):
         config_path(config)
         with self._control_lock:
+            # Panel, numbered control and shortcut stops share this path.
+            # Protect both the launch key and any distinct stop key, even if
+            # notifying the worker raises or its public status is incomplete.
+            run = self._shortcut_runs.get(self.workers.get(config))
+            if run:
+                run.stopping = True
             t = self.threads.get(config)
             cancelled = self._stop_events.get(config)
             if cancelled is not None:

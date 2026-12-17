@@ -404,3 +404,57 @@ for (const commandFirst of [false, true]) {
     assert.equal(starts, 1);
   });
 }
+
+for (const mode of ['old', 'current', 'mixed']) {
+  test('retired callbacks can carry continuous input across the acknowledgement: ' + mode, async t => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    for (const count of [0, 25, 30, 31, 32, 42, 43, 84]) {
+      const keys = new Map(), starts = [], active = new Set();
+      let release;
+      const manager = new Hotkeys({
+        register(key, fn) { keys.set(key, fn); return true; },
+        unregister(key) { keys.delete(key); },
+      }, async dir => {
+        if (active.delete(dir)) return;
+        active.add(dir);
+        starts.push(dir);
+        if (dir === 'a') await new Promise(done => { release = done; });
+      }, () => {});
+      manager.sync({ a: '1', b: '2', c: '3' });
+      const key = 'Ctrl+F9';
+      manager.bind('a', key);
+      const old = keys.get(key), pending = old();
+      manager.bind('a', 'Alt+A');
+      manager.bind('b', key);
+      manager.bind('c', 'Alt+C');
+      const current = keys.get(key);
+      async function repeat(n) {
+        for (let i = 0; i < n; i++) {
+          now += 41;
+          await (mode === 'old' || (mode === 'mixed' && i % 2) ? old : current)();
+        }
+      }
+      await repeat(42);
+      release();
+      await pending;
+      await repeat(count);
+      now += 41;
+      await current();
+      assert.deepEqual(starts, ['a'], String(count));
+      assert.equal(keys.get(key), current);
+      await keys.get('Alt+C')();
+      assert.deepEqual([...active], ['a', 'c']);
+      now += 1299;
+      await current();
+      assert.deepEqual(starts, ['a', 'c']);
+      now += 1300;
+      await old(); // isolated stale delivery must not delay a fresh press
+      await keys.get('Alt+A')();
+      await current();
+      assert.deepEqual([...active], ['c', 'b']);
+      assert.deepEqual(starts, ['a', 'c', 'b']);
+      manager.close();
+    }
+  });
+}

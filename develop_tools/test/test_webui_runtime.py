@@ -595,6 +595,64 @@ class WorkerTests(ScratchTest):
                             self.assertFalse(worker.is_alive())
                 self.assertFalse(s.get_state('account')['running'])
 
+    def test_shortcut_owner_survives_other_stop_entries(self):
+        s = self.service
+        a, b = 'account', 'default_config'
+        aid, bid = s.shortcut_id(a), s.shortcut_id(b)
+        key = 'Ctrl+F9'
+        for entry in ('panel', 'numbered', 'other-key', 'failure', 'unknown', 'same-key'):
+            with self.subTest(entry=entry):
+                first, other = self.task(), FakeTask(s, b)
+                s._create_thread = Mock(side_effect=[first, other])
+                try:
+                    s.toggle_shortcut(a, aid, key=key)
+                    self.assertTrue(first.executing.wait(3))
+                    worker = s.workers[a]
+                    original = s.get_state(a)['run_id']
+                    if entry == 'failure':
+                        with patch.object(first, 'send', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                            s.control(a, 'stop', {})
+                    elif entry in ('other-key', 'same-key'):
+                        s.toggle_shortcut(a, aid, key='Alt+F6' if entry == 'other-key' else key)
+                    else:
+                        if entry == 'unknown':
+                            s._set_state(a, run_id=None)
+                        s.control(a, 'stop', {'run_id': original} if entry == 'numbered' else {})
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(s.get_state(a)['current'], '正在停止')
+                    s.toggle_shortcut(b, bid, key=key)
+                    self.assertEqual(s._create_thread.call_count, 1, (original, s.get_state(b)['run_id']))
+                    if entry == 'other-key':
+                        self.assertIs(s.toggle_shortcut(b, bid, key='Alt+F6'), False)
+                    s._set_state(a, run_id=original)
+                    # An unrelated accelerator remains available while A exits.
+                    s.toggle_shortcut(b, bid, key='Alt+B')
+                    self.assertTrue(other.executing.wait(3))
+                    self.assertTrue(worker.is_alive())
+                    second = s.get_state(b)['run_id']
+                    self.assertNotEqual(second, original)
+                    other.release.set()
+                    s.workers[b].join(3)
+                    self.assertFalse(s.workers[b].is_alive())
+                    first.release.set()
+                    worker.join(3)
+                    self.assertFalse(worker.is_alive())
+                    self.assertEqual(s.get_state(a)['run_id'], original)
+                    self.assertEqual(s.get_state(a)['exit_code'], 130)
+                    fresh = FakeTask(s, b)
+                    try:
+                        s._create_thread = Mock(return_value=fresh)
+                        s.toggle_shortcut(b, bid, key=key)
+                        self.assertTrue(fresh.executing.wait(3))
+                        self.assertNotIn(s.get_state(b)['run_id'], (original, second))
+                    finally:
+                        fresh.release.set()
+                finally:
+                    first.release.set()
+                    other.release.set()
+                    for thread in s.workers.values():
+                        thread.join(3)
+
     def test_handoff_tracks_original_worker_across_failed_stop_and_replacement(self):
         s = self.service
         a, b = 'account', 'default_config'

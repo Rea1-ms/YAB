@@ -24,6 +24,7 @@ class Hotkeys {
     this.busy = new Set();
     this.busyKeys = new Set();
     this.lastPress = new Map();
+    this.handoffs = new Map();
     this.canTrigger = canTrigger;
     this.closed = false;
     for (const item of saved) {
@@ -37,16 +38,21 @@ class Hotkeys {
     const { dir, id, key } = item;
     if (!key || normalize(key) !== key) throw new Error('invalid');
     const trigger = async () => {
-      if (this.closed || this.active.get(dir) !== item || this.profiles.get(dir) !== id) return;
-      // A held key can outlive a registration. Ignore stale callbacks before
-      // updating the shared repeat window. Never queue a second toggle.
+      if (this.closed) return;
       const now = performance.now();
+      const last = this.lastPress.get(key) ?? -Infinity;
+      if (now - last >= 1300) this.handoffs.delete(key);
+      if (this.active.get(dir) !== item || this.profiles.get(dir) !== id) {
+        // A retired owner has no command authority. Only its uninterrupted
+        // repeats across an in-flight handoff count as continued key input.
+        if (this.handoffs.get(key) === item) this.lastPress.set(key, now);
+        return;
+      }
       if (!this.canTrigger(dir, key)) {
         // Repeats during a timeout are still part of the original press.
         this.lastPress.set(key, now);
         return;
       }
-      const last = this.lastPress.get(key) ?? -Infinity;
       this.lastPress.set(key, now);
       if (now - last < 1300 || this.busy.has(dir) || this.busyKeys.has(key)) return;
       this.busy.add(dir);
@@ -55,7 +61,10 @@ class Hotkeys {
       finally {
         // A handoff may deliver only retired callbacks during the request.
         // Start a fresh quiet interval at completion, not at the first press.
-        if (this.active.get(dir) !== item) this.lastPress.set(key, performance.now());
+        if (!this.closed && this.active.get(dir) !== item) {
+          this.handoffs.set(key, item);
+          this.lastPress.set(key, performance.now());
+        }
         this.busy.delete(dir);
         this.busyKeys.delete(key);
       }
@@ -116,6 +125,7 @@ class Hotkeys {
 
   close() {
     this.closed = true;
+    this.handoffs.clear();
     this.suspend();
   }
 }
