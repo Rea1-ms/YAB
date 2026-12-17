@@ -62,7 +62,7 @@ COPY --from=prepare --chown=1000:1000 /opt/ocr/BAAS_ocr_server /opt/ocr/*.so* ./
 COPY --from=prepare --chown=1000:1000 /opt/ocr/resource/ ./core/ocr/baas_ocr_client/bin/resource/
 COPY --from=webapp --chown=1000:1000 /build/webapp/dist/ ./webapp/dist/
 RUN python -c "import json, tomllib; from pathlib import Path; metadata = tomllib.loads(Path('pyproject.toml').read_text()); Path('distribution.json').write_text(json.dumps({'format': 1, 'version': metadata['project']['version']}))" && \
-    install -d -o yab -g yab /app/plugins /app/config /home/yab/.android \
+    install -d -o yab -g yab /app/plugins /app/config /app/logs /home/yab/.android \
     /app/core/ocr/baas_ocr_client/bin/config /app/core/ocr/baas_ocr_client/bin/output && \
     chown yab:yab /app && \
     python -c "import main; from server.frontend import ensure_frontend; ensure_frontend()" && \

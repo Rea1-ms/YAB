@@ -54,3 +54,28 @@ test('failed recovery, rejection and multiline stream output omit private fields
   assert.equal(lines[0], '正常 Telegram');
   assert.equal(lines.at(-1), 'end');
 });
+
+test('quoted, folded and long fields stay private across chunks without hiding the other stream', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const base = await require('./output.cjs').testDirectories([])('journal-');
+  const write = journal(base);
+  for (const size of [1, 300, 100000]) {
+    const stdout = new PassThrough(), stderr = new PassThrough();
+    const lines = [];
+    const stop = connectStream(stderr, s => { lines.push(s); write(3, s, 'stderr'); });
+    const finish = connectStream(stdout, s => write(1, s, 'stdout'));
+    stderr.write('Authorization: Bearer\n');
+    stdout.write('visible json telegram\n');
+    const bytes = Buffer.from('MOCK-SPLIT\npassword="\nMOCK-QUOTED"\npass\x1b[31mword:\n\nMOCK-COLOR\n'
+      + 'password=' + ' '.repeat(66000) + '\nMOCK-LONG\ntoken=abc=\n  MOCK-FOLD\n中文正常\n'
+      + 'p\nass\nword\n:\nMOCK-RECORD\npass\nword=MOCK-END');
+    for (let i = 0; i < bytes.length; i += size) stderr.write(bytes.subarray(i, i + size));
+    stop(); finish();
+    assert.doesNotMatch(lines.join(''), /MOCK-/);
+    assert.ok(lines.includes('中文正常'));
+  }
+  const content = fs.readFileSync(path.join(base, 'logs', 'yab-desktop.jsonl'), 'utf8');
+  assert.equal(content.match(/visible json telegram/g).length, 3);
+  assert.doesNotMatch(content, /MOCK-/);
+});

@@ -1,6 +1,10 @@
 import asyncio
+from contextlib import chdir
+from pathlib import Path
 import json
 import os
+import subprocess
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -129,6 +133,9 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
             journal.event(1, str(i))
         self.assertEqual(len(journal.tail()), 500)
         self.assertEqual(journal.tail()[0]['m'], '50')
+        with patch('server.diagnostics.time.time', return_value=5):
+            journal.event(2, 'rollback')
+        self.assertEqual(journal.tail()[-1]['m'], 'rollback')
 
     async def test_pending_log_does_not_hold_cache_or_delay_acknowledgements(self):
         hub = Hub()
@@ -162,16 +169,192 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
             await hub.subscribe(ws, 'Log:a')
             self.assertFalse(release.is_set() or worker.done())
             self.assertEqual(frames[0]['v'][0]['m'], 'telegram [***]')
+            await asyncio.wait_for(asyncio.to_thread(hub.log, 'a', 1, 'B'), 1)
+            self.assertFalse(worker.done())
             release.set()
             await worker
             await hub.rpc(ws, 'Meta', 'ping', {}, 42)
             self.assertEqual(frames[-1]['i'], 42)
             slow.set()
             await asyncio.gather(*hub._writes[ws])
-            self.assertEqual(frames[-1]['v'], frames[0]['v'][0])
+            self.assertEqual([x.get('o', x.get('i')) for x in frames], ['full', 42, 'add'])
+            self.assertEqual(frames[-1]['v']['m'], 'B')
+            self.assertEqual([json.loads(line)['m'] for line in
+                              (self.root / 'logs/yab-tasks.jsonl').read_bytes().splitlines()],
+                             ['telegram [***]', 'B'])
+            await hub.rpc(ws, 'Meta', 'ping', {}, 43)
+            self.assertEqual(frames[-1]['i'], 43)
             self.assertNotIn('MARK', str(frames))
         finally:
             release.set()
             slow.set()
             await worker
             hub.disconnect(ws)
+
+    async def test_subscription_boundary_and_blocked_disk(self):
+        hub = Hub()
+        hub.set_loop(asyncio.get_running_loop())
+        hub.journal = Journal()
+        frames, gate = [], asyncio.Event()
+        entered, resume = threading.Event(), threading.Event()
+        original = hub.journal.event
+
+        def write(*args):
+            entered.set()
+            resume.wait(4)
+            original(*args)
+
+        class Socket:
+            async def send_text(self, message):
+                await gate.wait()
+                frames.append(json.loads(message))
+
+        ws = Socket()
+        hub.connect(ws)
+        hub.journal.event = write
+        with patch('server.hub.time.time', return_value=1000):
+            worker = asyncio.create_task(asyncio.to_thread(hub.log, 'a', 2, 'repeat'))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                first = asyncio.create_task(hub.subscribe(ws, 'Log:a'))
+                await asyncio.sleep(0)
+                self.assertIn(ws, hub.topics['Log:a'])
+                hub.log('a', 2, 'repeat')
+                self.assertFalse(worker.done())
+                self.assertFalse(first.done())
+                gate.set()
+                await first
+            finally:
+                gate.set()
+                resume.set()
+                await worker
+        await asyncio.sleep(0)
+        await asyncio.gather(*hub._writes[ws])
+        self.assertEqual([f['o'] for f in frames], ['full', 'add'])
+        self.assertNotEqual(frames[0]['v'][0]['id'], frames[1]['v']['id'])
+        await hub.unsubscribe(ws, 'Log:a')
+        hub.log('a', 1, 'after')
+        await hub.subscribe(ws, 'Log:a')
+        await asyncio.sleep(0)
+        self.assertEqual(len(frames), 3)
+        self.assertEqual(frames[-1]['v'], list(hub.log_cache['a']))
+        hub.disconnect(ws)
+        self.assertFalse(hub._log_cutoff)
+
+    def test_launch_interleaving_between_processes(self):
+        child = """
+from server.diagnostics import Journal
+import sys
+j = Journal(800, 800)
+for line in sys.stdin:
+    j.event(1, line.strip(), 'same')
+    print(j.launch, flush=True)
+"""
+        def launch():
+            return subprocess.Popen([sys.executable, '-B', '-c', child], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, text=True)
+
+        with launch() as a, launch() as b:
+            try:
+                for n in range(14):
+                    for proc, name in [(a, 'A'), (b, 'B')]:
+                        print(name + str(n), file=proc.stdin, flush=True)
+                        self.assertTrue(proc.stdout.readline().strip())
+            finally:
+                a.stdin.close()
+                b.stdin.close()
+        self.assertEqual((a.returncode, b.returncode), (0, 0))
+        paths = list((self.root / 'logs').glob('yab-tasks*.jsonl'))
+        self.assertEqual(len(paths), 2)
+        last = set()
+        for path in paths:
+            self.assertLessEqual(path.stat().st_size, 800)
+            rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+            self.assertEqual(len({row['launch'] for row in rows}), 1)
+            self.assertEqual(len({row['m'][0] for row in rows}), 1)
+            last.add(rows[-1]['m'])
+        self.assertEqual(last, {'A13', 'B13'})
+
+    def test_multiline_masking_by_source_at_all_backend_exits(self):
+        from core.config.config_io import read_main_config
+        from core.push_config import validate_channels
+        hub = Hub()
+        hub.journal = Journal()
+        frames = []
+        hub.push = lambda *args: frames.append(args)
+        profile = self.root / 'config.json'
+        channels = validate_channels([
+            {'provider': 'smtp', 'enabled': True,
+             'params': {'password': 'Q7x', 'host': 'smtp.invalid', 'user': 'fixture-user'}},
+            {'provider': 'telegram', 'enabled': True, 'params': {'token': 'fixture-key', 'userid': 123456}},
+            {'provider': 'custom', 'enabled': True, 'params': {'url': 'https://example.invalid', 'datatype': 'json'}}
+        ], require_complete=True)
+        profile.write_text(json.dumps({'push_onepush': channels, 'push_telegram_chat_id': '-2468'}))
+        read_main_config(profile)
+        for source in ['__server__', None]:
+            for message in ['Authorization: Bearer', '', 'MOCK-ONE', 'pass\nword=MOCK-TWO', 'pass\\nword=MOCK-ESCAPED',
+                            'pass', 'word="', 'MOCK-THREE"', 'p', 'ass', 'word', ':', 'MOCK-SIX', 'token=abc', '  MOCK-FOUR',
+                            'pass\x1b[31mword:', 'MOCK-FIVE', 'password=' + ' ' * 66000, 'MOCK-LONG',
+                            'Q7x 123456 -2468', 'json telegram email']:
+                hub.log(source, 1, message)
+                hub.log('other', 2, 'other profile')
+        self.assertTrue(all(row['m'] == 'other profile' for row in hub.log_cache['other']))
+        self.assertEqual(hub.log_cache['__server__'][-1]['m'], 'json telegram email')
+        self.assertNotIn('other profile', str(hub.journal.tail()))
+        for output in [str(hub.log_cache), str(frames), str(hub.journal.tail()),
+                       *(path.read_text('utf8') for path in (self.root / 'logs').glob('*.jsonl'))]:
+            self.assertNotRegex(output, r'MOCK-|Q7x|\b123456\b|-2468')
+            self.assertIn('json telegram email', output)
+
+    def test_failed_delivery_does_not_wedge_next_append(self):
+        hub = Hub()
+        hub.journal = Journal()
+        def fail(*_):
+            raise RuntimeError('closed')
+        hub.push = fail
+        with self.assertRaises(RuntimeError):
+            hub.log('a', 1, 'first')
+        messages = []
+        hub.push = lambda *args: messages.append(args[-1]['m'])
+        hub.log('a', 1, 'next')
+        self.assertEqual(messages, ['next'])
+        self.assertEqual(len((self.root / 'logs/yab-tasks.jsonl').read_bytes().splitlines()), 2)
+
+    async def test_profile_names_and_legacy_archives_are_independent(self):
+        from server.service import BaasService
+        with chdir(self.root), patch.dict(os.environ, YAB_DATA_DIR='', YAB_CONFIG_DIR='', YAB_LOG_ROOT=''):
+            old = Path('config/logs/yab-system.jsonl')
+            old.parent.mkdir(parents=True)
+            old.write_text('old')
+            hub = Hub()
+            hub.journal = Journal()
+            hub.set_loop(asyncio.get_running_loop())
+            service = BaasService(hub)
+            hub.log(None, 2, 'system only')
+            for name in ('logs', '__server__'):
+                service.config_add(name)
+                hub.log(name, 1, 'profile only')
+                self.assertEqual(hub.log_cache[name][-1]['m'], 'profile only')
+                self.assertTrue(service.shortcut_profiles()[name])
+            self.assertEqual([r['m'] for r in hub.journal.tail()], ['system only'])
+            self.assertEqual(next(Path('logs/legacy').glob('*/yab-system.jsonl')).read_text(), 'old')
+            old.write_text('shared')
+            with patch('server.service.shutil.rmtree') as remove:
+                service.config_delete('logs')
+                remove.assert_called_once_with(old.parent.resolve())
+            self.assertEqual({x.read_text() for x in Path('logs/legacy').glob('*/yab-system.jsonl')},
+                             {'old', 'shared'})
+            self.assertTrue(Path('logs/yab-tasks.jsonl').is_file())
+            self.assertEqual(len(hub.journal.tail()), 1)
+
+    def test_query_masks_legacy_continuations_by_stream(self):
+        journal = Journal()
+        journal.directory.mkdir()
+        with (journal.directory / 'yab-desktop.jsonl').open('w', encoding='utf8') as stream:
+            for message in ['[stderr] password="', '[stdout] json telegram', '[stderr] MOCK-VALUE"',
+                            '[stdout] pass\nword=MOCK-OTHER', '[stderr] done']:
+                print(json.dumps({'t': 5, 'l': 2, 'm': message}), file=stream)
+        rows = journal.tail()
+        self.assertNotIn('MOCK-', str(rows))
+        self.assertEqual(rows[1]['m'], '[stdout] json telegram')
+        self.assertEqual(rows[-1]['m'], '[stderr] done')

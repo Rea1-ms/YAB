@@ -3,8 +3,9 @@ import json
 import threading
 import time
 from collections import deque
+from uuid import uuid4
 
-from core.redact import redact
+from core.redact import Redactor, redact
 from core.config.config_io import ConfigFileError
 
 
@@ -36,6 +37,10 @@ class Hub:
         self.run_id = lambda config: None
         self._log_lock = threading.RLock()
         self.log_cache = {}  # config -> deque[entry]
+        self._log_filters = {}
+        self._log_outbox = {}
+        self._log_seq = 0
+        self._log_cutoff = {}  # (socket, topic) -> last sequence covered by full
         self._pending = []
         self._pending_lock = threading.Lock()
         self._flush_scheduled = False
@@ -74,18 +79,41 @@ class Hub:
         self.push(topic, 'full', value)
 
     def log(self, config, level, message):
-        message = redact(message)
-        if config == '__server__':
+        if config is None:
             if self.journal:
                 self.journal.event(level, message)
             return
+        run_id = self.run_id(config)
         with self._log_lock:
-            entry = {'l': level, 'm': message, 't': time.time()}
-            cache = self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER))
-            cache.append(entry)
-        self.push(f'Log:{config}', 'add', entry)
-        if self.journal:
-            self.journal.event(level, message, config, self.run_id(config))
+            message = self._log_filters.setdefault(config, Redactor())(message)
+            self._log_seq += 1
+            entry = {'l': level, 'm': message, 't': time.time(), 'seq': self._log_seq, 'id': uuid4().hex}
+            self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER)).append(entry)
+            # One producer drains this config in cache order. Other producers and
+            # subscribers can proceed while a push or filesystem write is blocked.
+            if config in self._log_outbox:
+                self._log_outbox[config].append((entry, run_id))
+                return
+            queue = self._log_outbox[config] = deque([(entry, run_id)])
+
+        failure = None
+        while True:
+            with self._log_lock:
+                if not queue:
+                    del self._log_outbox[config]
+                    break
+                entry, run_id = queue.popleft()
+            try:
+                self.push(f'Log:{config}', 'add', entry)
+            except Exception as exc:
+                failure = exc
+            if self.journal:
+                try:
+                    self.journal.event(entry['l'], entry['m'], config, run_id)
+                except Exception as exc:
+                    failure = exc
+        if failure:
+            raise failure
 
     def _flush(self):
         with self._pending_lock:
@@ -98,6 +126,8 @@ class Hub:
         msg = json.dumps({'t': topic, 'o': op, 'v': value}, ensure_ascii=False, default=str)
         for ws in list(self.topics.get(topic, ())):
             key = (ws, topic)
+            if key in self._log_cutoff and op == 'add' and value.get('seq', float('inf')) <= self._log_cutoff[key]:
+                continue
             if key in self._full_sends:
                 self._queue_full(key, msg)
             else:
@@ -140,6 +170,7 @@ class Hub:
             if key[0] is ws:
                 self._full_sends.pop(key)
                 self._full_reads.pop(key, None)
+                self._log_cutoff.pop(key, None)
         for topic in self.subs.pop(ws, ()):
             targets = self.topics.get(topic)
             if targets:
@@ -150,6 +181,14 @@ class Hub:
         if prefix == 'Log':
             with self._log_lock:
                 full = list(self.log_cache.get(arg, ()))
+                key = (ws, topic)
+                self._log_cutoff[key] = self._log_seq
+            self._register(ws, topic)
+            self._full_reads[key] = object()
+            self._full_sends.setdefault(key, None)
+            msg = json.dumps({'t': topic, 'o': 'full', 'v': full}, ensure_ascii=False, default=str)
+            await asyncio.shield(self._queue_full(key, msg))
+            return
         else:
             provider = self.providers.get(prefix)
             if provider is None:
@@ -196,6 +235,7 @@ class Hub:
     async def unsubscribe(self, ws, topic):
         key = (ws, topic)
         self._full_reads.pop(key, None)
+        self._log_cutoff.pop(key, None)
         self.subs.get(ws, set()).discard(topic)
         # Stop accepting new pushes now, but a subsequent subscription on this
         # socket must still queue behind everything already accepted.

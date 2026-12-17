@@ -1,4 +1,5 @@
 """Synchronous bounded JSONL journals. Each append closes its own handle."""
+from contextlib import contextmanager
 import json
 import logging
 import math
@@ -11,7 +12,7 @@ import time
 import traceback
 from uuid import uuid4
 
-from core.redact import redact
+from core.redact import Redactor, redact
 
 _LOCK = threading.RLock()
 
@@ -41,13 +42,29 @@ def _open(path, mode):
     return open(path, mode, opener=opener)
 
 
+@contextmanager
+def _writer_lock(directory):
+    """Serialize rotation and append across backend processes sharing one root."""
+    with _LOCK, _open(directory / '.writer.lock', 'a+b') as guard:
+        if os.name == 'nt':
+            import msvcrt
+            guard.seek(0)
+            msvcrt.locking(guard.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(guard.fileno(), fcntl.LOCK_EX)
+        # Closing the descriptor releases the lock, including on exceptional exits.
+        yield
+
+
 class Journal:
     def __init__(self, system_limit=10 * 1024**2, task_limit=100_000_000):
-        base = os.getenv('YAB_LOG_ROOT') or os.getenv('YAB_DATA_DIR') or os.getenv('YAB_CONFIG_DIR') or 'config'
+        base = os.getenv('YAB_LOG_ROOT') or os.getenv('YAB_DATA_DIR') or os.getenv('YAB_CONFIG_DIR') or '.'
         self.directory = Path(base).absolute() / 'logs'
         self.launch = uuid4().hex
         self.limits = {'system': system_limit, 'tasks': task_limit}
-        self.first_task = True
+        self.task_slot = None
+        self.filters = {}
 
     def _path(self, group, index=0):
         root = self.directory
@@ -64,10 +81,31 @@ class Journal:
             if paths[i-1].exists():
                 paths[i-1].replace(paths[i])
 
+    def _task_path(self):
+        # A different process may have rotated our file since our last write.
+        # Check the saved slot first. Never append to a different launch.
+        if self.task_slot is not None:
+            for i in dict.fromkeys([self.task_slot, *range(10)]):
+                path = self._path('tasks', i)
+                if not _file(path):
+                    continue
+                with _open(path, 'rb') as stream:
+                    first = stream.readline(131072)
+                try:
+                    if json.loads(first)['launch'] == self.launch:
+                        self.task_slot = i
+                        return path
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    continue
+        self._rotate('tasks', 10)
+        self.task_slot = 0
+        return self._path('tasks')
+
     def event(self, level, message, config=None, run_id=None):
         group = 'system' if config is None else 'tasks'
         try:
-            entry = dict(t=time.time(), l=level, m=redact(message), launch=self.launch)
+            clean = self.filters.setdefault(config, Redactor())(message)
+            entry = dict(t=time.time(), l=level, m=clean, launch=self.launch, id=uuid4().hex)
             if config is not None:
                 entry.update(config=redact(config), run_id=redact(run_id) if run_id else None)
             limit = self.limits[group]
@@ -78,14 +116,13 @@ class Journal:
                 if not entry['m']:
                     return
                 entry['m'] = entry['m'][len(entry['m']) // 2 + 1:]
-            with _LOCK:
-                self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                path = self._path(group)
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path = self._path(group)
+            with _writer_lock(self.directory):
+                if group == 'tasks':
+                    path = self._task_path()
                 size = _file(path)
-                if group == 'tasks' and self.first_task:
-                    self._rotate(group, 10)
-                    self.first_task = False
-                elif size + len(line) > limit:
+                if size + len(line) > limit:
                     if group == 'system':
                         self._rotate(group, 5)
                     else:
@@ -113,17 +150,32 @@ class Journal:
                     lines = stream.read(131072).splitlines()[int(bool(offset)):]
             except (OSError, RuntimeError):
                 continue
-            for line in lines[-500:]:
+            filters = {}
+            latest = 0
+            for line in lines:
                 try:
                     item = json.loads(line)
                     t, level, msg = item['t'], item['l'], item['m']
                     if (type(t) in (int, float) and 0 < t < 1e11 and math.isfinite(t)
                             and type(level) is int and level in range(1, 5) and isinstance(msg, str)):
                         msg.encode('utf8')  # Invalid surrogate escapes must not break the response.
-                        entries.append(dict(t=t, l=level, m=redact(msg)))
+                        source = msg.partition('] ')[0] if group == 'desktop' else ''
+                        if source in ('[stdout', '[stderr', '[setup', '[desktop'):
+                            clean = filters.setdefault(source, Redactor())(msg[len(source) + 2:])
+                            clean = source + '] ' + clean
+                        else:
+                            clean = filters.setdefault('', Redactor())(msg)
+                        row = dict(t=t, l=level, m=clean)
+                        identity = item.get('id')
+                        if isinstance(identity, str) and len(identity) == 32 and all(
+                                ch in '0123456789abcdef' for ch in identity):
+                            row['id'] = identity
+                        # Preserve per-file append order across clock corrections.
+                        latest = max(latest, t)
+                        entries.append((latest, row))
                 except (ValueError, KeyError, TypeError, RecursionError):
                     continue
-        return sorted(entries, key=lambda row: row['t'])[-500:]
+        return [row for _, row in sorted(entries, key=lambda pair: pair[0])[-500:]]
 
     def failure(self, error):
         # No source lines, locals, repr of async contexts, or raw exception payloads.

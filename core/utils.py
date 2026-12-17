@@ -49,6 +49,8 @@ class Logger:
         """
         # Init logger signal, logs and logger,
         # logger signal is used to output log to logger box or other output
+        from core.redact import Redactor
+        self._redact = Redactor()
         self.logs = ""
         self.logger_signal = logger_signal
         if not self.logger_signal:
@@ -74,8 +76,7 @@ class Logger:
         if level < 1 or level > 4:
             raise ValueError("Invalid log level")
 
-        from core.redact import redact
-        message = redact(message)
+        message = self._redact(message)
         if raw_print:
             self.logs += message
             if self.logger_signal:

@@ -2,6 +2,7 @@ import asyncio
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -187,7 +188,7 @@ class BaasService:
             except Exception as e:
                 self.ocr_ready = False
                 self.ocr_error = redact(e)
-                self.hub.log('__server__', 3, f'OCR init failed: {e}')
+                self.hub.log(None, 3, f'OCR init failed: {e}')
                 self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': self.ocr_error})
 
         threading.Thread(target=_init, daemon=True, name='baas-ocr-init').start()
@@ -200,7 +201,7 @@ class BaasService:
                 if ConfigSet(item['dir']).get('autostart'):
                     self.start(item['dir'])
             except Exception as e:
-                self.hub.log('__server__', 3, f'autostart {item["dir"]} failed: {e}')
+                self.hub.log(None, 3, f'autostart {item["dir"]} failed: {e}')
 
     # ---------- log / signal callbacks ----------
 
@@ -541,12 +542,32 @@ class BaasService:
                 self.hub.push_full(f'Panels:{config}')
             return {'type': 'ack', 'snapshot': snapshot}
 
+    @staticmethod
+    def _preserve_legacy_logs(path):
+        # Older source builds wrote logs inside the profile named "logs".
+        if path.name.casefold() != 'logs' or path.parent != Path('config').resolve():
+            return
+        archive = Path('logs/legacy') / uuid4().hex
+        for file in path.iterdir():
+            if not re.fullmatch(r'yab-(?:system|desktop|tasks)(?:\.[1-9])?\.jsonl', file.name):
+                continue
+            if (archive.parent.resolve() != Path.cwd() / 'logs/legacy' or file.is_symlink()
+                    or not file.is_file() or file.stat().st_nlink != 1):
+                raise ValueError('历史日志归档目录不可用')
+            archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+            file.rename(archive / file.name)
+
     def config_add(self, name):
         from core.config.config_init import check_config
         from core.config.config_set import ConfigSet
         path = config_path(name, require_exists=False)
         if path.exists():
-            raise ValueError(f'Config already exists: {name}')
+            if (not path.is_dir() or name.casefold() != 'logs' or path.name != name
+                    or path.parent != Path('config').resolve() or (path / 'config.json').exists()):
+                raise ValueError(f'Config already exists: {name}')
+            self._preserve_legacy_logs(path)
+            if any(path.iterdir()):
+                raise ValueError(f'Config already exists: {name}')
         check_config([name])
         ConfigSet(name).set('name', name)
         self.hub.push_full('ConfigScan')
@@ -558,6 +579,7 @@ class BaasService:
                 raise ValueError('default_config 不允许删除')
             if self._busy(name) or self.plugins.active_jobs(name):
                 raise ValueError('配置正在运行，请先停止')
+            self._preserve_legacy_logs(path)
             shutil.rmtree(path)
             self.hub.push_full('ConfigScan')
 
