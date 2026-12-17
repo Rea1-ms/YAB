@@ -1,6 +1,6 @@
 import json
 import os
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import asdict, fields
 from pathlib import Path
 
@@ -146,14 +146,21 @@ class ConfigSet:
 
     def set_fields(self, values, *, expected=None):
         with config_lock:
-            self._init_config()
-            if expected is not None and self.revision != expected:
+            # Publish the edited snapshot only after replacement and revision checks succeed.
+            candidate = copy(self)
+            candidate._init_config()
+            if expected is not None and candidate.revision != expected:
                 raise RevisionConflict()
             for key, value in values.items():
                 if key not in CONFIG_FIELDS:
                     raise ValueError(f'未知的配置字段：{key}')
-                self._set(key, value)
-            return self.save(expected=expected)
+                candidate._set(key, deepcopy(value))
+            written = candidate.save(expected=expected)
+            self.config = candidate.config
+            self.server_mode = candidate.server_mode
+            self._loaded = candidate._loaded
+            self.revision = written
+            return written
 
     def _set(self, key, value):
         prices = self.static_config.tactical_challenge_shop_price_list
