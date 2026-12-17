@@ -170,11 +170,13 @@ public static class YabDialogProbe {
                 }, IntPtr.Zero);
                 if (kind == "message" && !prompt.Contains(":init:")
                     && !ValidFrame(headers[0], headers[1], headers[2], status, canvas)) return true;
+                int buttonId = GetDlgCtrlID(button), style = GetWindowLong(button, -16);
+                if (kind == "message" && (buttonId != id || style == 0)) return true;
                 var sample = new YabPopupSample { Prompt = prompt, Thread = thread,
                     InitiallyThemed = initiallyThemed, Redrawn = redrawn,
                     Themed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero,
-                    Body = body, Footer = footer, Button = buttonColor, ButtonId = GetDlgCtrlID(button),
-                    ButtonStyle = GetWindowLong(button, -16) & 15,
+                    Body = body, Footer = footer, Button = buttonColor, ButtonId = buttonId,
+                    ButtonStyle = style & 15,
                     StatusBackground = status, StatusCanvas = canvas, HeaderBackgrounds = headers };
                 uint target;
                 if (preview.HasExited || GetWindowThreadProcessId(window, out target) != thread || target != process

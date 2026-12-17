@@ -295,7 +295,7 @@ SectionEnd
       { name: 'machine owner clears their data', args: ['--uncheck'], state: 0, remove: true, folder: machineDir },
       { name: 'other machine user clears only their own data', args: ['--uncheck'], state: 0, remove: true, folder: otherDir },
       { name: 'machine update keeps data', args: ['--updated', '--uncheck'], state: 0, folder: machineDir },
-      ...['2052', '1033'].flatMap(language => [undefined, machineDir].flatMap(folder =>
+      ...['2052', '1028', '1033'].flatMap(language => [undefined, machineDir].flatMap(folder =>
         ['1', '2', 'failed', 'back', 'stale', 'changed', '0'].map(reading => ({
           name: [language, folder || 'personal', reading].join(' '), args: ['--uncheck'], reading,
           language, folder, state: ['1', '2', 'failed'].includes(reading) ? 1 : 0, remove: reading === '0',
@@ -1328,7 +1328,6 @@ test('the packaged extraction template keeps builder retries and drives the real
   const executable = path.join(scratch, 'extraction.exe');
   await fs.writeFile(source, String.raw`
 Unicode true
-!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -1576,6 +1575,7 @@ test('uninstall pages keep localized version text and removal status after the s
   const source = path.join(scratch, 'status.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define BUILD_UNINSTALLER
@@ -2034,8 +2034,8 @@ SectionEnd
       assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, `${name}: ${sample.Prompt}`);
       assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, `${name}: ${sample.Prompt} ${JSON.stringify(sample)}`);
       validFrame([sample.Body, sample.Footer, sample.Button]);
-      assert.notEqual(sample.Footer, -1);
-      assert.notEqual(sample.Button, -1);
+      assert.equal(sample.ButtonId, [2, 4, 2, 1, 2, 2][index], sample.Prompt);
+      assert.ok([0, 1].includes(sample.ButtonStyle), sample.Prompt);
       if (index > 0) {
         validFrame([...sample.HeaderBackgrounds, sample.StatusCanvas, sample.StatusBackground]);
         assert.notEqual(sample.StatusBackground, -1, `${name}: progress label exists`);
