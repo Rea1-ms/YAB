@@ -755,6 +755,57 @@ class ConfigNameTests(ScratchTest):
         self.assertEqual(s.config_set_fields('a', {'values': {'adbPort': '1'}})['type'], 'conflict')
         self.assertEqual(s.set_sweep('a', {'key': 'mainlinePriority', 'value': ''})['type'], 'conflict')
 
+    def test_external_write_inside_final_replace(self):
+        self._race_replace(False)
+
+    def test_external_swap_inside_final_replace(self):
+        self._race_replace(True)
+
+    def _race_replace(self, swap):
+        self.service.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = self.service.provide_config_arg('a')['_revision']
+        external = json.loads(path.read_text(encoding='utf-8'))
+        external['name'] = 'external'
+        from core.config.config_io import _exchange
+        injected = False
+
+        def race(source, dest, previous):
+            nonlocal injected
+            if not injected and dest == path:
+                injected = True
+                other = path.with_suffix('.external') if swap else path
+                other.write_text(json.dumps(external), encoding='utf-8')
+                if swap:
+                    other.replace(path)
+            return _exchange(source, dest, previous)
+
+        with patch('core.config.config_io._exchange', race):
+            result = self.service.config_rename('a', 'mine', rev)
+        self.assertTrue(injected)
+        self.assertEqual((result['type'], result['snapshot']['name']), ('conflict', 'external'))
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), external)
+
+    def test_external_edit_during_recovery_is_retained(self):
+        from core.config.config_io import ConfigFileError, _exchange
+        self.service.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = self.service.provide_config_arg('a')['_revision']
+        external = json.loads(path.read_text(encoding='utf-8'))
+        names = iter(('first', 'second'))
+
+        def race(source, dest, previous):
+            external['name'] = next(names)
+            path.write_text(json.dumps(external), encoding='utf-8')
+            return _exchange(source, dest, previous)
+
+        with patch('core.config.config_io._exchange', race), self.assertRaises(ConfigFileError) as failure:
+            self.service.config_rename('a', 'mine', rev)
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['name'], 'first')
+        retained = [f for f in path.parent.glob('.config.json.*') if str(f) in str(failure.exception)]
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(json.loads(retained[0].read_text(encoding='utf-8'))['name'], 'second')
+
     def test_edit_during_flush_and_failed_replace(self):
         s = self.service
         s.config_add('a')
@@ -766,7 +817,7 @@ class ConfigNameTests(ScratchTest):
         self.assertEqual(result['type'], 'conflict')
         self.assertEqual(path.read_bytes(), raw+b' ')
         rev = result['snapshot']['_revision']
-        with patch.object(Path, 'replace', side_effect=OSError), self.assertRaises(ValueError):
+        with patch('core.config.config_io._exchange', side_effect=OSError), self.assertRaises(ValueError):
             s.config_rename('a', 'bad', rev)
         self.assertEqual(s.provide_config_arg('a')['_revision'], rev)
 

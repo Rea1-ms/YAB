@@ -1,10 +1,14 @@
 """Read and safely replace persistent profile configuration files."""
 
+import ctypes
 import json
-from hashlib import sha256
 import os
+import sys
 from datetime import datetime, timezone
+from hashlib import sha256
 from math import isfinite
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import RLock
 from uuid import uuid4
 
@@ -109,6 +113,59 @@ def check_revision(path, expected):
         raise RevisionConflict('配置已变化')
 
 
+def _exchange(source, path, previous):
+    """Install source and retain the actual file displaced by this operation."""
+    if os.name == 'nt':
+        from ctypes import wintypes
+        replace = ctypes.WinDLL('kernel32', use_last_error=True).ReplaceFileW
+        replace.argtypes = [wintypes.LPCWSTR] * 3 + [wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+        replace.restype = wintypes.BOOL
+        if not replace(str(path), str(source), str(previous), 0, None, None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return previous
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    # RENAME_EXCHANGE on Linux, RENAME_SWAP on macOS. Both leave the original at source.
+    if sys.platform == 'darwin':
+        result = libc.renamex_np(os.fsencode(source), os.fsencode(path), 2)
+    elif hasattr(libc, 'renameat2'):
+        result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(path), 2)
+    else:
+        raise OSError('文件系统不支持交换配置文件')
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return source
+
+
+def _guarded_replace(pending, path, expected, written):
+    # Keep recovery material outside the disposable staging directory until verified.
+    previous = pending.with_suffix('.previous')
+    displaced = pending.with_suffix('.displaced')
+    check_revision(path, expected)
+    try:
+        old = _exchange(pending, path, previous)
+        conflict = revision(path, old.read_bytes(), old.stat()) != expected
+        obsolete = old
+        if conflict:
+            # The file actually displaced was edited after preflight. Only restore
+            # over our own write, and check the displaced file a second time.
+            check_revision(path, written)
+            obsolete = _exchange(old, path, displaced)
+            if revision(path, obsolete.read_bytes(), obsolete.stat()) != written:
+                raise ConfigFileError('恢复期间配置再次变化')
+    except (OSError, ValueError) as error:
+        retained = [p for p in (pending, previous, displaced) if p.exists()]
+        if retained:
+            files = '、'.join(str(p) for p in retained)
+            raise ConfigFileError(f'配置保存中断，请核对 {path} 和保留文件 {files}') from error
+        raise
+    with TemporaryDirectory(dir=path.parent, prefix='.config-save-') as tmp:
+        obsolete.replace(Path(tmp) / 'verified')
+    if conflict:
+        raise RevisionConflict('替换期间配置已变化')
+
+
 def _replace_bytes(path, content, *, expected=None):
     pending = path.with_name(f'.{path.name}.{uuid4().hex}.tmp')
     try:
@@ -116,9 +173,11 @@ def _replace_bytes(path, content, *, expected=None):
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        written = revision(path, content, pending.stat()) if expected is not None else None
-        check_revision(path, expected)
-        pending.replace(path)
+        if expected is None:
+            pending.replace(path)
+            return None
+        written = revision(path, content, pending.stat())
+        _guarded_replace(pending, path, expected, written)
         return written
     except OSError as error:
         raise ConfigFileError(f'无法安全写入配置文件 {path}：{error}') from error
