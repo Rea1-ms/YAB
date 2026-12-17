@@ -255,7 +255,11 @@ def _source(logger, root):
 
 def check_git(logger):
     root = Path(SERVER_BIN_DIR)
-    if is_distribution():
+    try:
+        bundled = is_distribution()
+    except RuntimeError as exc:
+        raise OcrInternalError(str(exc)) from exc
+    if bundled:
         try:
             verify_bundle(root)
         except Exception as exc:

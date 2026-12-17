@@ -8,29 +8,17 @@ from unittest.mock import Mock, patch
 from dulwich import porcelain
 from dulwich.repo import Repo
 
+from core.ocr.baas_ocr_client import bundle_files
 from core.ocr.baas_ocr_client.bundle_files import write_manifest
 from core.exception import OcrInternalError
 from core.ocr.baas_ocr_client import server_installer as installer
 from develop_tools.test_output import new_test_directory
-
-EXE = 'BAAS_ocr_server.exe' if sys.platform == 'win32' else 'BAAS_ocr_server'
-MODEL = 'resource/ocr_models/rec.onnx'
-
-
-def populate(root, executable=EXE):
-    for name, data in {
-        executable: b'binary', 'resource/global_setting.json': b'{}', 'resource/static.json': b'{}',
-        MODEL: b'model', 'resource/ocr_models/dict.txt': b'dict',
-        'resource/ocr_models/configs.txt': b'English\nrec.onnx\nrec.onnx\nrec.onnx\ndict.txt\n',
-        'resource/ocr_models/test_images/en-us.png': b'image',
-    }.items():
-        target = root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+from develop_tools.test.ocr_fixture import EXE, MODEL, miniature_catalog, populate
 
 
 class ResourceTests(unittest.TestCase):
     def setUp(self):
+        self.patch(bundle_files, 'trusted_models', side_effect=miniature_catalog)
         self.folder = new_test_directory(self, 'ocr-resources-')
         self.root = self.folder / 'bin'
         populate(self.root)
@@ -125,7 +113,7 @@ class ResourceTests(unittest.TestCase):
         self.distribution.return_value = True
         write_manifest(self.root)
         installer.check_git(self.logger)
-        for name in [EXE, MODEL, 'resource/ocr_models/dict.txt', 'resource/global_setting.json', 'ocr-files.json']:
+        for name in [EXE, MODEL, 'resource/ocr_models/test_images/en-us.png', 'resource/ocr_models/dict.txt', 'resource/global_setting.json', 'ocr-files.json']:
             with self.subTest(name=name):
                 path = self.root / name
                 original = path.read_bytes()
@@ -160,8 +148,14 @@ class ResourceTests(unittest.TestCase):
 
     def test_first_install_has_clean_index(self):
         self.track()
-        target = self.folder / 'fresh'
-        self.install(target)
+        from core import distribution
+        source = self.folder / 'source'
+        target = source / 'core/ocr/baas_ocr_client/bin'
+        (source / 'webapp').mkdir(parents=True)
+        (source / 'webapp/package.json').write_text('{}')
+        with patch.object(distribution, 'ROOT', source), patch.object(
+                installer, 'is_distribution', distribution.is_distribution):
+            self.install(target)
         with Repo(str(target)) as repo:
             self.assertIn(MODEL.encode(), repo.open_index())
             self.assertFalse(any(repo.open_index().changes_from_tree(repo.object_store, repo[repo.head()].tree)))
@@ -294,3 +288,79 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual((target / MODEL).read_bytes(), b'updated')
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual((target / 'user.txt').read_bytes(), b'user')
+
+class OfflineDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = new_test_directory(self, 'offline-layout-')
+
+    @patch.object(bundle_files, 'trusted_models', miniature_catalog)
+    def test_missing_release_evidence_is_never_a_source_install(self):
+        from core import distribution
+        from server.frontend import ensure_frontend
+
+        for platform, exe in [('linux', 'BAAS_ocr_server'), ('win32', 'BAAS_ocr_server.exe')]:
+            for marker, manifest in [(True, True), (False, True), (True, False), (False, False)]:
+                with self.subTest(platform=platform, marker=marker, manifest=manifest):
+                    root = self.folder / f'{platform}-{marker}-{manifest}' / 'app'
+                    binary = root / 'core/ocr/baas_ocr_client/bin'
+                    populate(binary, exe)
+                    (root / 'webapp/dist').mkdir(parents=True)
+                    (root / 'webapp/dist/index.html').write_text('page')
+                    if marker:
+                        (root / 'distribution.json').write_text('{"format":1,"version":"0.0.4"}')
+                    if manifest:
+                        write_manifest(binary, exe)
+                    if platform == 'win32':
+                        (root.parent / 'bundle.json').write_text('{"format":2}')
+                    else:
+                        (root / 'deploy/docker').mkdir(parents=True)
+                        (root / 'deploy/docker/entrypoint.sh').write_text('exec "$@"')
+                    with patch.object(distribution, 'ROOT', root), patch.object(sys, 'platform', platform), \
+                            patch.object(installer, 'SERVER_BIN_DIR', str(binary)), \
+                            patch.object(porcelain, 'clone', side_effect=AssertionError('download')) as clone, \
+                            patch.object(porcelain, 'ls_remote') as remote, patch.object(porcelain, 'fetch') as fetch:
+                        if marker and manifest:
+                            ensure_frontend(root)
+                            installer.check_git(Mock())
+                        else:
+                            with self.assertRaisesRegex(OcrInternalError, '发行包'):
+                                installer.check_git(Mock())
+                            if not marker:
+                                with self.assertRaisesRegex(RuntimeError, '发行包'):
+                                    ensure_frontend(root)
+                        clone.assert_not_called()
+                        remote.assert_not_called()
+                        fetch.assert_not_called()
+
+    @patch.object(bundle_files, 'trusted_models', miniature_catalog)
+    def test_manifest_rejects_corruption_before_build(self):
+        for exe in ('BAAS_ocr_server', 'BAAS_ocr_server.exe'):
+            for name in (MODEL, 'resource/ocr_models/test_images/en-us.png'):
+                for missing in (True, False):
+                    with self.subTest(exe=exe, name=name, missing=missing):
+                        root = self.folder / exe / Path(name).name / str(missing)
+                        populate(root, exe)
+                        path = root / name
+                        if missing:
+                            path.rename(root / 'missing')
+                        else:
+                            path.write_bytes(b'corrupt')
+                        with self.assertRaises(ValueError):
+                            write_manifest(root, exe)
+                        self.assertFalse((root / 'ocr-files.json').exists())
+
+    def test_container_flag_survives_missing_directories(self):
+        from core import distribution
+        with patch.dict(os.environ, YAB_OFFLINE_DISTRIBUTION='1'), patch.object(distribution, 'ROOT', self.folder), \
+                patch.object(porcelain, 'clone') as clone, patch.object(porcelain, 'ls_remote') as remote, \
+                patch.object(porcelain, 'fetch') as fetch, patch.object(installer, 'SERVER_BIN_DIR', str(self.folder)):
+            with self.assertRaisesRegex(OcrInternalError, '发行包'):
+                installer.check_git(Mock())
+            clone.assert_not_called()
+            remote.assert_not_called()
+            fetch.assert_not_called()
+
+    def test_pinned_catalog_includes_all_sample_images(self):
+        languages = {'en-us', 'ja-jp', 'ko-kr', 'ru-ru', 'zh-cn', 'zh-cn_v3', 'zh-tw'}
+        files = bundle_files.trusted_models()
+        self.assertEqual({Path(name).stem for name in files if name.endswith('.png')}, languages)

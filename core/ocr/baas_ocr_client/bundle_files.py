@@ -23,7 +23,30 @@ def validate_names(names, executable=None):
         raise ValueError('缺少识别程序、默认设置或模型')
 
 
+def trusted_models():
+    # Pinned independently of the build input. Both release platforms share
+    # these models, dictionaries and test images (see the OCR developer guide).
+    return json.loads(Path(__file__).with_name('trusted_models.json').read_text(encoding='utf-8'))
+
+
+def _validate_pins(root, names):
+    expected = trusted_models()
+    models = {name for name in names if name.startswith('resource/ocr_models/')}
+    if models != set(expected):
+        raise ValueError(f'模型、字典或试识别图清单不一致：{sorted(models ^ set(expected))}')
+    for name, digest in expected.items():
+        path = root / name
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f'缺少内置识别资源 {name}')
+        data = path.read_bytes()
+        if name.endswith('.txt'):
+            data = data.replace(b'\r\n', b'\n')
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f'内置识别资源与已核实版本不符 {name}')
+
+
 def _validate_models(root, names):
+    _validate_pins(root, names)
     directory = 'resource/ocr_models/'
     configs = (root / directory / 'configs.txt').read_text(encoding='utf-8-sig')
     models = {directory + line.strip() for line in configs.splitlines()

@@ -44,6 +44,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
     adb ca-certificates libgl1 libglib2.0-0 libgomp1 tzdata
 ENV PATH="/opt/venv/bin:$PATH" \
+    YAB_OFFLINE_DISTRIBUTION=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     LD_LIBRARY_PATH=/app/core/ocr/baas_ocr_client/bin \
