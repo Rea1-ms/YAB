@@ -13,6 +13,7 @@ from core.config.config_io import (
     EVENT_SETTINGS,
     KNOWN_EVENTS,
     ConfigFileError,
+    RevisionConflict,
     config_lock,
     read_events,
     read_main_config,
@@ -466,19 +467,34 @@ class BaasService:
 
     def config_set(self, config, params):
         if params['key'] == 'name':
-            return self.config_rename(config, params['value'])
-        self.config_set_fields(config, {'values': {params['key']: params['value']}})
+            return self.config_rename(config, params['value'], params.get('revision'))
+        return self.config_set_fields(config, {'revision': params.get('revision'), 'values': {params['key']: params['value']}})
 
     def config_set_fields(self, config, params):
-        from core.config.config_set import ConfigSet
         values = params.get('values')
         if not isinstance(values, dict) or not values or 'name' in values:
             raise ValueError('无效的配置修改')
-        self._usable_profile(config)
-        ConfigSet(config).set_fields(values)
-        self.hub.push_full(f'ConfigArg:{config}')
-        if 'server' in values:
-            self.hub.push_full(f'Panels:{config}')
+        return self._write_fields(config, values, params.get('revision'))
+
+    def _write_fields(self, config, values, expected):
+        from core.config.config_set import ConfigSet
+        with self._control_lock, config_lock:
+            self._usable_profile(config)
+            try:
+                if not isinstance(expected, str) or not expected:
+                    raise RevisionConflict()
+                written = ConfigSet(config).set_fields(values, expected=expected)
+                snapshot = self.provide_config_arg(config)
+                if snapshot['_revision'] != written:
+                    raise RevisionConflict()
+            except RevisionConflict:
+                return {'type': 'conflict', 'snapshot': self.provide_config_arg(config)}
+            if 'name' in values:
+                self.hub.push_full('ConfigScan')
+            self.hub.push_full(f'ConfigArg:{config}')
+            if 'server' in values:
+                self.hub.push_full(f'Panels:{config}')
+            return {'type': 'ack', 'snapshot': snapshot}
 
     def config_add(self, name):
         from core.config.config_init import check_config
@@ -500,14 +516,11 @@ class BaasService:
             shutil.rmtree(path)
             self.hub.push_full('ConfigScan')
 
-    def config_rename(self, config, new_name):
-        from core.config.config_set import ConfigSet
+    def config_rename(self, config, new_name, revision=None):
         self._usable_profile(config)
         if not isinstance(new_name, str) or not new_name.strip():
             raise ValueError('名称不能为空')
-        ConfigSet(config).set('name', new_name.strip())
-        self.hub.push_full('ConfigScan')
-        self.hub.push_full(f'ConfigArg:{config}')
+        return self._write_fields(config, {'name': new_name.strip()}, revision)
 
     # ---------- topic providers ----------
 
@@ -526,7 +539,6 @@ class BaasService:
     def set_sweep(self, config, params):
         """Set mainlinePriority / hardPriority and refresh the companion
         unfinished task lists, replicating the old GUI panel logic."""
-        from core.config.config_set import ConfigSet
         from module.explore_tasks.sweep_task import read_task
         self._usable_profile(config)
         key = params.get('key')
@@ -535,17 +547,15 @@ class BaasService:
         is_normal = key == 'mainlinePriority'
         raw = str(params.get('value', ''))
         content = raw.replace(' ', '').replace('，', ',')
-        cs = ConfigSet(config)
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
         tasks = [list(read_task(item, is_normal)) for item in content.split(',')] if content else []
-        cs.set_fields({key: content, companion: tasks})
-        self.hub.push_full(f'ConfigArg:{config}')
-        return content
+        return self._write_fields(config, {key: content, companion: tasks}, params.get('revision'))
 
     def provide_config_arg(self, config):
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
-        return asdict(ConfigSet(config).config)
+        cs = ConfigSet(config)
+        return {**asdict(cs.config), '_revision': cs.revision}
 
     def provide_event_config(self, config):
         folder = self._usable_profile(config)

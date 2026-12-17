@@ -1,6 +1,7 @@
 """Read and safely replace persistent profile configuration files."""
 
 import json
+from hashlib import sha256
 import os
 from datetime import datetime, timezone
 from math import isfinite
@@ -93,25 +94,43 @@ def validate_event_settings(path, event):
         valid(key, lambda value: isinstance(value, list) and all(isinstance(task, str) for task in value))
 
 
-def _replace_bytes(path, content):
+class RevisionConflict(ValueError):
+    pass
+
+
+def revision(path, raw, stat):
+    # Bind the actual bytes to this profile, including replacements with the same mtime.
+    identity = (str(path.absolute()), stat.st_ino, stat.st_mtime_ns)
+    return sha256(repr(identity).encode() + b'\0' + raw).hexdigest()
+
+
+def check_revision(path, expected):
+    if expected is not None and revision(path, path.read_bytes(), path.stat()) != expected:
+        raise RevisionConflict('配置已变化')
+
+
+def _replace_bytes(path, content, *, expected=None):
     pending = path.with_name(f'.{path.name}.{uuid4().hex}.tmp')
     try:
         with pending.open('xb') as file:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
+        written = revision(path, content, pending.stat()) if expected is not None else None
+        check_revision(path, expected)
         pending.replace(path)
+        return written
     except OSError as error:
         raise ConfigFileError(f'无法安全写入配置文件 {path}：{error}') from error
 
 
-def replace_json(path, data, *, indent):
+def replace_json(path, data, *, indent, expected=None):
     try:
         content = json.dumps(data, ensure_ascii=False, indent=indent, allow_nan=False) + '\n'
         encoded = content.encode('utf-8')
     except (TypeError, ValueError, RecursionError) as error:
         raise ConfigFileError(f'配置中包含无法保存的值：{path}。') from error
-    _replace_bytes(path, encoded)
+    return _replace_bytes(path, encoded, expected=expected)
 
 
 def backup_migration(path, original, version):

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { editor, setConfigValue } from '../stores';
+  import { get } from 'svelte/store';
   import { api } from '../api';
   import { t, tNow } from '../i18n';
   import { navigate, pendingNavDir, type GlobalPageId, type PageId } from '../router';
@@ -32,6 +34,7 @@
   let newName = $state('');
   let showRename = $state(false);
   let renameValue = $state('');
+  let renameDir = $state('');
   let showDelete = $state(false);
   const unavailable = $derived(!dir || !!configError);
   const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
@@ -41,6 +44,8 @@
       newName = '';
       showAdd = true;
     } else if (action === 'rename') {
+      renameDir = dir;
+      editor(dir).mark();
       renameValue = currentName;
       showRename = true;
     } else {
@@ -73,8 +78,10 @@
       toast('info', tNow()('名称不能为空'));
       return;
     }
-    const r = await api.profiles.rename(dir, name);
-    if (r !== undefined) showRename = false;
+    const target = renameDir;
+    if (target !== dir) return;
+    const saved = await setConfigValue(target, 'name', name);
+    if (target === dir && (saved || get(editor(target).conflict))) showRename = false;
   }
 
   async function doDelete(): Promise<void> {

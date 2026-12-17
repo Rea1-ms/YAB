@@ -731,6 +731,45 @@ class ConfigNameTests(ScratchTest):
         self.hub.push_full = Mock()
         self.service = BaasService(self.hub)
 
+    def test_revision_race_and_external_edit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        s = self.service
+        s.config_add('a')
+        s.config_add('b')
+        initial = s.provide_config_arg('a')
+        def write(name, revision=initial['_revision']):
+            return s.config_set('a', {'key': 'name', 'value': name, 'revision': revision})
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(write, ['one', 'two']))
+        self.assertCountEqual([r['type'] for r in results], ['ack', 'conflict'])
+        self.assertEqual(results[0]['snapshot'], results[1]['snapshot'])
+        latest = s.provide_config_arg('a')
+        self.assertEqual(write('bad', s.provide_config_arg('b')['_revision'])['type'], 'conflict')
+        path = config_path('a') / 'config.json'
+        ts = path.stat().st_mtime_ns
+        path.write_bytes(path.read_bytes().replace(latest['name'].encode(), b'xyz'))
+        os.utime(path, ns=(ts, ts))
+        result = write('bad', latest['_revision'])
+        self.assertEqual(result['type'], 'conflict')
+        self.assertEqual(result['snapshot']['name'], 'xyz')
+        self.assertEqual(s.config_set_fields('a', {'values': {'adbPort': '1'}})['type'], 'conflict')
+        self.assertEqual(s.set_sweep('a', {'key': 'mainlinePriority', 'value': ''})['type'], 'conflict')
+
+    def test_edit_during_flush_and_failed_replace(self):
+        s = self.service
+        s.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = s.provide_config_arg('a')['_revision']
+        raw = path.read_bytes()
+        with patch('core.config.config_io.os.fsync', side_effect=lambda _: path.write_bytes(raw+b' ')):
+            result = s.config_rename('a', 'bad', rev)
+        self.assertEqual(result['type'], 'conflict')
+        self.assertEqual(path.read_bytes(), raw+b' ')
+        rev = result['snapshot']['_revision']
+        with patch.object(Path, 'replace', side_effect=OSError), self.assertRaises(ValueError):
+            s.config_rename('a', 'bad', rev)
+        self.assertEqual(s.provide_config_arg('a')['_revision'], rev)
+
     def test_new_config_uses_requested_display_name(self):
         self.service.config_add('设备一')
         self.assertEqual(scan_configs(), [{'dir': '设备一', 'name': '设备一'}])
@@ -740,10 +779,11 @@ class ConfigNameTests(ScratchTest):
         self.service.config_add('account')
         before = self.service.provide_config_arg('account')
         self.hub.push_full.reset_mock()
-        self.service.config_rename('account', '  主账号  ')
+        self.service.config_rename('account', '  主账号  ', before['_revision'])
         self.assertEqual(scan_configs(), [{'dir': 'account', 'name': '主账号'}])
-        self.assertEqual(self.service.provide_config_arg('account'),
-                         {**before, 'name': '主账号'})
+        after = self.service.provide_config_arg('account')
+        self.assertNotEqual(after.pop('_revision'), before.pop('_revision'))
+        self.assertEqual(after, {**before, 'name': '主账号'})
         self.assertEqual([call.args[0] for call in self.hub.push_full.call_args_list],
                          ['ConfigScan', 'ConfigArg:account'])
         self.assertTrue((self.scratch / 'config/account/config.json').is_file())
@@ -752,7 +792,8 @@ class ConfigNameTests(ScratchTest):
     def test_name_edit_in_advanced_config_also_refreshes_list(self):
         self.service.config_add('account')
         self.hub.push_full.reset_mock()
-        self.service.config_set('account', {'key': 'name', 'value': '  备用账号  '})
+        self.service.config_set('account', {'key': 'name', 'value': '  备用账号  ',
+                                            'revision': self.service.provide_config_arg('account')['_revision']})
         self.assertEqual(scan_configs(), [{'dir': 'account', 'name': '备用账号'}])
         self.assertEqual(self.service.provide_config_arg('account')['name'], '备用账号')
         self.assertEqual([call.args[0] for call in self.hub.push_full.call_args_list],

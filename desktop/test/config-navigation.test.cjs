@@ -719,6 +719,65 @@ async function checkNavigation() {
           });
       })()`), true, `browser update form layout at ${width}px`);
     }
+    const upstream = (await fs.readFile(path.join(root, 'pyproject.toml'), 'utf8'))
+      .match(/commit = "([0-9a-f]{40})"/)[1];
+    await until('!!document.querySelector(".upstream a")');
+    assert.deepEqual(await run(`(() => {
+      const a = document.querySelector('.upstream a');
+      return [a.textContent.trim().split(' · ').pop(), a.href, a.getClientRects().length];
+    })()`), [upstream.slice(0, 8), 'https://github.com/pur1fying/blue_archive_auto_script/commit/' + upstream, 1]);
+
+    await open('#/account/settings');
+    await until('!!document.querySelector("#adbIP:enabled")?.value');
+    const peer = new BrowserWindow({ show: false, webPreferences: {backgroundThrottling: false} });
+    const input = value => `(() => {
+      const el = document.querySelector('#adbIP');
+      el.focus();
+      el.value = '${value}';
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+    })()`;
+    try {
+      await peer.loadURL(url + '/#/account/settings');
+      await peer.webContents.executeJavaScript(`new Promise(resolve => {
+        const timer = setInterval(() => {
+          if (document.querySelector('#adbIP:enabled')?.value) {clearInterval(timer); resolve(true);}
+        }, 30);
+      })`);
+      await peer.webContents.executeJavaScript(input('192.0.2.31'));
+      await sleep(160);
+      await run(input('192.0.2.32'));
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      await sleep(600);
+      await click('aside[role=alert] summary');
+      assert.match(await run('document.querySelector("aside[role=alert]").innerText'), /192\.0\.2\.31/);
+      assert.equal(await run('document.querySelector("#adbIP").value'), '192.0.2.32');
+      const read = async dir => JSON.parse(await fs.readFile(path.join(scratch, 'config', dir, 'config.json'), 'utf8'));
+      assert.equal((await read('account')).adbIP, '192.0.2.31');
+      await click('aside[role=alert] .primary');
+      await until('!document.querySelector("aside[role=alert]")');
+      await sleep(300);
+      assert.equal((await read('account')).adbIP, '192.0.2.32');
+
+      const file = path.join(scratch, 'config/account/config.json');
+      const external = await read('account');
+      external.adbIP = '192.0.2.34';
+      await fs.writeFile(file, JSON.stringify(external));
+      await run(input('192.0.2.35'));
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      assert.equal((await read('account')).adbIP, '192.0.2.34');
+      await click('aside[role=alert] button:not(.primary)');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.34"');
+      const other = (await read('second')).adbIP;
+      await run(input('192.0.2.33'));
+      await run("document.querySelector('#adbIP').blur(); location.hash = '#/second/settings'");
+      await until('!!document.querySelector("#adbIP:enabled") && location.hash === "#/second/settings"');
+      await sleep(900);
+      assert.equal(await run('document.querySelector("#adbIP").value'), other);
+      assert.equal((await read('account')).adbIP, '192.0.2.33');
+      assert.equal((await read('second')).adbIP, other);
+    } finally {
+      peer.destroy();
+    }
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

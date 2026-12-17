@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { get } from 'svelte/store';
+  import { editor } from '../../stores';
   import { api } from '../../api';
   import { useFlushAutoSaves } from '../../auto-save';
   import { toast } from '../../toast';
@@ -19,7 +21,7 @@
     if (submitting) return;
     submitting = true;
     try {
-      if (!(await flushAutoSaves())) return;
+      if (!(await flushAutoSaves()) || get(editor(dir).conflict)) return;
       if ((await api.tasks.run(dir, task)) !== undefined) {
         toast(
           'success',

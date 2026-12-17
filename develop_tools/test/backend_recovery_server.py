@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -48,7 +49,10 @@ def main():
     def set_with_failure(service, config, params):
         if params['key'] == 'main_story_regions' and params['value'] == 'reject':
             raise ValueError('模拟章节保存失败')
-        return config_set(service, config, params)
+        result = config_set(service, config, params)
+        if params.get('value') == '192.0.2.33':
+            time.sleep(0.5)  # allow the page to switch profiles before the acknowledgement
+        return result
 
     devices = ['192.0.2.20:5556', '[2001:db8::5]:5555', 'usb-test']
 

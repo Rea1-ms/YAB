@@ -9,6 +9,9 @@ from core.config.config_io import (
     ConfigFileError,
     backup_migration,
     config_lock,
+    check_revision,
+    revision,
+    RevisionConflict,
     read_main_config,
     replace_json,
     schema_version,
@@ -114,7 +117,8 @@ class ConfigSet:
 
     def _init_config(self):
         with config_lock:
-            original, _, _ = read_main_config(self._path)
+            original, raw, _ = read_main_config(self._path)
+            self.revision = revision(self._path, raw, self._path.stat())
         data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list)
         self.config = Config(**{key: data[key] for key in CONFIG_FIELDS})
         self._loaded = asdict(self.config)
@@ -140,14 +144,16 @@ class ConfigSet:
     def set(self, key, value):
         self.set_fields({key: value})
 
-    def set_fields(self, values):
+    def set_fields(self, values, *, expected=None):
         with config_lock:
             self._init_config()
+            if expected is not None and self.revision != expected:
+                raise RevisionConflict()
             for key, value in values.items():
                 if key not in CONFIG_FIELDS:
                     raise ValueError(f'未知的配置字段：{key}')
                 self._set(key, value)
-            self.save()
+            return self.save(expected=expected)
 
     def _set(self, key, value):
         prices = self.static_config.tactical_challenge_shop_price_list
@@ -170,9 +176,11 @@ class ConfigSet:
     def update(self, key, value):
         self.set(key, value)
 
-    def save(self):
+    def save(self, *, expected=None):
         with config_lock:
             original, raw, version = read_main_config(self._path)
+            if expected is not None and revision(self._path, raw, self._path.stat()) != expected:
+                raise RevisionConflict()
             prices = self.static_config.tactical_challenge_shop_price_list
             data = prepare_config(self._path, original, prices)
             edited = asdict(self.config)
@@ -183,8 +191,10 @@ class ConfigSet:
             if data != original:
                 if migrated:
                     backup_migration(self._path, raw, version)
-                replace_json(self._path, data, indent=4)
+                expected = replace_json(self._path, data, indent=4, expected=expected)
+            check_revision(self._path, expected)
             self._loaded = edited
+            return expected
 
     def __getitem__(self, item: str):
         return self.get(item)

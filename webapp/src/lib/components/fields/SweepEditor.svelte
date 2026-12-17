@@ -79,7 +79,6 @@
       .filter((x) => x !== '')
       .join(',');
     const ok = await onSave(cleaned);
-    if (!ok && draft === raw) draft = remote;
     return ok;
   }
 

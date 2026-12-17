@@ -1,8 +1,9 @@
 <script lang="ts">
   import { readable } from 'svelte/store';
   import { MediaQuery } from 'svelte/reactivity';
+  import { useAutoSaveScope, useFlushAutoSaves } from '../auto-save';
   import { api } from '../api';
-  import { connected, getDirStores, meta, setConfigValue } from '../stores';
+  import { connected, getDirStores, meta, setConfigFields, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { getProfileDraft } from '../settings-drafts.svelte';
   import { t, tNow } from '../i18n';
@@ -107,6 +108,8 @@
     },
   ];
 
+  useAutoSaveScope();
+  const flushFields = useFlushAutoSaves();
   const formId = $props.id();
   // svelte-ignore state_referenced_locally
   const profileDraft = getProfileDraft(dir);
@@ -162,10 +165,11 @@
   }
 
   async function pickAdb(addr: string): Promise<void> {
+    if (!(await flushFields())) return;
     const match = addr.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/);
     const host = match ? (match[1] ?? match[2]) : addr;
     const port = match?.[3] ?? '';
-    if ((await api.config.save(dir, { adbIP: host, adbPort: port })) === undefined) return;
+    if (!(await setConfigFields(dir, { adbIP: host, adbPort: port }))) return;
     toast(
       'success',
       tNow()('已选择设备：{0}').replace('{0}', () => addr),
@@ -180,6 +184,7 @@
     const address = new FormData(event.currentTarget);
     connecting = true;
     try {
+      if (!(await flushFields())) return;
       const result = await api.devices.connect(
         String(address.get('adbIP') ?? ''),
         String(address.get('adbPort') ?? ''),

@@ -33,8 +33,6 @@ async function request<Result>(
 export const api = {
   profiles: {
     create: (name: string) => request<null>('ConfigScan', 'add', { name }),
-    rename: (dir: string, name: string) =>
-      request<null>('ConfigScan', 'rename', { config: dir, name }),
     remove: (dir: string) => request<null>('ConfigScan', 'delete', { name: dir }),
   },
   tasks: {
@@ -43,12 +41,11 @@ export const api = {
     run: (dir: string, task: string) => request<null>(`State:${dir}`, 'run_task', { task }),
   },
   config: {
-    set: (dir: string, key: string, value: unknown) =>
-      request<null>(`ConfigArg:${dir}`, 'set', { key, value }),
-    save: (dir: string, values: ConfigArgs) =>
-      request<null>(`ConfigArg:${dir}`, 'set_fields', { values }),
-    setSweep: (dir: string, key: string, value: string) =>
-      request<string>(`ConfigArg:${dir}`, 'set_sweep', { key, value }),
+    write: (dir: string, method: string, params: ConfigArgs, revision: string) =>
+      request<{ type: 'ack' | 'conflict'; snapshot: ConfigArgs }>(`ConfigArg:${dir}`, method, {
+        ...params,
+        revision,
+      }),
     testPush: (dir: string, channel: PushChannel) =>
       request<{ success: boolean; message: string }>(
         `ConfigArg:${dir}`,
