@@ -82,6 +82,63 @@ class SweepRefreshTests(unittest.TestCase):
                             worker.daily_config_refresh()
                             self.assertEqual(worker.logger.info.call_count, int(changed))
 
+    def test_real_replace_refusal_retry_and_play(self):
+        from core.config.config_io import ConfigFileError
+        from module import create
+        from module.explore_tasks import sweep_task as sweep
+
+        for server in ('JP', 'Global', 'CN'):
+            with self.subTest(server=server), TemporaryDirectory() as folder:
+                path = Path(folder) / 'config.json'
+                before = dict(last_refresh_config_time=0, alreadyCreateTime=2,
+                              unfinished_normal_tasks=[[3, 1, 1]], unfinished_hard_tasks=[[4, 1, 1]])
+                path.write_text(json.dumps(dict(before, mainlinePriority='1-1-2', hardPriority='2-2-2',
+                                                createTime=1, create_phase=1)), encoding='utf-8')
+                worker = self.worker('')
+                worker.server = server
+                manager = worker.config_set = ConfigSet(folder)
+                worker.config = deepcopy(manager.config)
+
+                def verify(expected):
+                    for values in (json.loads(path.read_text(encoding='utf-8')), vars(manager.config),
+                                   manager._loaded, vars(worker.config)):
+                        actual = {key: values[key] for key in expected}
+                        self.assertEqual(json.loads(json.dumps(actual)), expected)
+
+                replace = Path.replace
+
+                def refuse(source, destination):
+                    if destination == path:
+                        raise PermissionError('locked')
+                    return replace(source, destination)
+
+                with patch.object(Path, 'replace', refuse), self.assertRaises(ConfigFileError):
+                    worker.daily_config_refresh()
+                verify(before)
+                worker.daily_config_refresh()
+                stamp = worker.config.last_refresh_config_time
+                verify(dict(last_refresh_config_time=stamp, alreadyCreateTime=0,
+                            unfinished_normal_tasks=[[1, 1, 2]], unfinished_hard_tasks=[[2, 2, 2]]))
+                worker.flag_run = True
+                worker.get_ap = Mock(return_value=200)
+                worker.click = worker.to_main_page = Mock()
+                with patch.multiple(create, to_manufacture_store=Mock(return_value='home'),
+                                    receive_objects_and_check_crafting_list_status=Mock(return_value=['empty']),
+                                    to_phase1=Mock(return_value='ok'), create_phase=Mock(return_value=True),
+                                    confirm_select_node=Mock(), get_next_execute_time=Mock()):
+                    self.assertTrue(create.implement(worker))
+                with patch.multiple(sweep, to_normal_event=Mock(), to_hard_event=Mock(), to_region=Mock(),
+                                    to_mission_info=Mock(), start_sweep=Mock(),
+                                    check_sweep_availability=Mock(return_value='sss')), patch.object(
+                                        sweep.image, 'swipe_search_target_str', return_value=(0, 1)):
+                    self.assertTrue(sweep.sweep_normal_task(worker))
+                    self.assertTrue(sweep.sweep_hard_task(worker))
+                worker.daily_config_refresh()
+                verify(dict(last_refresh_config_time=stamp, alreadyCreateTime=1,
+                            unfinished_normal_tasks=[], unfinished_hard_tasks=[]))
+                self.assertEqual(worker.logger.info.call_args_list.count(
+                    unittest.mock.call('daily config refreshed')), 1)
+
     def test_failed_save_does_not_advance_marker_or_clear_progress(self):
         worker = self.worker('')
         worker.server = 'JP'
