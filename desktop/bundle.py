@@ -14,6 +14,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OCR = Path('core/ocr/baas_ocr_client/bin')
 
+if __package__ in (None, ''):
+    sys.path.insert(0, str(ROOT))
+from core.ocr.baas_ocr_client.bundle_files import write_manifest
+
 
 def sha256(file):
     digest = hashlib.sha256()
@@ -165,6 +169,7 @@ def copy_application(app, version, frontend):
             shutil.copy2(source, app / relative)
         else:
             shutil.copytree(source, app / relative, ignore=ignore)
+    write_manifest(app / OCR, 'BAAS_ocr_server.exe')
     (app / 'distribution.json').write_text(json.dumps({'version': version, 'format': 1}), encoding='utf-8')
 
 

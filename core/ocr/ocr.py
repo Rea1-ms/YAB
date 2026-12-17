@@ -99,9 +99,14 @@ class Baas_ocr:
         self.client = Client.BaasOcrClient()
         self._detect_usable_port()
         self.client.start_server()
-        self.enable_thread_pool(4)
-        self.init_model(ocr_needed)
-        self.test_models(ocr_needed)
+        try:
+            self.enable_thread_pool(4)
+            self.init_model(ocr_needed)
+            self.test_models(ocr_needed)
+            self.client.check_listener()
+        except BaseException:
+            self.client.stop_server()
+            raise
 
     def _detect_usable_port(self):
         port = self.client.config.port
@@ -188,7 +193,9 @@ class Baas_ocr:
                 "test_images",
                 f"{lang}.png"
             )
-            self.ocr_for_single_line(lang, f"test {lang}", None, "", 2, path, logger)
+            text = self.ocr_for_single_line(lang, f"test {lang}", None, "", 2, path, _logger=logger)
+            if not text.strip():
+                raise OcrInternalError(f"识别样图未返回有效文字：{lang}")
 
     def ocr_for_single_line(self,
                             language: str,
