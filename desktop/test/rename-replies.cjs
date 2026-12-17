@@ -263,8 +263,9 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
     await until('!!document.querySelector(".adv-row")');
     return await run(field + '.value');
   }
-  async function revert(original, target = field) {
-    // Both input events and blur are synchronous, before the debounce can fire.
+  async function revert(original, target = field, blur = true) {
+    await until(`(() => { const el = ${target}; el.focus(); return document.activeElement === el; })()`);
+    // Both input events are synchronous, before the debounce can fire.
     await run(`(() => {
       const el = ${target};
       el.focus();
@@ -272,7 +273,7 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
         el.value = value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      el.blur();
+      if (${blur}) el.blur();
     })()`);
   }
   async function cleanRevert(address, renameFirst) {
@@ -334,6 +335,41 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
   await changeAddress('192.0.2.89');
   await until(`${addressField}.value === '192.0.2.89' && !document.querySelector('aside[role=alert]')`);
   assert.equal(await run('window.textWrites.length'), 3);
+  // An optimistic value shown by another editor is safe to release only after its acknowledgement.
+  await route('account');
+  await rename('pending dialog');
+  const releaseDialog = await submit('account', 'pending dialog');
+  await route('second');
+  await route('account');
+  assert.equal(await advanced(), 'pending dialog');
+  const count = await run('window.textWrites.length');
+  await revert('pending dialog');
+  await route('account');
+  await releaseDialog();
+  await changeAddress('192.0.2.90');
+  await until(`document.querySelector('#adbIP').value === '192.0.2.90' || !!document.querySelector('aside[role=alert]')`);
+  const after = await run(`[document.querySelector('#adbIP').value,
+    !!document.querySelector('aside[role=alert]'), window.textWrites.length]`);
+  console.log('REVERT_PENDING', after, 'writes before', count);
+  assert.deepEqual(after, ['192.0.2.90', false, count]);
+
+  // A failed optimistic change cannot confirm the user's independently entered text.
+  await rename('reject rename');
+  const reject = await submit('account', 'reject rename', 'error');
+  await route('second');
+  await route('account');
+  assert.equal(await advanced(), 'reject rename');
+  await revert('reject rename', field, false);
+  await reject();
+  await run(field + '.blur()');
+  await changeAddress('192.0.2.91');
+  await until('!!document.querySelector("aside[role=alert]")');
+  assert.equal(await run(field + '.value'), 'reject rename');
+  assert.equal((await read('account')).name, 'pending dialog');
+  assert.equal(await run('window.textWrites.length'), count + 1);
+  await click('aside[role=alert] button:not(.primary)');
+  await until(`${field}.value === 'pending dialog'`);
+  console.log('REVERT_REJECTION_OK');
   console.log('TEXT_REVERT_OK');
 }
 

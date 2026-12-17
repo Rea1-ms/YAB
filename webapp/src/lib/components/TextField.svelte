@@ -15,7 +15,7 @@
     /** 保存回调：收到的是未经转换的原始字符串 */
     onSave: (raw: string) => Promise<boolean>;
     /** 记录本次输入，返回无需发写请求时的收尾回调。 */
-    onEdit?: (raw: string) => () => void;
+    onEdit?: (raw: string) => () => Promise<boolean>;
     placeholder?: string;
     type?: string;
     id?: string;
@@ -41,10 +41,13 @@
     edited = true;
     const current = ++revision;
     const unchanged = onEdit?.(raw);
+    // A pending value can disappear before the debounce expires (e.g. a rejected rename).
+    const restored = unchanged && raw === remote;
     autoSave.schedule(async () => {
-      const same = raw === remote;
-      if (same && current === revision) unchanged?.();
-      const saved = same || (await onSave(raw));
+      const saved =
+        restored || raw === remote
+          ? current !== revision || !unchanged || (await unchanged())
+          : await onSave(raw);
       if (saved && current === revision) edited = false;
       return saved;
     });

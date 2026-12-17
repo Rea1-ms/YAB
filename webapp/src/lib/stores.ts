@@ -191,22 +191,26 @@ class ProfileEditor {
 
   trackText(key: string, value: string) {
     const input = this.drafts.get(key);
-    return () => {
-      // A displayed value can be optimistic. Only the stored value ends an unchanged edit.
+    return async () => {
+      // Another editor may be displaying an optimistic value for the same key.
+      const pending = () =>
+        (this.writing && key in this.writing.values) ||
+        this.changes.some((change) => key in change.values);
+      if (pending()) await this.queue;
       if (
         input === undefined ||
         this.drafts.get(key) !== input ||
         this.base?.[key] !== value ||
-        (this.writing && key in this.writing.values) ||
-        this.changes.some((change) => key in change.values)
+        pending()
       )
-        return;
+        return false;
       this.drafts.delete(key);
       if (!this.writing && this.latest && !this.drafts.size && !this.changes.length) {
         this.base = this.latest;
         this.latest = undefined;
         this.publish();
       }
+      return true;
     };
   }
 
