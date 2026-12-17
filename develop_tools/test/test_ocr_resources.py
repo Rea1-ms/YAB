@@ -82,14 +82,14 @@ class ResourceTests(unittest.TestCase):
         self.track()
         (self.root / EXE).write_bytes(b'broken')
         (self.root / MODEL).write_bytes(b'wrong')
-        replace = os.replace
+        link = os.link
 
         def fail_model(src, dst):
             if Path(dst) == self.root / MODEL and Path(src).read_bytes() == b'model':
                 raise PermissionError('locked')
-            replace(src, dst)
+            link(src, dst)
 
-        with patch.object(os, 'replace', side_effect=fail_model), self.assertRaises(OcrInternalError):
+        with patch.object(os, 'link', side_effect=fail_model), self.assertRaises(OcrInternalError):
             installer.check_git(self.logger)
         self.assertEqual((self.root / EXE).read_bytes(), b'broken')
         self.assertEqual((self.root / MODEL).read_bytes(), b'wrong')
@@ -145,6 +145,122 @@ class ResourceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_manifest(self.root)
 
+    def install(self, target):
+        self.patch(installer, 'SERVER_BIN_DIR', str(target))
+        self.patch(installer, 'OCR_SERVER_PREBUILD_URL', str(self.root))
+        self.clone.side_effect = self.local_clone
+        installer.check_git(self.logger)
+
+    def change_model(self, root, data):
+        identity = b'Test <test@example.invalid>'
+        with Repo(str(root)) as repo:
+            (root / MODEL).write_bytes(data)
+            porcelain.add(repo, paths=[str(root / MODEL)])
+            return porcelain.commit(repo, message=data, author=identity, committer=identity, sign=False)
+
+    def test_first_install_has_clean_index(self):
+        self.track()
+        target = self.folder / 'fresh'
+        self.install(target)
+        with Repo(str(target)) as repo:
+            self.assertIn(MODEL.encode(), repo.open_index())
+            self.assertFalse(any(repo.open_index().changes_from_tree(repo.object_store, repo[repo.head()].tree)))
+
+    def test_never_advance_a_custom_detached_diverged_or_staged_branch(self):
+        self.track()
+        ref = b'refs/heads/' + installer.branch.encode()
+        targets = {}
+        for state in ('custom', 'detached', 'diverged', 'staged'):
+            target = targets[state] = self.folder / state
+            self.local_clone(str(self.root), str(target), branch=installer.branch).close()
+        self.patch(installer, 'OCR_SERVER_PREBUILD_URL', str(self.root))
+        self.remote.side_effect = None
+        self.remote.return_value = {ref: self.change_model(self.root, b'upstream')}
+        for state, target in targets.items():
+            with self.subTest(state=state), patch.object(installer, 'SERVER_BIN_DIR', str(target)):
+                if state == 'diverged':
+                    self.change_model(target, b'my fork')
+                with Repo(str(target)) as repo:
+                    if state == 'custom':
+                        repo.refs[b'refs/heads/custom'] = repo.head()
+                        repo.refs.set_symbolic_ref(b'HEAD', b'refs/heads/custom')
+                    elif state == 'detached':
+                        (target / '.git/HEAD').write_bytes(repo.head() + b'\n')
+                    elif state == 'staged':
+                        (target / MODEL).write_bytes(b'staged')
+                        porcelain.add(repo, paths=[str(target / MODEL)])
+                    before = repo.head(), repo.refs[ref], repo.open_index()[MODEL.encode()].sha
+                    model = (target / MODEL).read_bytes()
+                with self.assertRaises(OcrInternalError):
+                    installer.check_git(self.logger)
+                with Repo(str(target)) as repo:
+                    self.assertEqual(before, (repo.head(), repo.refs[ref], repo.open_index()[MODEL.encode()].sha))
+                self.assertEqual((target / MODEL).read_bytes(), model)
+
+    def test_concurrent_creation_before_install_is_preserved(self):
+        self.track()
+        target = self.folder / 'fresh'
+        apply = installer._apply
+
+        def create_first(*args, **kwargs):
+            (target / EXE).write_bytes(b'user')
+            return apply(*args, **kwargs)
+
+        with patch.object(installer, '_apply', side_effect=create_first), self.assertRaises(OcrInternalError):
+            self.install(target)
+        self.assertEqual((target / EXE).read_bytes(), b'user')
+        self.assertFalse((target / '.git').exists())
+
+    def test_new_file_at_publish_is_never_overwritten_and_prior_changes_roll_back(self):
+        self.track()
+        target = self.folder / 'late'
+        link = os.link
+
+        def race(source, destination, *args, **kwargs):
+            if Path(destination) == target / MODEL:
+                self.assertTrue((target / EXE).is_file())
+                Path(destination).write_bytes(b'late')
+            return link(source, destination, *args, **kwargs)
+
+        with patch.object(os, 'link', side_effect=race), self.assertRaises(OcrInternalError):
+            self.install(target)
+        self.assertEqual((target / MODEL).read_bytes(), b'late')
+        self.assertFalse((target / EXE).exists())
+        self.assertFalse((target / '.git').exists())
+
+    def test_same_version_skips_staged_work_even_when_offline(self):
+        self.track()
+        model = self.root / MODEL
+        model.write_bytes(b'custom')
+        with Repo(str(self.root)) as repo:
+            porcelain.add(repo, paths=[str(model)])
+        with self.assertRaises(OcrInternalError):
+            installer.check_git(self.logger)
+        self.assertEqual(model.read_bytes(), b'custom')
+        self.remote.assert_not_called()
+
+    def test_concurrent_edit_during_update_preserves_file_and_revision(self):
+        self.track()
+        target = self.folder / 'existing'
+        self.local_clone(str(self.root), str(target), branch=installer.branch).close()
+        self.patch(installer, 'SERVER_BIN_DIR', str(target))
+        self.patch(installer, 'OCR_SERVER_PREBUILD_URL', str(self.root))
+        self.remote.side_effect = None
+        self.remote.return_value = {b'refs/heads/' + installer.branch.encode():
+                                    self.change_model(self.root, b'upstream')}
+        apply = installer._apply
+
+        def edit_first(*args, **kwargs):
+            (target / MODEL).write_bytes(b'concurrent')
+            return apply(*args, **kwargs)
+
+        with patch.object(installer, '_apply', side_effect=edit_first), self.assertRaises(OcrInternalError):
+            installer.check_git(self.logger)
+        self.assertEqual((target / MODEL).read_bytes(), b'concurrent')
+        with Repo(str(target)) as repo:
+            self.assertEqual(repo.head(), self.sha)
+            self.assertFalse(any(repo.open_index().changes_from_tree(repo.object_store, repo[self.sha].tree)))
+
     def test_install_and_update_from_local_repository_only(self):
         self.track()
         target = self.folder / 'target'
@@ -174,6 +290,7 @@ class ResourceTests(unittest.TestCase):
         installer.check_git(self.logger)
         with Repo(str(target)) as repo:
             self.assertEqual(repo.head(), revision)
+            self.assertFalse(any(repo.open_index().changes_from_tree(repo.object_store, repo[revision].tree)))
         self.assertEqual((target / MODEL).read_bytes(), b'updated')
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual((target / 'user.txt').read_bytes(), b'user')
