@@ -283,6 +283,40 @@ class BaasService:
         self._set_state(config, running=False, button='启动', current='', waiting=[],
                         runtime_device=None, ended_at=time.time(), exit_code=code)
 
+    @staticmethod
+    def shortcut_id(config):
+        # A recreated directory must not inherit the old binding, even after a restart.
+        path = config_path(config)
+        if path != profiles_dir().resolve() / config or path.name != config:
+            raise ValueError('无效的配置目录')
+        info = path.stat()
+        if not info.st_ino:
+            raise ValueError('无法确定配置目录')
+        birth = getattr(info, 'st_birthtime_ns', info.st_ctime_ns if os.name == 'nt' else 0)
+        return f'{info.st_dev:x}.{info.st_ino:x}.{birth:x}'
+
+    def shortcut_profiles(self):
+        profiles = {}
+        for name in os.listdir(profiles_dir()):
+            try:
+                profiles[name] = self.shortcut_id(name)
+            except (OSError, ValueError):
+                continue
+        return profiles
+
+    def toggle_shortcut(self, config, identity):
+        with self._control_lock:
+            if not identity or self.shortcut_id(config) != identity or self._desktop_update_pending:
+                raise ValueError('配置已变更')
+            state = self.get_state(config)
+            if self._busy(config):
+                if (not state['running'] or state['mode'] != 'scheduler'
+                        or state['current'] == '正在停止' or config in self._exit_codes):
+                    raise ValueError('配置正在执行单次任务或退出')
+                self.stop(config)
+            else:
+                self.start(config)
+
     def start(self, config):
         return self._launch(config)
 

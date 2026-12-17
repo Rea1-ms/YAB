@@ -33,6 +33,7 @@ def main():
     second.parent.mkdir()
     second.write_text(DEFAULT_CONFIG, encoding='utf-8')
     calls = []
+    os.environ['YAB_DESKTOP_UPDATE_TOKEN'] = 'fixture-only'
 
     def deliver(method, _url, **_kwargs):
         calls.append({'method': method})
@@ -61,6 +62,23 @@ def main():
         Journal().event(3, 'system-example password=ISOLATED_MARK')
 
         def seed(service, *args):
+            # Exercise real scheduler ownership and stopping without loading a device.
+            import threading
+            class FakeTask:
+                def __init__(self):
+                    self.done = threading.Event()
+
+                def init_all_data(self):
+                    return True
+
+                def send(self, command):
+                    if command == 'stop':
+                        self.done.set()
+                    else:
+                        self.done.wait(20)
+
+            service.ocr_ready = True
+            service._create_thread = lambda _: FakeTask()
             service.hub.log('account', 1, 'needle ignored')
             service.hub.log('account', 2, 'NEEDLE first password=ISOLATED_MARK')
             service.hub.log('account', 2, 'other')
@@ -71,6 +89,10 @@ def main():
                 return JSONResponse({})
 
             app.routes.insert(0, Route('/fixture', append))
+            async def snapshot(request):
+                return JSONResponse(service.get_state('account'))
+
+            app.routes.insert(0, Route('/fixture-state', snapshot))
 
         with patch.object(BaasService, 'init_ocr', seed):
             app.routes.append(Mount('/', SPAStaticFiles(directory=os.environ['YAB_PUSH_TEST_FRONTEND'], html=True)))

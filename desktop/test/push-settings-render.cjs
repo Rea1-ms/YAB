@@ -9,6 +9,7 @@ const { watchConfigWrites } = require('./config-writes.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const scratch = process.env.YAB_PUSH_TEST_DATA;
+app.on('window-all-closed', () => {});
 app.setPath('userData', path.join(scratch, 'browser'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let backend;
@@ -72,6 +73,7 @@ async function main() {
   }
   const waitForConfig = (key, matches) => waitForSaved('set', params => params.key === key && matches(params.value));
   const section = id => run('document.querySelector("[aria-controls=' + id + ']").click()');
+  assert.equal(await run('!!document.querySelector(".shortcut-settings")'), false);
 
   await section('push-settings');
   await waitFor('Array.from(document.querySelector("#push-provider-0")?.options ?? []).some(option => option.value === "system")');
@@ -224,8 +226,78 @@ async function main() {
   await run('location.hash = "#/default_config/home"');
   await waitFor('document.querySelector(".log-body")?.textContent.includes("another profile")');
   assert.doesNotMatch(await run('document.querySelector(".log-body").textContent'), /needle|system-example/i);
+  assert.equal((await fetch(url + '/api/diagnostics?path=other')).status, 400);
+  assert.equal((await fetch(url + '/api/desktop-shortcuts', { method: 'POST' })).status, 403);
+  await run('location.hash = "#/update"');
+  await waitFor('document.querySelector(".upstream a")');
+  const upstream = await run('document.querySelector(".upstream a").href');
+  const metadata = (await fs.readFile(path.join(root, 'pyproject.toml'), 'utf8')).split('[tool.yab.upstream]')[1];
+  const revision = metadata.match(/commit = "([0-9a-f]{40})"/)[1];
+  assert.ok(upstream.endsWith('/commit/' + revision));
+  assert.ok((await run('document.querySelector(".upstream a").innerText')).includes(revision.slice(0, 8)));
+  window.destroy();
+  window = new BrowserWindow({ width: 900, height: 900, show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true,
+      backgroundThrottling: false, preload: path.join(root, 'desktop/preload.js') } });
+  window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
+  const { ipcMain } = require('electron');
+  ipcMain.handle('yab-backend:get', () => ({ revision: 0, generation: 0, recovering: false, logs: [] }));
+  ipcMain.handle('yab-update:get', () => ({ enabled: false, phase: 'idle' }));
+  const keys = new Map();
+  const control = require('../hotkeys.cjs').attachHotkeys({
+    ipcMain, filename: path.join(scratch, 'hotkeys.json'), getWindow: () => window, pageUrl: () => url,
+    registry: {
+      register(key, fn) { if (keys.has(key)) return false; keys.set(key, fn); return true; },
+      unregister(key) { keys.delete(key); }
+    },
+    ready: () => true, failed: () => errors.push('shortcut failed'),
+    request: async body => {
+      const res = await fetch(url + '/api/desktop-shortcuts', { method: 'POST',
+        headers: { 'X-Yab-Desktop-Token': 'fixture-only' }, body: JSON.stringify(body) });
+      assert.equal(res.status, 200);
+      return res.json();
+    }
+  });
+  await window.loadURL(url + '/#/account/settings');
+  const shortcutReady = 'document.querySelector(".shortcut-settings input")?.matches(":enabled")';
+  const bind = async key => {
+    await waitFor(shortcutReady);
+    await input('.shortcut-settings input', key);
+    await run('document.querySelector(".shortcut-settings .primary").click()');
+    await waitFor(shortcutReady);
+  };
+  await waitFor(shortcutReady);
+  assert.equal(keys.size, 0);
+  await bind('F7');
+  await waitFor('document.querySelector(".shortcut-settings").innerText.includes("格式不正确")');
+  await bind('ctrl+f7');
+  assert.ok(keys.has('Ctrl+F7'));
+  await run('location.hash = "#/default_config/settings"');
+  await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
+  await bind('Ctrl+F7');
+  await waitFor('document.querySelector(".shortcut-settings").innerText.includes("已被占用")');
+  await bind('Alt+F6');
+  await bind('Alt+F9');
+  assert.deepEqual([...keys.keys()], ['Ctrl+F7', 'Alt+F9']);
+  await run('document.querySelector(".shortcut-settings button:not(.primary)").click()');
+  await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
+  assert.deepEqual([...keys.keys()], ['Ctrl+F7']);
+  window.destroy();
+  const state = async () => (await fetch(url + '/fixture-state')).json();
+  await keys.get('Ctrl+F7')();
+  const started = await state();
+  assert.equal(started.running, true);
+  await sleep(1350);
+  await keys.get('Ctrl+F7')();
+  for (let n = 0; n < 100 && (await state()).running; n++) await sleep(20);
+  const stopped = await state();
+  assert.equal(stopped.exit_code, 130);
+  assert.equal(stopped.run_id, started.run_id);
+  control.close();
+  assert.equal(keys.size, 0);
   assert.deepEqual(errors, []);
-  await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ measurements, mockDeliveries: 2 }, null, 2));
+  await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify({ measurements, mockDeliveries: 2,
+    upstream, filteredExport: true, browserFallback: true, mockHotkey: true, exitCode: stopped.exit_code }, null, 2));
   console.log('PUSH_SETTINGS_OK ' + JSON.stringify(measurements));
 }
 

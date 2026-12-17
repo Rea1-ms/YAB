@@ -117,6 +117,14 @@ const windowMode = new WindowMemoryMode({
 });
 attachWindowSettings(ipcMain, { mode: windowMode, filename: windowModeFile,
   getWindow: () => mainWindow, pageUrl: () => mainPageUrl() });
+const hotkeys = SMOKE_MODE ? null : require('./hotkeys.cjs').attachHotkeys({
+  ipcMain, registry: require('electron').globalShortcut, filename: path.join(dataPath, 'hotkeys.json'),
+  getWindow: () => mainWindow, pageUrl: mainPageUrl,
+  ready: () => backend?.healthy && !backendExit && !quitting && !desktopUpdateBusy
+    && ['127.0.0.1', '::1', 'localhost'].includes(connectHost),
+  request: body => desktopRequest('/api/desktop-shortcuts', body),
+  failed: () => diagnostic(2, '全局快捷键请求失败'),
+});
 const backendRecovery = new BackendRecovery({
   isQuitting: () => quitting || desktopUpdateBusy,
   log,
@@ -351,6 +359,7 @@ async function launchBackend(root, port, options = {}) {
     }
     if (await healthCheck(port, Boolean(packagedRuntime) || options.recovery)) {
       backend.healthy = true;
+      hotkeys?.poll();
       log(`后端就绪: ${mainPageUrl()}`);
       return;
     }
@@ -461,10 +470,14 @@ function killBackendTree(strict = false) {
 }
 
 function updateBackendRequest(action) {
+  return desktopRequest('/api/desktop-update', { action });
+}
+
+function desktopRequest(endpoint, payload) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json', 'X-Yab-Desktop-Token': desktopUpdateToken };
     if (process.env.BAAS_WEBUI_TOKEN) headers.Authorization = `Bearer ${process.env.BAAS_WEBUI_TOKEN}`;
-    const request = http.request({ host: connectHost, port: serverPort, path: '/api/desktop-update',
+    const request = http.request({ host: connectHost, port: serverPort, path: endpoint,
       method: 'POST', headers, timeout: 5000 }, response => {
       let body = '';
       response.setEncoding('utf8');
@@ -480,7 +493,7 @@ function updateBackendRequest(action) {
     });
     request.on('error', reject);
     request.on('timeout', () => request.destroy(new Error('更新准备请求超时')));
-    request.end(JSON.stringify({ action }));
+    request.end(JSON.stringify(payload));
   });
 }
 
@@ -554,6 +567,7 @@ async function fatalExit(title, message, code = 1) {
       console.error(`弹窗失败: ${redact(err.message, desktopUpdateToken)}\n${message}`);
     }
   }
+  hotkeys?.close();
   await killBackendTree();
   if (tray) {
     tray.destroy();
@@ -752,7 +766,9 @@ async function runSmoke() {
 
 // ------------------------------ 生命周期 ------------------------------
 
+app.on('will-quit', () => hotkeys?.close());
 app.on('before-quit', (event) => {
+  hotkeys?.close();
   if (quitting) return;
   desktopUpdater?.stopAutoChecks();
   if (desktopUpdater?.snapshot().phase === 'installing' && updateBackendStopped) {

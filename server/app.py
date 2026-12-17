@@ -187,6 +187,27 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
 
     desktop_token = os.environ.get('YAB_DESKTOP_UPDATE_TOKEN', '')
 
+    async def desktop_shortcuts(request):
+        supplied = request.headers.get('x-yab-desktop-token', '')
+        if not desktop_token or not hmac.compare_digest(supplied.encode(), desktop_token.encode()):
+            return JSONResponse({}, status_code=403)
+        try:
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > 4096:
+                    return JSONResponse({}, status_code=413)
+            params = json.loads(body)
+            if params == {'action': 'list'}:
+                return JSONResponse(await asyncio.to_thread(service.shortcut_profiles))
+            if (isinstance(params, dict) and set(params) == {'action', 'dir', 'id'}
+                    and params['action'] == 'toggle'):
+                await asyncio.to_thread(service.toggle_shortcut, params.get('dir'), params.get('id'))
+                return JSONResponse({})
+        except (ValueError, RuntimeError, OSError, RecursionError):
+            return JSONResponse({}, status_code=409)
+        return JSONResponse({}, status_code=400)
+
     async def desktop_update(request):
         supplied = request.headers.get('x-yab-desktop-token', '')
         if not desktop_token or not hmac.compare_digest(supplied.encode(), desktop_token.encode()):
@@ -209,6 +230,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         WebSocketRoute('/api/ws', ws_server.endpoint),
         Route('/api/diagnostics', diagnostics),
         Route('/api/health', health),
+        Route('/api/desktop-shortcuts', desktop_shortcuts, methods=['POST']),
         Route('/api/desktop-update', desktop_update, methods=['POST']),
     ]
 

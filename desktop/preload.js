@@ -10,6 +10,7 @@ const desktopInfo = {
   isDesktop: true,
   platform: process.platform,
   ...(process.isMainFrame && /^https?:$/.test(location.protocol) ? {
+    shortcut: (dir, key, id) => ipcRenderer.invoke('yab:shortcut', dir, key, id),
     getCloseAction: () => ipcRenderer.invoke('yab-desktop:close-action:get'),
     setCloseAction: action => ipcRenderer.invoke('yab-desktop:close-action:set', action),
     getBackendState: () => ipcRenderer.invoke('yab-backend:get'),

@@ -14,6 +14,7 @@
   import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
   import WebServerSettings, { webSettingsEntry } from '../components/WebServerSettings.svelte';
   import DesktopSettings, { desktopSettingsEntry } from '../components/DesktopSettings.svelte';
+  import ShortcutSettings from '../components/ShortcutSettings.svelte';
   import PushSettings, { pushSettingsEntry } from '../components/PushSettings.svelte';
   import type { Meta } from '../types';
 
@@ -260,6 +261,9 @@
       <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
         {#if section.id === 'profile-settings'}
           {@render deviceCards()}
+          {#key dir}
+            <ShortcutSettings {dir} />
+          {/key}
         {:else if section.id === 'push-settings'}
           <PushSettings
             {dir}

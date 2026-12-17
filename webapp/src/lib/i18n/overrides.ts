@@ -5,6 +5,14 @@
 export default {
   en_US: {
     系统日志: 'System logs',
+    全局启停快捷键: 'Global scheduler shortcut',
+    '仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。':
+      'Only toggles this profile’s scheduler. Use Ctrl or Alt with a letter, digit or F1–F12. Shift is optional.',
+    解除绑定: 'Unbind',
+    '快捷键已被占用，请换一个组合。': 'Shortcut in use. Choose another combination.',
+    快捷键格式不正确: 'Invalid shortcut',
+    '无法确认快捷键状态，请刷新。': 'Shortcut status unknown. Refresh to retry.',
+    已保存的快捷键: 'Saved shortcut',
     搜索日志: 'Search logs',
     全部等级: 'All levels',
     普通信息: 'Info',
@@ -455,6 +463,14 @@ export default {
   },
   ja_JP: {
     系统日志: 'システムログ',
+    全局启停快捷键: 'スケジュール開始・停止のショートカット',
+    '仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。':
+      'この設定のスケジュールのみ開始・停止します。Ctrl または Alt と英数字か F1～F12 を組み合わせます。Shift も追加できます。',
+    解除绑定: '割り当て解除',
+    '快捷键已被占用，请换一个组合。': '使用中です。別の組み合わせを選択してください。',
+    快捷键格式不正确: '無効なショートカットです',
+    '无法确认快捷键状态，请刷新。': '状態を確認できません。再読み込みしてください。',
+    已保存的快捷键: '保存済みのショートカット',
     搜索日志: 'ログ検索',
     全部等级: '全レベル',
     普通信息: '情報',
@@ -911,6 +927,14 @@ export default {
   },
   ko_KR: {
     系统日志: '시스템 로그',
+    全局启停快捷键: '스케줄러 전역 단축키',
+    '仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。':
+      '이 설정의 스케줄러만 시작하거나 중지합니다. Ctrl 또는 Alt와 영문자, 숫자 또는 F1~F12를 조합하세요. Shift도 추가할 수 있습니다.',
+    解除绑定: '해제',
+    '快捷键已被占用，请换一个组合。': '이미 사용 중입니다. 다른 조합을 선택하세요.',
+    快捷键格式不正确: '잘못된 단축키입니다',
+    '无法确认快捷键状态，请刷新。': '상태를 확인할 수 없습니다. 새로 고침하세요.',
+    已保存的快捷键: '저장된 단축키',
     搜索日志: '로그 검색',
     全部等级: '모든 수준',
     普通信息: '정보',
