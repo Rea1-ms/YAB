@@ -1,5 +1,7 @@
 import { get, writable, type Writable } from 'svelte/store';
 import { ws } from './ws';
+import { tNow } from './i18n';
+import { toast } from './toast';
 import { api } from './api';
 import { desktopBackend } from './backend';
 import type {
@@ -67,11 +69,10 @@ desktopBackend.subscribe((backend) => {
 function mergeLogs(previous: LogEntry[], incoming: LogEntry[]): LogEntry[] {
   const seen = new Set<string>();
   return [...previous, ...incoming]
-    .sort((a, b) => a.t - b.t)
-    .filter((entry) => {
-      const key = JSON.stringify([entry.t, entry.l, entry.m]);
-      if (seen.has(key)) return false;
-      seen.add(key);
+    .filter(({ id }) => {
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
       return true;
     })
     .slice(-LOG_MAX);
@@ -91,7 +92,7 @@ function subDir(dir: string, s: DirStores): void {
         } else if (msg.o === 'add') {
           s.log.update((cur) => {
             const add = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [msg.v as LogEntry];
-            return [...cur, ...add].slice(-LOG_MAX);
+            return mergeLogs(cur, add);
           });
         }
       }),
@@ -107,7 +108,15 @@ function subDir(dir: string, s: DirStores): void {
     }
   };
   bind('State', s.state);
-  bind('ConfigArg', s.args);
+  const configKey = `ConfigArg:${dir}`;
+  if (!trackedUnsubs.has(configKey)) {
+    trackedUnsubs.set(
+      configKey,
+      ws.subscribe(configKey, (msg) => {
+        if (msg.o === 'full' && isPlainObject(msg.v)) editor(dir).receive(msg.v);
+      }),
+    );
+  }
   bind('EventConfig', s.events);
   bind('Panels', s.panels);
 }
@@ -146,24 +155,214 @@ export function setActiveDir(dir: string | null): void {
   }
 }
 
-/** 写入单个配置项：本地乐观更新 + set RPC（失败回滚，服务端随后推送 full） */
-export async function setConfigValue(dir: string, key: string, value: unknown): Promise<boolean> {
-  // 控件卸载时可能完成自动保存，写入无需重新订阅旧配置。
-  const s = dirStores.get(dir) ?? getDirStores(dir);
-  const prev = get(s.args);
-  s.args.set({ ...(prev ?? {}), [key]: value });
-  const r = await api.config.set(dir, key, value);
-  if (r === undefined) {
-    s.args.set(prev ?? {});
-    return false;
+type Change = {
+  method: string;
+  values: ConfigArgs;
+  inputs: [string, number][];
+  written?: ConfigArgs;
+};
+type RenameSession = { revision: unknown; prior?: Change };
+type Conflict = { latest: ConfigArgs; mine: ConfigArgs; changed: ConfigArgs };
+const editors = new Map<string, ProfileEditor>();
+
+// Each profile has a serialized queue. Only a successful reply advances a dirty base.
+class ProfileEditor {
+  readonly conflict = writable<Conflict | null>(null);
+  readonly generation = writable(0);
+  private base?: ConfigArgs;
+  private latest?: ConfigArgs;
+  private changes: Change[] = [];
+  private writing?: Change;
+  private drafts = new Map<string, number>();
+  private discarding = false;
+  private input = 0;
+  private queue = Promise.resolve(true);
+  private ignored = new Set<string>();
+
+  constructor(
+    private dir: string,
+    private args: DirStores['args'],
+  ) {}
+
+  mark(key = '') {
+    this.drafts.set(key, ++this.input);
   }
-  return true;
+
+  trackText(key: string, value: string) {
+    const input = this.drafts.get(key);
+    return async () => {
+      // Another editor may be displaying an optimistic value for the same key.
+      const pending = () =>
+        (this.writing && key in this.writing.values) ||
+        this.changes.some((change) => key in change.values);
+      if (pending()) await this.queue;
+      if (
+        input === undefined ||
+        this.drafts.get(key) !== input ||
+        this.base?.[key] !== value ||
+        pending()
+      )
+        return false;
+      this.drafts.delete(key);
+      if (!this.writing && this.latest && !this.drafts.size && !this.changes.length) {
+        this.base = this.latest;
+        this.latest = undefined;
+        this.publish();
+      }
+      return true;
+    };
+  }
+
+  receive(snapshot: ConfigArgs) {
+    if (this.ignored.has(String(snapshot._revision))) return;
+    if (this.base && (this.writing || this.drafts.size || this.changes.length)) {
+      if (snapshot._revision !== this.base._revision) this.latest = snapshot;
+      if (!this.writing) this.publish();
+      return;
+    }
+    this.base = snapshot;
+    this.publish();
+  }
+
+  private publish() {
+    if (!this.base) return;
+    const mine: ConfigArgs = Object.assign({}, ...this.changes.map((c) => c.values));
+    const data = { ...this.base };
+    delete data._revision;
+    this.args.set({ ...data, ...mine });
+    const changed = Object.fromEntries(
+      Object.entries(this.latest ?? {}).filter(
+        ([key, value]) =>
+          key !== '_revision' && JSON.stringify(data[key]) !== JSON.stringify(value),
+      ),
+    );
+    this.conflict.set(this.latest && !this.writing ? { latest: this.latest, mine, changed } : null);
+  }
+
+  // The dialog owns this snapshot. Opening or cancelling it never marks the page dirty.
+  beginRename(displayedName: string) {
+    // ConfigScan can arrive before the corresponding profile push or reply.
+    // Pin the visible snapshot, or follow just that one in-flight write if it succeeds.
+    const snapshot = this.latest ?? this.base;
+    const prior =
+      !this.latest && this.writing?.values.name === displayedName ? this.writing : undefined;
+    const session: RenameSession = { revision: snapshot?._revision, prior };
+    return {
+      name: prior ? displayedName : String(snapshot?.name ?? displayedName),
+      save: (name: string) => this.save('set', { name }, session),
+    };
+  }
+
+  save(method: string, values: ConfigArgs, rename?: RenameSession): Promise<boolean> {
+    if (this.discarding) return Promise.resolve(false);
+    if (
+      typeof this.base?._revision !== 'string' ||
+      (rename && typeof rename.revision !== 'string')
+    ) {
+      toast('error', tNow()('未取得配置版本，请重新加载后保存'));
+      return Promise.resolve(false);
+    }
+    // Only the form request for this edit may clear it. A separate dialog can write the same key.
+    const inputs = rename ? [] : [...this.drafts].filter(([key]) => !key || key in values);
+    const change = { method, values, inputs };
+    // A corrected draft supersedes the failed or queued edit to the same fields.
+    this.changes = this.changes.filter((c) => !Object.keys(c.values).every((k) => k in values));
+    this.changes.push(change);
+    this.publish();
+    return (this.queue = this.queue.then(() => this.send(change, rename)));
+  }
+
+  private async send(change: Change, rename?: RenameSession): Promise<boolean> {
+    if (rename?.prior) {
+      rename.revision = rename.prior.written?._revision ?? rename.revision;
+      rename.prior = undefined;
+    }
+    const revision = rename ? rename.revision : this.base?._revision;
+    if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
+    const { method, values } = change;
+    const key = Object.keys(values)[0];
+    const params = method === 'set_fields' ? { values } : { key, value: values[key] };
+    this.writing = change;
+    const result = await api.config.write(this.dir, method, params, revision);
+    this.writing = undefined;
+    if (result?.type === 'ack') {
+      const written = result.snapshot;
+      change.written = written;
+      // A later edit in the same dialog may build only on its own successful write.
+      if (rename) rename.revision = written._revision;
+      if (revision !== written._revision) {
+        this.ignored.add(revision);
+        if (this.ignored.size > 128) this.ignored.delete(this.ignored.values().next().value!);
+      }
+      if (this.latest?.['_revision'] === written._revision) this.latest = undefined;
+      this.base = written;
+      this.changes = this.changes.filter((c) => c !== change);
+      for (const [key, version] of change.inputs) {
+        if (this.drafts.get(key) === version) this.drafts.delete(key);
+      }
+      if (!this.drafts.size && !this.changes.length && this.latest) {
+        this.base = this.latest;
+        this.latest = undefined;
+      }
+    } else if (result?.type === 'conflict') {
+      this.latest ??= result.snapshot;
+    } else if (!this.latest) {
+      // Validation and transport errors are not saved values. Editors keep their own drafts.
+      this.changes = this.changes.filter((c) => c !== change);
+    }
+    this.publish();
+    return result?.type === 'ack';
+  }
+
+  resolve(keep: boolean) {
+    if (!this.latest || this.writing) return;
+    this.base = this.latest;
+    this.latest = undefined;
+    if (!keep) {
+      this.changes = [];
+      this.drafts.clear();
+      // Unmount flushes pending debounced controls. Discard also covers that flush.
+      this.discarding = true;
+      this.generation.update((n) => n + 1);
+      setTimeout(() => {
+        this.discarding = false;
+      }, 0);
+    }
+    this.publish();
+    if (keep) {
+      const input = this.input;
+      const pending = [...this.changes];
+      this.queue = this.queue.then(async () => {
+        for (const change of pending) if (!(await this.send(change))) return false;
+        if (this.input === input && !this.drafts.size && !this.latest && !this.changes.length) {
+          this.generation.update((n) => n + 1);
+        }
+        return true;
+      });
+    }
+  }
 }
 
-/** 保存扫荡设置：走 set_sweep RPC，由服务端校验并同步 unfinished 键（失败 toast） */
-export async function setSweep(dir: string, key: string, value: string): Promise<boolean> {
-  const r = await api.config.setSweep(dir, key, value);
-  return r !== undefined;
+export function editor(dir: string) {
+  let value = editors.get(dir);
+  if (!value) {
+    const stores = dirStores.get(dir) ?? getDirStores(dir);
+    value = new ProfileEditor(dir, stores.args);
+    editors.set(dir, value);
+  }
+  return value;
+}
+
+export function setConfigValue(dir: string, key: string, value: unknown) {
+  return editor(dir).save('set', { [key]: value });
+}
+
+export function setConfigFields(dir: string, values: ConfigArgs) {
+  return editor(dir).save('set_fields', values);
+}
+
+export function setSweep(dir: string, key: string, value: string) {
+  return editor(dir).save('set_sweep', { [key]: value });
 }
 
 /** 切换单个事件启用状态：乐观更新 + set_event RPC（失败回滚） */

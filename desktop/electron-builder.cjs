@@ -105,10 +105,10 @@ module.exports = {
     fs.copyFileSync(path.join(__dirname, 'assets/YabInstallUI.dll'), path.join(release, 'assets/YabInstallUI.dll'));
     fs.writeFileSync(path.join(release, 'installer-generated.nsh'), lines.join('\r\n'));
   },
-  files: ['main.js', 'preload.js', 'runtime.cjs', 'runtime-settings.cjs', 'runtime-window.cjs',
+  files: ['main.js', 'preload.js', 'runtime.cjs', 'diagnostics.cjs', 'runtime-settings.cjs', 'runtime-window.cjs',
     'runtime-preload.cjs', 'runtime-settings.html', 'runtime-settings-page.js', 'webui.cjs',
     'startup.cjs', 'startup.html', 'startup.css', 'startup-page.js', 'backend-recovery.cjs',
-    'window-mode.cjs', 'message-window.cjs', 'message-preload.cjs', 'message.html', 'message-page.js',
+    'window-mode.cjs', 'hotkeys.cjs', 'message-window.cjs', 'message-preload.cjs', 'message.html', 'message-page.js',
     'updater.cjs', 'update-config.cjs', 'assets/**', 'package.json'],
   extraResources: [{ from: backend, to: 'backend' },
     ...(application ? [{ from: application, to: 'backend/app' }] : [])],

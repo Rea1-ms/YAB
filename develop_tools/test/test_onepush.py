@@ -245,7 +245,8 @@ class MigrationAndProtocolTests(unittest.TestCase):
             await hub.subscribe(websocket, 'ConfigArg:account')
             value = [channel(token='offline-token', userid='-1')]
             await hub.handle(websocket, {'t': 'ConfigArg:account', 'o': 'rpc', 'f': 'set',
-                                        'v': {'key': 'push_onepush', 'value': value}, 'i': 1})
+                                        'v': {'key': 'push_onepush', 'value': value,
+                                              'revision': service.provide_config_arg('account')['_revision']}, 'i': 1})
             await asyncio.sleep(0)
             await asyncio.sleep(0)
             self.assertEqual(ConfigSet('account').config.push_onepush, value)

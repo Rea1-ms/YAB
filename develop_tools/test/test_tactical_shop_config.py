@@ -166,7 +166,8 @@ class TacticalShopConfigTests(unittest.TestCase):
         self.write_config('官服')
         hub = Mock()
         service = BaasService(hub)
-        service.config_set('account', {'key': 'server', 'value': '国际服'})
+        service.config_set('account', {'key': 'server', 'value': '国际服',
+                                       'revision': service.provide_config_arg('account')['_revision']})
         self.assertEqual([call.args[0] for call in hub.push_full.call_args_list],
                          ['ConfigArg:account', 'Panels:account'])
         self.assertEqual(service.provide_config_arg('account')['TacticalChallengeShopList'], [1, 1] + [0] * 15)
@@ -200,8 +201,10 @@ class TacticalShopConfigTests(unittest.TestCase):
                         message = json.loads(await asyncio.wait_for(ws.recv(), 5))
                         if message.get('t') in ('ConfigArg:account', 'Panels:account'):
                             subscribed.add(message['t'])
+                            if message['t'] == 'ConfigArg:account':
+                                revision = message['v']['_revision']
                     await ws.send(json.dumps({'t': 'ConfigArg:account', 'o': 'rpc', 'f': 'set',
-                                              'v': {'key': 'server', 'value': '国际服'}, 'i': 1}))
+                                              'v': {'key': 'server', 'value': '国际服', 'revision': revision}, 'i': 1}))
                     updates = {}
                     while len(updates) < 3:
                         message = json.loads(await asyncio.wait_for(ws.recv(), 5))

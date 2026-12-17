@@ -10,6 +10,11 @@ export interface BackendState {
 
 export interface DesktopBridge {
   isDesktop: boolean;
+  shortcut?: (
+    dir: string,
+    key?: string,
+    identity?: string,
+  ) => Promise<{ id?: string; key?: string; error: string }>;
   getCloseAction?: () => Promise<CloseAction>;
   setCloseAction?: (action: CloseAction) => Promise<CloseAction>;
   getBackendState?: () => Promise<BackendState>;

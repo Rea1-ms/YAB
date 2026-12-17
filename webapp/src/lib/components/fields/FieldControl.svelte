@@ -1,6 +1,6 @@
 <script lang="ts">
   /** 面板字段渲染分发器：按 field.type 选择对应控件并处理保存 */
-  import { setConfigValue, setSweep } from '../../stores';
+  import { setConfigFields, setSweep } from '../../stores';
   import { t } from '../../i18n';
   import type { ConfigArgs, OptionItem, PanelField, ShopRow } from '../../types';
   import Switch from '../Switch.svelte';
@@ -46,8 +46,10 @@
   /** lesson_editor：同时保存 lesson_times 与 lesson_each_region_object_priority */
   async function saveLesson(times: number[], priorities: string[][]): Promise<void> {
     if (!field.key) return;
-    await setConfigValue(dir, field.key, times);
-    await setConfigValue(dir, 'lesson_each_region_object_priority', priorities);
+    await setConfigFields(dir, {
+      [field.key]: times,
+      lesson_each_region_object_priority: priorities,
+    });
   }
 
   /** sweep_editor：保存走 set_sweep RPC */

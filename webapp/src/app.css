@@ -168,6 +168,13 @@ select.input:disabled {
     position-area: block-end span-inline-end;
   }
   @media (max-width: 620px) {
+    /* Use the centered fallback immediately, including the opening frame. */
+    .popover-surface.date-time-panel[data-placement='start'] {
+      position-area: none;
+      position-try-fallbacks: none;
+      inset: 0;
+      margin: auto;
+    }
     .popover-surface[data-placement='above'] {
       position-area: block-end span-inline-start;
     }

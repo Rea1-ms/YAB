@@ -49,13 +49,15 @@ class Logger:
         """
         # Init logger signal, logs and logger,
         # logger signal is used to output log to logger box or other output
+        from core.redact import Redactor
+        self._redact = Redactor()
         self.logs = ""
         self.logger_signal = logger_signal
         if not self.logger_signal:
             # if the logger signal is not configured, we use rich traceback then
             # to better display error messages in console
             from rich.traceback import install
-            install(show_locals=True)
+            install(show_locals=False)
         self.logger = logging.getLogger("BAAS_Logger")
         formatter = logging.Formatter("%(levelname)8s |%(asctime)20s | %(message)s ")
         handler1 = logging.StreamHandler(stream=sys.stdout)
@@ -74,6 +76,7 @@ class Logger:
         if level < 1 or level > 4:
             raise ValueError("Invalid log level")
 
+        message = self._redact(message)
         if raw_print:
             self.logs += message
             if self.logger_signal:

@@ -485,6 +485,7 @@ class Baas_thread:
                     if self.flag_run:
                         retry_at = self.defer_for_maintenance()
         except Exception:
+            self.exit_baas(1)
             self.logger.error(traceback.format_exc())
 
     def defer_for_maintenance(self):
@@ -493,6 +494,16 @@ class Baas_thread:
         self.task_finish_to_main_page = False
         self._game_closed = self.close_game()
         return retry_at
+
+    def _solve_scheduled(self, task):
+        if self.solve(task):
+            return self.flag_run
+        # Exceptions already reported by solve and user stops both clear flag_run.
+        if self.flag_run:
+            self.exit_baas(1)
+            self.logger.error(f"Scheduled task failed: {task}")
+            self.signal_stop()
+        return False
 
     def _run_schedule(self, retry_at):
         while self.flag_run:
@@ -504,11 +515,11 @@ class Baas_thread:
                 self.task_finish_to_main_page = True
                 self.daily_config_refresh()
                 if time.time() - self.last_refresh_u2_time > 10800:
-                    self.solve('refresh_uiautomator2')
+                    if not self._solve_scheduled('refresh_uiautomator2'):
+                        return
                 if self._game_closed:
                     self.logger.info("Game was closed during wait, relaunch it for the due task")
-                    if not self.solve('restart'):
-                        self.signal_stop()
+                    if not self._solve_scheduled('restart'):
                         return
                     self._game_closed = False
                 self.genScheduleLog(nextTask)
@@ -529,8 +540,7 @@ class Baas_thread:
                     if task_type == 'current_task':
                         flg = True
                         self.next_time = 0
-                    if not self.solve(task):
-                        self.signal_stop()
+                    if not self._solve_scheduled(task):
                         return
                     if flg:
                         currentTaskNextTime = self.next_time
@@ -615,6 +625,13 @@ class Baas_thread:
                     self.push_and_log_error_msg("Script Error Occurred", traceback.format_exc())
                     return False
                 return True  # Human take over
+        # A successful recovery on the last attempt does not complete the failed task.
+        if not self.flag_run:
+            return True
+        self.exit_baas(1)
+        self.logger.error(f"Task retries exhausted: {activity}")
+        self.signal_stop()
+        return False
 
     def deal_with_package_incorrect(self, curr_pkg):
         """
@@ -673,6 +690,8 @@ class Baas_thread:
         return False
 
     def push_and_log_error_msg(self, title, message):
+        # Record the failure before notification and LogTraceback can trigger cleanup.
+        self.exit_baas(1)
         push(self.logger, self.config, title)
         LogTraceback(title, message, self)
 
@@ -1045,11 +1064,8 @@ class Baas_thread:
             return
         elif action == '退出 Baas':  # Exit Baas
             self.exit_baas()
-        elif action == '退出 模拟器':  # Exit Emulator
-            self.exit_emulator()
-        elif action == '退出 Baas 和 模拟器':  # Exit Baas and Emulator
-            self.exit_emulator()
-            self.exit_baas()
+        elif action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+            self.exit_baas(0 if self.exit_emulator() else 1)
         elif action == '关闭游戏':  # Close Game during wait, keep the scheduler alive
             # close the game once to save resources; the scheduler keeps
             # waiting and relaunches the game right before the next due task
@@ -1077,9 +1093,9 @@ class Baas_thread:
                 return False
         return True
 
-    def exit_baas(self):
-        if self.exit_signal is not None:
-            self.exit_signal.emit(0)
+    def exit_baas(self, code=0):
+        if getattr(self, 'exit_signal', None) is not None:
+            self.exit_signal.emit(code)
 
     def close_game(self):
         self.logger.info("-- YAB Close Game --")
