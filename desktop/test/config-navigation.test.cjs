@@ -660,18 +660,18 @@ async function checkNavigation() {
     await until(`document.querySelector('${datePanel}')?.getBoundingClientRect().width > 0`);
     const calendarFrame = `(() => {
       const rect = document.querySelector('${datePanel}').getBoundingClientRect();
-      return { width: innerWidth, height: innerHeight, rect: rect.toJSON(),
+      const style = getComputedStyle(document.querySelector('${datePanel}'));
+      return { width: innerWidth, height: innerHeight, rect: rect.toJSON(), area: style.positionArea,
         fits: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth };
     })()`;
     const firstFrame = await run(calendarFrame);
-    if (!firstFrame.fits) {
-      const frames = [firstFrame];
-      for (let i = 0; i < 6; i++) {
-        frames.push(await run(`new Promise(resolve => requestAnimationFrame(() => resolve(${calendarFrame})))`));
-      }
-      console.error('CALENDAR_FRAMES', JSON.stringify(frames));
+    const frames = [firstFrame];
+    for (let i = 0; i < 6; i++) {
+      frames.push(await run(`new Promise(resolve => requestAnimationFrame(() => resolve(${calendarFrame})))`));
     }
+    console.log('CALENDAR_FRAMES', JSON.stringify(frames));
     assert.equal(firstFrame.fits, true, 'the calendar stays within a narrow viewport');
+    assert.ok(frames.every(frame => frame.fits), 'the calendar remains inside after opening');
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     await click('.nav a[href="#/account/settings"]');
@@ -945,6 +945,7 @@ async function checkNavigation() {
   } finally {
     backend?.kill();
     window?.destroy();
+    console.log('NAV_CLOSED');
   }
 }
 
@@ -966,6 +967,8 @@ if (process.versions.electron) {
       child.once('error', error => { clearTimeout(watchdog); reject(error); });
       child.once('exit', code => { clearTimeout(watchdog); resolve({ code, logs }); });
     });
+    console.log('NAV_EXIT', result.code, 'closed', result.logs.includes('NAV_CLOSED'),
+      result.logs.match(/CALENDAR_FRAMES .*/)?.[0]);
     assert.equal(result.code, 0, result.logs);
     assert.match(result.logs, /CONFIG_NAVIGATION_OK/);
   });
