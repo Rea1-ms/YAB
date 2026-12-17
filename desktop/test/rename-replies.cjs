@@ -20,6 +20,7 @@ function holdNextName() {
         if (frame.i !== request.i) return receive.call(socket, event);
         socket.onmessage = receive;
         entry.status = frame.e ? 'error' : frame.r.type;
+        entry.revision = frame.r?.snapshot?._revision;
         entry.release = () => {
           delete entry.release;
           receive.call(socket, event);
@@ -30,7 +31,7 @@ function holdNextName() {
   };
 }
 
-async function checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress }) {
+async function checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite }) {
   const dialog = 'dialog[open]';
   const previousSecond = (await read('second')).name;
   async function route(dir) {
@@ -158,6 +159,94 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
   await until('!document.querySelector("dialog[open]")');
   await checkFiles('edited while saving', 'second only');
   console.log('RENAME_REPLIES_OK');
+
+  const nameInput = "document.querySelector('dialog[open] input')";
+  const submitButton = 'dialog[open] button[type=submit]';
+  async function reopened(first, next, queued, external = false) {
+    const other = (await read('second')).name;
+    const before = (await read('account')).name;
+    const failed = first === 'reject rename';
+    const visible = failed ? before : first;
+    await rename(first);
+    const release = await submit('account', first, failed ? 'error' : 'ack');
+    const written = await run(`window.nameReplies[${JSON.stringify(first)}].revision`);
+    if (!failed) assert.equal(typeof written, 'string');
+    await route('second');
+    await route('account');
+    await until(`document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${visible}（account）'`);
+    await rename();
+    await checkDialog(visible, false);
+    await typeName(nameInput, next);
+    if (external) {
+      await changeAddress('192.0.2.84');
+      await checkFiles(visible, other);
+    }
+    if (queued) {
+      await click(submitButton);
+      await checkDialog(next, true);
+    }
+    await release();
+    if (!queued) {
+      await checkDialog(next, false);
+      await click(submitButton);
+    }
+    const reply = await localWrite('set', p => p.value === next);
+    const matches = failed || reply.params.revision === written;
+    console.log('REOPEN', first, visible, next, queued, reply.result.type, 'matching revision', matches);
+    assert.equal(matches, true);
+    assert.equal(reply.result.type, external ? 'conflict' : 'ack');
+    await until('!document.querySelector("dialog[open]")');
+    if (external) {
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      await click('aside[role=alert] summary');
+      const warning = await run('document.querySelector("aside[role=alert]").innerText');
+      assert.ok(warning.includes(next) && warning.includes(visible));
+      assert.equal(reply.result.snapshot.adbIP, '192.0.2.84');
+      await checkFiles(visible, other);
+      assert.equal((await read('account')).adbIP, '192.0.2.84');
+      await click('aside[role=alert] button:not(.primary)');
+      await until('document.querySelector("#adbIP").value === "192.0.2.84"');
+    } else {
+      await checkFiles(next, other);
+      await until(`document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${next}（account）'`);
+      assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
+    }
+  }
+
+  await reopened('earlier', 'later', false);
+  await reopened('early queued', 'later queued', true);
+  await reopened('later queued', 'after same name', true);
+  await reopened('reject rename', 'after rejection', false);
+  await reopened('before peer', 'stale later', false, true);
+
+  // The newer directory can finish first, even when either write fails.
+  for (const [first, second] of [['one', 'two'], ['reject rename', 'two again'], ['one again', 'reject rename']]) {
+    const oldName = (await read('account')).name;
+    await route('account');
+    await rename(first);
+    const old = await submit('account', first, first === 'reject rename' ? 'error' : 'ack');
+    await route('second');
+    await rename(second);
+    const recent = await submit('second', second, second === 'reject rename' ? 'error' : 'ack');
+    await recent();
+    if (second === 'reject rename') {
+      await checkDialog(second, false);
+      await typeName(nameInput, 'corrected');
+    } else {
+      await until('!document.querySelector("dialog[open]")');
+      await rename('corrected');
+    }
+    await old();
+    await checkDialog('corrected', false);
+    if (second === 'reject rename') {
+      const finish = await submit('second', 'corrected');
+      await finish();
+      await until('!document.querySelector("dialog[open]")');
+    } else await cancelRename(false);
+    await checkFiles(first === 'reject rename' ? oldName : first, second === 'reject rename' ? 'corrected' : second);
+  }
+  await route('account');
+  console.log('REOPEN_REVISIONS_OK');
 }
 
 module.exports = { checkRenameReplies };

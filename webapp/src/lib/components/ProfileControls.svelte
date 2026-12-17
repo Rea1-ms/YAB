@@ -53,8 +53,9 @@
       showAdd = true;
     } else if (action === 'rename') {
       renameDir = dir;
-      saveName = editor(dir).beginRename();
-      renameValue = currentName;
+      const session = editor(dir).beginRename(currentName);
+      saveName = session.save;
+      renameValue = session.name;
       showRename = true;
     } else {
       showDelete = true;

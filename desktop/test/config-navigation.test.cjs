@@ -932,7 +932,7 @@ async function checkNavigation() {
       await until('document.querySelector("#adbIP")?.value === "192.0.2.69"');
       console.log('RENAME_SOURCES_OK');
       const { checkRenameReplies } = require('./rename-replies.cjs');
-      await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress });
+      await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite });
     } finally {
       peer.destroy();
     }

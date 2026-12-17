@@ -156,7 +156,13 @@ export function setActiveDir(dir: string | null): void {
   }
 }
 
-type Change = { method: string; values: ConfigArgs; inputs: [string, number][] };
+type Change = {
+  method: string;
+  values: ConfigArgs;
+  inputs: [string, number][];
+  written?: ConfigArgs;
+};
+type RenameSession = { revision: unknown; prior?: Change };
 type Conflict = { latest: ConfigArgs; mine: ConfigArgs; changed: ConfigArgs };
 const editors = new Map<string, ProfileEditor>();
 
@@ -167,7 +173,7 @@ class ProfileEditor {
   private base?: ConfigArgs;
   private latest?: ConfigArgs;
   private changes: Change[] = [];
-  private busy = false;
+  private writing?: Change;
   private drafts = new Map<string, number>();
   private discarding = false;
   private input = 0;
@@ -185,9 +191,9 @@ class ProfileEditor {
 
   receive(snapshot: ConfigArgs) {
     if (this.ignored.has(String(snapshot._revision))) return;
-    if (this.base && (this.busy || this.drafts.size || this.changes.length)) {
+    if (this.base && (this.writing || this.drafts.size || this.changes.length)) {
       if (snapshot._revision !== this.base._revision) this.latest = snapshot;
-      if (!this.busy) this.publish();
+      if (!this.writing) this.publish();
       return;
     }
     this.base = snapshot;
@@ -206,16 +212,24 @@ class ProfileEditor {
           key !== '_revision' && JSON.stringify(data[key]) !== JSON.stringify(value),
       ),
     );
-    this.conflict.set(this.latest && !this.busy ? { latest: this.latest, mine, changed } : null);
+    this.conflict.set(this.latest && !this.writing ? { latest: this.latest, mine, changed } : null);
   }
 
   // The dialog owns this snapshot. Opening or cancelling it never marks the page dirty.
-  beginRename() {
-    const session = { revision: this.base?._revision };
-    return (name: string) => this.save('set', { name }, session);
+  beginRename(displayedName: string) {
+    // ConfigScan can arrive before the corresponding profile push or reply.
+    // Pin the visible snapshot, or follow just that one in-flight write if it succeeds.
+    const snapshot = this.latest ?? this.base;
+    const prior =
+      !this.latest && this.writing?.values.name === displayedName ? this.writing : undefined;
+    const session: RenameSession = { revision: snapshot?._revision, prior };
+    return {
+      name: prior ? displayedName : String(snapshot?.name ?? displayedName),
+      save: (name: string) => this.save('set', { name }, session),
+    };
   }
 
-  save(method: string, values: ConfigArgs, rename?: { revision: unknown }): Promise<boolean> {
+  save(method: string, values: ConfigArgs, rename?: RenameSession): Promise<boolean> {
     if (this.discarding) return Promise.resolve(false);
     if (
       typeof this.base?._revision !== 'string' ||
@@ -234,17 +248,22 @@ class ProfileEditor {
     return (this.queue = this.queue.then(() => this.send(change, rename)));
   }
 
-  private async send(change: Change, rename?: { revision: unknown }): Promise<boolean> {
+  private async send(change: Change, rename?: RenameSession): Promise<boolean> {
+    if (rename?.prior) {
+      rename.revision = rename.prior.written?._revision ?? rename.revision;
+      rename.prior = undefined;
+    }
     const revision = rename ? rename.revision : this.base?._revision;
     if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
     const { method, values } = change;
     const key = Object.keys(values)[0];
     const params = method === 'set_fields' ? { values } : { key, value: values[key] };
-    this.busy = true;
+    this.writing = change;
     const result = await api.config.write(this.dir, method, params, revision);
-    this.busy = false;
+    this.writing = undefined;
     if (result?.type === 'ack') {
       const written = result.snapshot;
+      change.written = written;
       // A later edit in the same dialog may build only on its own successful write.
       if (rename) rename.revision = written._revision;
       if (revision !== written._revision) {
@@ -272,7 +291,7 @@ class ProfileEditor {
   }
 
   resolve(keep: boolean) {
-    if (!this.latest || this.busy) return;
+    if (!this.latest || this.writing) return;
     this.base = this.latest;
     this.latest = undefined;
     if (!keep) {
