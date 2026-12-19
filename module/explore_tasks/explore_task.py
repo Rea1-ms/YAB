@@ -35,6 +35,8 @@ def validate_and_add_task(self: Baas_thread, task: str, tasklist: list[tuple[int
         return False, "Invalid chapter or unsupported chapter"
 
     region = int(info[0])
+    if region > self.static_config.max_region[self.server]:
+        return False, "Chapter not available on this server"
     mission = -1
     # if mission == 6 it stands for X-A mission
 

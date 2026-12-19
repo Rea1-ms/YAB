@@ -589,6 +589,8 @@ class Baas_thread:
             if i != 0:
                 self.logger.info("Retry Task " + activity + " " + str(i))
             try:
+                if activity == 'normal_task' and i == 0 and not self.config.unfinished_normal_tasks:
+                    module.explore_tasks.sweep_task.rebuild_normal_queue(self)
                 return func_dict[activity](self)
             except GameUnderMaintenance:
                 raise

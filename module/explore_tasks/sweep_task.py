@@ -79,6 +79,26 @@ def sweep_hard_task(self: Baas_thread):
     return True
 
 
+def rebuild_normal_queue(self: Baas_thread):
+    """Replenish only once per scheduled run, never on recovery or plugin calls."""
+    priority = self.config.mainlinePriority
+    entries = priority.split(',') if isinstance(priority, str) else priority
+    queue = []
+    for entry in entries or ():
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        try:
+            region, mission, count = read_task(entry.strip(), True)
+            if region > self.static_config.max_region[self.server] or (count != 'max' and count <= 0):
+                raise ValueError(f"Invalid normal task: {entry}")
+            queue.append((region, mission, count))
+        except ValueError as error:
+            self.logger.warning(str(error))
+    if queue:
+        self.config_set.set('unfinished_normal_tasks', queue)
+        self.config.unfinished_normal_tasks = queue
+
+
 def sweep_normal_task(self: Baas_thread):
     self.to_main_page(skip_first_screenshot=True)
     current_ap = self.get_ap(True)
