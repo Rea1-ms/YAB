@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { prepareInstallerProgress } = require('../installer-progress.cjs');
-const newTestDirectory = require('./output.cjs').testDirectories(['navigation.txt']);
+const newTestDirectory = require('./output.cjs').testDirectories(['navigation.txt', 'navigation-*.txt']);
 
 test('uninstall confirms the data choice after scope selection and preserves it across Back', {
   skip: process.platform !== 'win32',
@@ -52,6 +52,7 @@ Var hasPerUserInstallation
 Var perMachineInstallationFolder
 Var perUserInstallationFolder
 Var report
+Var previewCase
 !macro UAC_AsUser_GetGlobalVar OUTPUT
   StrCpy @{OUTPUT} $seen
 !macroend
@@ -131,7 +132,8 @@ Function un.onInit
     StrCpy $perUserInstallationFolder ""
     StrCpy $perMachineInstallationFolder ""
   @{endif}
-  FileOpen $report "$EXEDIR\navigation.txt" w
+  ReadEnvStr $previewCase "YAB_PREVIEW_CASE"
+  FileOpen $report "$EXEDIR\navigation$previewCase.txt" w
   !insertmacro yabRequireUninstallRegistration
   !insertmacro customUnInit
 FunctionEnd
@@ -172,13 +174,27 @@ Function un.driveData
     Quit
   @{NSD_GetState} $yabKeepAppDataCheckbox $0
   FileWriteUTF16LE $report "data=$installMode,$0,$1$\r$\n"
+  System::Call 'user32::IsWindowEnabled(p $yabKeepAppDataCheckbox) i.r0'
+  System::Call 'user32::GetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+  System::Call 'user32::GetParent(p $yabKeepAppDataCheckbox) p.r2'
+  FileWriteUTF16LE $report "enabled=$0,keep=$yabKeepAppData$\r$\n"
+  @{if} $0 == 0
+  @{orIf} $1 P<> $yabDataDialog
+  @{orIf} $2 P<> $yabDataDialog
+    ; BM_CLICK can toggle even a disabled box. Do not model that as a user
+    ; action. Let the real page finish and fail the case on the full trace.
+    FileWriteUTF16LE $report "unavailable=$yabKeepAppDataCheckbox,$1,$2,$yabDataDialog$\r$\n"
+    !insertmacro previewNavigate 1
+    Return
+  @{endif}
   IntOp $dataVisits $dataVisits + 1
   @{if} $dataVisits = 1
-    ; Await the real control notification before Back. Never supply the
-    ; expected answer to the callback or change the production selection.
+    ; BM_CLICK delivers the real notification synchronously. Check the
+    ; resulting binding as well as the visible state before Back.
     SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
     @{NSD_GetState} $yabKeepAppDataCheckbox $0
     FileWriteUTF16LE $report "click-keep=$0,$yabKeepAppData$\r$\n"
+    FileWriteUTF16LE $report "bound=$yabDeleteScope,$yabDeleteDir$\r$\n"
     !insertmacro previewNavigate 3
   @{else}
     ReadEnvStr $0 "YAB_PREVIEW_RECHECK"
@@ -187,6 +203,12 @@ Function un.driveData
     @{elseIf} $0 == "missed"
       ; Change the real control without a click notification.
       @{NSD_SetState} $yabKeepAppDataCheckbox @{BST_CHECKED}
+    @{elseIf} $0 == "invalid"
+      ; The notification was genuine, but this is no longer its control.
+      System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+      @{if} $1 P= $yabDataDialog
+        FileWriteUTF16LE $report "ownership-lost$\r$\n"
+      @{endif}
     @{endif}
     @{NSD_GetState} $yabKeepAppDataCheckbox $0
     FileWriteUTF16LE $report "final=$0,$yabKeepAppData$\r$\n"
@@ -205,6 +227,7 @@ Section Uninstall
   GetDlgItem $0 $HWNDPARENT 3
   System::Call 'user32::IsWindowEnabled(p r0)i.r1'
   FileWriteUTF16LE $report "progress-back=$1$\r$\n"
+  FileWriteUTF16LE $report "confirmed=$yabDeleteConfirmed,keep=$yabKeepAppData$\r$\n"
   !insertmacro customUnInstall
 SectionEnd
 `.replaceAll('@{', '${'));
@@ -213,40 +236,56 @@ SectionEnd
   execute(path.join(cache, compiler), ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
   execute(generator, ['/S']);
   for (const [scope, forced] of [['none', ''], ['user', 'machine'], ['machine', 'user']]) {
-    const env = { ...process.env, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
+    const env = { ...process.env, YAB_PREVIEW_CASE: '', YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
     assert.throws(() => execute(uninstaller, [`_?=${scratch}`], env), error => error.status === 2);
     assert.equal((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim(),
       '在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。');
   }
   assert.throws(() => execute(uninstaller, [`_?=${scratch}`], {
-    ...process.env, YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
+    ...process.env, YAB_PREVIEW_CASE: '', YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
     YAB_PREVIEW_INNER: '0', YAB_PREVIEW_ADMIN: '0', YAB_PREVIEW_LANGUAGE: '2052',
   }), error => error.status === 5);
   assert.deepEqual((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/),
     ['welcome', 'elevation-requested']);
+  const failures = [];
   for (const [scope, inner, seen, language, scopePage, welcome] of [
     ['user', '0', '0', '2052', false, true],
+    ['user', '0', '0', '1033', false, true],
     ['machine', '1', '0', '1028', false, true],
     ['both', '0', '0', '1033', true, true],
     ['both', '1', '1', '2052', false, false],
-  ]) for (const recheck of ['', 'click', 'missed']) {
-    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_RECHECK: recheck,
+  ]) for (const recheck of ['', 'click', 'missed', 'invalid']) {
+    const id = '-' + [scope, language, recheck || 'remove'].join('-');
+    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_RECHECK: recheck,
       YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
       YAB_PREVIEW_SEEN: seen, YAB_PREVIEW_LANGUAGE: language, YAB_PREVIEW_ADMIN: scope === 'user' ? '0' : '1' });
-    const events = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/);
+    const events = (await fs.readFile(path.join(scratch, 'navigation' + id + '.txt'), 'utf16le')).trim().split(/\r?\n/);
+    try {
+      verifyNavigation(events, scope, inner, language, scopePage, welcome, recheck);
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      failures.push(id + '\n' + error.message);
+    }
+  }
+  assert.equal(failures.length, 0, failures.join('\n'));
+
+  function verifyNavigation(events, scope, inner, language, scopePage, welcome, recheck) {
     const contents = events.filter(line => line.startsWith('data='));
-    assert.equal(contents.length, 2);
+    assert.equal(contents.length, 2, events.join('\n'));
     const selected = scope === 'user' ? 'current' : 'all';
     const trace = [scope, language, ...events].join('\n');
     if (scopePage) assert.ok(events.includes('click-all=1,all'), trace);
     assert.ok(events.includes('click-keep=0,0'), trace);
     assert.match(contents[0], new RegExp('^data=' + selected + ',1,.+'));
-    assert.match(contents[1], new RegExp('^data=' + selected + ',0,.+'));
+    assert.match(contents[1], new RegExp('^data=' + selected + ',0,.+'), trace);
     assert.deepEqual(events, [
       ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'click-all=1,all', 'welcome', 'scope-all=1'] : []),
-      contents[0], 'click-keep=0,0',
-      scopePage ? 'scope-all=1' : 'welcome', contents[1],
-      recheck === 'click' ? 'final=1,1' : recheck ? 'final=1,0' : 'final=0,0', 'progress-back=0',
+      contents[0], 'enabled=1,keep=1', 'click-keep=0,0',
+      'bound=' + selected + ',' + path.join(scratch, scope === 'user' ? 'personal' : 'machine'),
+      scopePage ? 'scope-all=1' : 'welcome', contents[1], 'enabled=1,keep=0',
+      ...(recheck === 'invalid' ? ['ownership-lost'] : []),
+      recheck === 'click' ? 'final=1,1' : recheck === 'missed' ? 'final=1,0' : 'final=0,0', 'progress-back=0',
+      recheck ? 'confirmed=,keep=1' : 'confirmed=page,keep=0',
       ...(recheck ? [] : [
       ...(inner === '1' ? ['launching-user=un.yabRemoveAccountData,sync=1'] : []),
       ...['config', 'data'].map(name => 'remove=' + path.join(scratch, scope === 'user' ? 'personal' : 'machine', name)),

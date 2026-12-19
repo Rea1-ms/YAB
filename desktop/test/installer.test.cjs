@@ -11,7 +11,7 @@ const { runPolicy, verifyPolicy } = require('./uninstall-policy.cjs');
 const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
-  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json', 'policy-*.jsonl',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'navigation-*.txt', 'shield-*.raw', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json', 'policy-*.jsonl',
 ]);
 
 async function nsisCompiler() {
@@ -2295,7 +2295,9 @@ Function .onInit
   StrCpy $perMachineInstallationFolder ""
   StrCpy $perUserInstallationFolder ""
   StrCpy $testStep 0
-  FileOpen $report "$EXEDIR\navigation.txt" w
+  FileOpen $report "$EXEDIR\navigation-$testTheme.txt" w
+  System::Call 'kernel32::GetCurrentProcessId() i.r0'
+  FileWrite $report "pid=$0 theme=$testTheme$\r$\n"
   !insertmacro customInit
 FunctionEnd
 Function readShield
@@ -2320,6 +2322,10 @@ FunctionEnd
 Function inspectLicenseShield
   Call readShield
   FileWrite $report "license=$1$\r$\n"
+  @{if} $testStep == 3
+    SetErrorLevel 0
+    Quit
+  @{endif}
   @{if} $testStep == 1
     !insertmacro previewNavigate 3
   @{else}
@@ -2343,9 +2349,11 @@ Function driveModeShield
     @{if} $1 == "$(^NextBtn)"
       FileWrite $report "returned-next$\r$\n"
     @{endif}
-    FileClose $report
-    SetErrorLevel 0
-    Quit
+    ; Return through the real Back handler so nsDialogs::Show can unwind.
+    ; Quit inside a timer callback can leave its nested loop running.
+    StrCpy $testStep 3
+    !insertmacro previewNavigate 3
+    Return
   @{endif}
   SendMessage $MultiUser.InstallModePage.CurrentUser @{BM_CLICK} 0 0
   @{NSD_GetState} $MultiUser.InstallModePage.CurrentUser $0
@@ -2372,6 +2380,10 @@ Function driveModeShield
   StrCpy $testStep 1
   !insertmacro previewNavigate 3
 FunctionEnd
+Function .onGUIEnd
+  FileWrite $report "gui-end$\r$\n"
+  FileClose $report
+FunctionEnd
 Function captureNextButton
   GetDlgItem $0 $HWNDPARENT 1
   ; Hide the focus rectangle so pixel checks measure the icon and caption.
@@ -2388,7 +2400,7 @@ Function captureNextButton
   System::Free $R8
   System::Call 'gdi32::SelectObject(p R0, p R1) p.R2'
   SendMessage $0 0x318 $R0 4
-  System::Call 'kernel32::CreateFileW(w "$EXEDIR\shield.raw", i 0x40000000, i 0, p 0, i 2, i 0x80, p 0) p.r2'
+  System::Call 'kernel32::CreateFileW(w "$EXEDIR\shield-$testTheme.raw", i 0x40000000, i 0, p 0, i 2, i 0x80, p 0) p.r2'
   IntOp $R8 $R6 * $R7
   IntOp $R8 $R8 * 4
   System::Call 'kernel32::WriteFile(p r2, p R9, i R8, *i.r3, p 0)'
@@ -2402,12 +2414,25 @@ Section
 SectionEnd
 `.replaceAll('@{', '${'));
   execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  const failures = [];
   for (const theme of [0, 1]) {
     execute(executable, [], { env: { ...process.env, YAB_PREVIEW_THEME: String(theme) } });
-    const lines = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf8')).trim().split(/\r?\n/);
+    try {
+      await verifyShield(theme);
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      failures.push('theme=' + theme + '\n' + error.message);
+    }
+  }
+  assert.equal(failures.length, 0, failures.join('\n'));
+
+  async function verifyShield(theme) {
+    const lines = (await fs.readFile(path.join(scratch, 'navigation-' + theme + '.txt'), 'utf8')).trim().split(/\r?\n/);
+    assert.match(lines.shift(), new RegExp('^pid=[1-9][0-9]* theme=' + theme + '$'));
     assert.deepEqual(lines.filter(line => !/^(bitmap|dpi|layout|dpi-reset)=/.test(line)), [
       'welcome=0', 'license=0', 'mode=0', 'click=current,1,CurrentUser', 'current=0', 'click=all,1,all', 'all=1',
       'license=0', 'welcome=0', 'license=0', 'mode=1', 'returned-all=1', 'returned-next',
+      'license=0', 'gui-end',
     ], 'The real install-mode callback owns the shield only while its page is visible.');
     const layouts = lines.filter(line => line.startsWith('layout=')).map(line => line.slice(7).split(',').map(Number));
     assert.deepEqual(lines.filter(line => line.startsWith('dpi-reset=')), Array(3).fill('dpi-reset=0'),
@@ -2427,7 +2452,7 @@ SectionEnd
     }
     const dpi = Number(lines.find(line => line.startsWith('dpi=')).slice(4));
     const [width, height] = lines.find(line => line.startsWith('bitmap=')).slice(7).split(',').map(Number);
-    const pixels = await fs.readFile(path.join(scratch, 'shield.raw'));
+    const pixels = await fs.readFile(path.join(scratch, 'shield-' + theme + '.raw'));
     assert.equal(pixels.length, width * height * 4);
     const yellow = [], ink = [];
     for (let y = 2; y < height - 2; y++) {
