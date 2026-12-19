@@ -42,6 +42,15 @@ class GameTemplateTests(unittest.TestCase):
                 joint_firing_drill.to_drill(worker, 'Assault')
                 self.assertEqual(detect.call_args.args[4]['drill_select-drill-menu'], point)
 
+    def test_jp_skip_notice_compatibility(self):
+        worker = self.worker('JP', 'main_page', ['skip-notice', 'skip-notice-alt'])
+        for key, template in position.image_dic['JP'].items():
+            worker.latest_img_array.fill(0)
+            self.assertFalse(image.compare_image(worker, key))
+            x, y, r, b = position.get_area('JP', key)
+            worker.latest_img_array[y:b, x:r] = template
+            self.assertTrue(image.compare_image(worker, key))
+
     def test_cn_ap_and_activity(self):
         for module, key, rect in [
             ('purchase_ap', 'notice', (500, 159, 800, 190)),

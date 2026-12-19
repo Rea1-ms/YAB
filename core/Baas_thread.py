@@ -693,6 +693,7 @@ class Baas_thread:
             'main_page_daily-attendance': (640, 360),
             'main_page_item-expire': (925, 119),
             'main_page_skip-notice': (762, 507),
+            'main_page_skip-notice-alt': (762, 507),
             'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155),
             'normal_task_fight-end-back-to-main-page': (511, 662),
             "main_page_enter-existing-fight": (514, 501),
@@ -773,6 +774,8 @@ class Baas_thread:
             },
             'Global': {
                 'main_page_news': (1214, 43),
+                'main_page_notice2': (936, 96),
+                'main_page_welcome-reward': (640, 548),
                 'main_page_insufficient-inventory-space': (912, 140),
                 'main_page_Failed-to-convert-errorResponse': (641, 511),
             }
