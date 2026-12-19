@@ -57,6 +57,40 @@
 
 ; The builder owns scope selection, registry lookup and elevation. Extend its
 ; real radio callbacks so the caption describes what the selected scope does.
+!macro yabDescribeScope MODE
+  ; Use the validated selection. The builder's initial description depends
+  ; on nsDialogs user data, which may already be unavailable at creation.
+  Push $0
+  Push $1
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${BCM_SETSHIELD} 0 0
+  ${if} ${MODE} == "all"
+    ${ifNot} ${UAC_IsAdmin}
+      SendMessage $0 ${BCM_SETSHIELD} 0 1
+    ${endif}
+    ${if} $hasPerMachineInstallation == 1
+      !ifdef BUILD_UNINSTALLER
+        StrCpy $1 "$(perMachineInstall)($perMachineInstallationFolder)$\r$\n$(uninstall)"
+      !else
+        StrCpy $1 "$(perMachineInstallExists)($perMachineInstallationFolder)$\r$\n$(reinstallUpgrade)"
+      !endif
+    ${else}
+      StrCpy $1 "$(freshInstallForAll)"
+    ${endif}
+  ${elseIf} $hasPerUserInstallation == 1
+    !ifdef BUILD_UNINSTALLER
+      StrCpy $1 "$(perUserInstall)($perUserInstallationFolder)$\r$\n$(uninstall)"
+    !else
+      StrCpy $1 "$(perUserInstallExists)($perUserInstallationFolder)$\r$\n$(reinstallUpgrade)"
+    !endif
+  ${else}
+    StrCpy $1 "$(freshInstallForCurrent)"
+  ${endif}
+  SendMessage $RadioButtonLabel1 ${WM_SETTEXT} 0 "STR:$1"
+  Pop $1
+  Pop $0
+!macroend
+
 !macro yabInstallScopeFunctions
   Var yabReinstallFolder
   Var yabDirectoryOverride
@@ -116,6 +150,7 @@
       StrCpy $installMode "CurrentUser"
       StrCpy $0 $perUserInstallationFolder
     ${endif}
+    !insertmacro yabDescribeScope $installMode
     StrCpy $1 $0
     Call yabReinstallTarget
     StrCpy $yabReinstallFolder $0
@@ -136,16 +171,28 @@
   FunctionEnd
 
   Function yabScopeChanged
-    ; InstModeChange consumes the nsDialogs control handle on the stack.
-    Call InstModeChange
-    Call yabRefreshScopeAction
+    Pop $0
+    SendMessage $MultiUser.InstallModePage 0x8545 $0 0 $1
+    SendMessage $MultiUser.InstallModePage 0x8544 $0 $1 $1
+    GetDlgItem $2 $HWNDPARENT 1
+    EnableWindow $2 0
+    ${if} $1 != 0
+      Call yabRefreshScopeAction
+      EnableWindow $2 1
+    ${endif}
   FunctionEnd
 
   Function yabBindScopeAction
     ${NSD_CreateLabel} 10u 74u 280u 30u "$(yabReplacePersonal)"
     Pop $yabPersonalNotice
-    ${NSD_OnClick} $MultiUser.InstallModePage.CurrentUser yabScopeChanged
-    ${NSD_OnClick} $MultiUser.InstallModePage.AllUsers yabScopeChanged
+    GetFunctionAddress $0 yabScopeChanged
+    YabInstallUI::BindChoices /NOUNLOAD $MultiUser.InstallModePage $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0
+    Pop $0
+    ${if} $0 != 1
+      GetDlgItem $0 $HWNDPARENT 1
+      EnableWindow $0 0
+      Return
+    ${endif}
     Call yabRefreshScopeAction
   FunctionEnd
 !macroend

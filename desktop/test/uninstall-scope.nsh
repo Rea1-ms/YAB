@@ -30,8 +30,6 @@ Function un.challengeScope
   ${endif}
   ${if} $phase == "back"
     FileWriteUTF16LE $report "reopened=$yabScopeRetry,$yabKeepAppData,$yabDeleteDir$\r$\n"
-    ${NSD_OnClick} $requested un.observeScope
-    ${NSD_OnClick} $original un.observeScope
     StrCpy $phase "blocked"
     ${NSD_CreateTimer} un.checkRejection 120
     !insertmacro previewNavigate 1
@@ -59,8 +57,6 @@ Function un.challengeScope
     StrCpy $perMachineInstallationFolder "$EXEDIR\changed"
     StrCpy $perUserInstallationFolder "$EXEDIR\changed"
   ${else}
-    ${NSD_OnClick} $requested un.observeScope
-    ${NSD_OnClick} $original un.observeScope
     StrCpy $suppressed 1
     ${if} $fault == "cut"
       StrCpy $suppressed 0

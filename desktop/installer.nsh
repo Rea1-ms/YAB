@@ -32,11 +32,20 @@
   !macroend
 !endif
 
+!ifmacrondef yabClaimKeepCheckbox
+  !macro yabClaimKeepCheckbox
+    SendMessage $yabDataDialog 0x8545 $0 0 $1
+    ${if} $1 != 0
+      SendMessage $yabDataDialog 0x8544 $0 $1 $1
+    ${endif}
+  !macroend
+!endif
+
 !ifmacrondef yabReadKeepCheckbox
   !macro yabReadKeepCheckbox
     ; A zero BM_GETCHECK result alone cannot distinguish unchecked from failure.
     System::Call 'user32::GetParent(p $yabKeepAppDataCheckbox) p.r0'
-    System::Call 'user32::GetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+    SendMessage $yabDataDialog 0x8549 $yabKeepAppDataCheckbox 0 $1
     ${if} $0 P<> 0
     ${andIf} $0 P= $yabDataDialog
     ${andIf} $1 P= $yabDataDialog
@@ -179,7 +188,10 @@
       Function un.yabScopeShow
         GetFunctionAddress $0 un.yabScopeBack
         nsDialogs::OnBack $0
-        SendMessage $MultiUser.InstallModePage 0x8543 $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0
+        !insertmacro yabDescribeScope $installMode
+        GetFunctionAddress $0 un.yabScopeChanged
+        YabInstallUI::BindChoices /NOUNLOAD $MultiUser.InstallModePage $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0
+        Pop $0
         ${if} $0 != 1
         ${orIf} $yabScopeActive == 1
         ${orIf} $yabScopeRetry == 1
@@ -244,8 +256,7 @@
           Call un.yabRejectScope
           Return
         ${endif}
-        Push $yabScopeSender
-        Call un.InstModeChange
+        !insertmacro yabDescribeScope $yabScopeMode
         Call un.yabRecordScope
       FunctionEnd
 
@@ -343,7 +354,9 @@
       ${NSD_CreateLabel} 0 56u 100% 76u "$(yabKeepDataText)"
       Pop $0
       ${NSD_SetState} $yabKeepAppDataCheckbox $yabKeepAppData
-      System::Call 'user32::SetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData", p $yabDataDialog) i.r0'
+      GetFunctionAddress $0 un.yabDataChoiceChanged
+      YabInstallUI::BindChoices /NOUNLOAD $yabDataDialog $yabKeepAppDataCheckbox 0 $0
+      Pop $0
       ${if} $0 == 0
         StrCpy $yabKeepAppData ${BST_CHECKED}
         ${NSD_SetState} $yabKeepAppDataCheckbox ${BST_CHECKED}
@@ -351,7 +364,6 @@
       ${endif}
       GetFunctionAddress $0 un.yabDataBack
       nsDialogs::OnBack $0
-      ${NSD_OnClick} $yabKeepAppDataCheckbox un.yabDataChoiceChanged
       Call un.yabApplyTheme
       !insertmacro yabStyleCheckbox $yabKeepAppDataCheckbox "un."
       nsDialogs::Show
@@ -359,9 +371,13 @@
 
     Function un.yabDataChoiceChanged
       Pop $0
-      StrCpy $yabKeepAppData ${BST_CHECKED}
-      StrCpy $yabDeleteConfirmed ""
-      ${if} $0 P= $yabKeepAppDataCheckbox
+      Call un.yabResetDataChoice
+      ${if} $0 P<> 0
+      ${andIf} $0 P= $yabKeepAppDataCheckbox
+        !insertmacro yabClaimKeepCheckbox
+        ${if} $1 == 0
+          Return
+        ${endif}
         Call un.yabReadDataChoice
         StrCpy $yabKeepAppData $yabDataReading
         ${if} $yabKeepAppData == ${BST_UNCHECKED}
@@ -383,7 +399,6 @@
       ; Back bypasses Leave. A disagreement always restores the safe choice.
       Call un.yabPrepareDataChoice
       Call un.yabReadDataChoice
-      System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData")'
       ${if} $yabDataReading != $yabKeepAppData
         Call un.yabResetDataChoice
       ${endif}

@@ -12,7 +12,11 @@ function instrument(input, desktop) {
     assert.equal(source.split(anchor).length, 2, anchor);
     source = source.replace(anchor, () => anchor + '\n        ' + trace(event) + extra);
   }
-  after('0x8543 $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0', 'bind=$0');
+  const handler = 'GetFunctionAddress $0 un.yabScopeChanged';
+  assert.equal(source.split(handler).length, 2);
+  source = source.replace(handler, () => handler +
+    '\n        ${if} $fault != ""\n          GetFunctionAddress $0 un.observeScope\n        ${endif}');
+  after('BindChoices /NOUNLOAD $MultiUser.InstallModePage $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0\n        Pop $0', 'bind=$0');
   after('Pop $yabScopeSender', 'enter=$yabScopeSender');
   after('0x8545 $yabScopeSender 0 $0', 'claim=$0',
     '\n        ${if} $fault == "cut"\n          ' + trace('cut=$0') + '\n          Return\n        ${endif}');

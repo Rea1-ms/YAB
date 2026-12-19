@@ -340,10 +340,11 @@ static void PreserveControlFont(HWND window) {
     if (!SetWindowSubclass(window, FontProc, subclassId, reinterpret_cast<DWORD_PTR>(font))) delete font;
 }
 
-// Owned by the button subclass, so reapplying the theme cannot revive
-// custom painting after a shield property failed. A recycled HWND starts fresh.
+// Subclass data belongs to this button until WM_NCDESTROY. No string
+// property or shared atom is needed for painting or restoring the row.
 struct ButtonState {
-    bool nativeShield = false;
+    bool shield = false;
+    bool moving = false;
     int width = 0;
     int backOffset = 0;
     // Preserve the unexpanded row if a failed rollback cannot be measured.
@@ -361,7 +362,12 @@ static ButtonState* ButtonData(HWND window) {
 
 static bool CustomButton(HWND window) {
     const auto state = ButtonData(window);
-    return state && !state->nativeShield;
+    return state != nullptr;
+}
+
+static bool Shield(HWND window) {
+    const auto state = ButtonData(window);
+    return state && state->shield;
 }
 
 static bool AttachButton(HWND window) {
@@ -376,7 +382,7 @@ static bool AttachButton(HWND window) {
 static void LayoutShieldButton(HWND window, bool includeShield = true) {
     if (GetDlgCtrlID(window) != IDOK) return;
     auto state = ButtonData(window);
-    if (!state) return;
+    if (!state || state->moving) return;
     const HWND parent = GetParent(window);
     const HWND back = GetDlgItem(parent, 3);
     RECT rect = {}, other = {};
@@ -391,7 +397,7 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
     const int previous = state->width;
     const int baseWidth = rect.right - rect.left - previous;
     int expansion = 0;
-    if (includeShield && !state->nativeShield && GetProp(window, L"YAB.Shield")) {
+    if (includeShield && state->shield) {
         wchar_t title[1024] = {};
         GetWindowText(window, title, 1024);
         const HDC dc = GetDC(window);
@@ -409,14 +415,7 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
     const int change = expansion - previous;
     const int previousBack = state->backOffset;
     const int backChange = expansion - previousBack;
-    const auto remember = [window](int width) {
-        return SetProp(window, L"YAB.ShieldExpansion", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(width)));
-    };
-    if (expansion && !remember(expansion)) return;
-    if (!change && (!back || !backChange)) {
-        if (!expansion) RemoveProp(window, L"YAB.ShieldExpansion");
-        return;
-    }
+    if (!change && (!back || !backChange)) return;
     // Queue the whole row before moving either button. A failed defer
     // discards the batch. Never call EndDeferWindowPos on a failed batch.
     const auto moveRow = [&](int nextDelta, int backDelta) {
@@ -427,8 +426,10 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
             0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         return batch && EndDeferWindowPos(batch);
     };
+    state->moving = true;
     const bool moved = moveRow(change, backChange);
     if (ButtonData(window) != state) return;
+    state->moving = false;
     if (moved) {
         state->width = expansion;
         state->backOffset = back ? expansion : 0;
@@ -446,17 +447,16 @@ static void LayoutShieldButton(HWND window, bool includeShield = true) {
             return true;
         };
         if (!measure() || state->width != previous || (back && state->backOffset != previousBack)) {
+            state->moving = true;
             moveRow(0, 0);
             if (ButtonData(window) != state) return;
+            state->moving = false;
             if (!measure()) {
                 state->pending = true;
-                RemoveProp(window, L"YAB.ShieldExpansion");
                 return;
             }
         }
-        if (state->width && !remember(state->width)) RemoveProp(window, L"YAB.ShieldExpansion");
     }
-    if (!state->width) RemoveProp(window, L"YAB.ShieldExpansion");
 }
 
 static void Rounded(Graphics& graphics, const RectF& rect, float radius, Color fill, Color border) {
@@ -563,7 +563,7 @@ static bool DrawButton(HWND window, NMCUSTOMDRAW* draw) {
     RECT textRect = rect;
     UINT flags = DT_SINGLELINE | DT_VCENTER | (choice ? DT_LEFT : DT_CENTER);
     if (SendMessage(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
-    if (!choice && GetProp(window, L"YAB.Shield")) {
+    if (!choice && Shield(window)) {
         SHSTOCKICONINFO icon = {sizeof(icon)};
         if (SUCCEEDED(SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICON | SHGSI_SMALLICON, &icon))) {
             const int size = Scale(window, 16);
@@ -681,20 +681,17 @@ static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LP
     // Restore the baseline before Windows scales the dialog. Otherwise the
     // old pixel expansion is scaled and then subtracted as an unscaled value.
     if (message == WM_DPICHANGED_BEFOREPARENT) LayoutShieldButton(window, false);
-    if (message == BCM_SETSHIELD) {
-        if (auto state = ButtonData(window)) {
-            state->nativeShield = lparam && !SetProp(window, L"YAB.Shield", reinterpret_cast<HANDLE>(1));
-            if (!lparam || state->nativeShield) RemoveProp(window, L"YAB.Shield");
-        }
+    if (auto state = ButtonData(window)) {
+        if (message == WM_APP + 0x547) return state->shield;
+        if (message == WM_APP + 0x548) return state->pending ? -1 : state->width;
+        if (message == BCM_SETSHIELD) state->shield = lparam != 0;
     }
     const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
     if (message == BCM_SETSHIELD || message == WM_DPICHANGED_AFTERPARENT
-        || (message == WM_SETTEXT && GetProp(window, L"YAB.Shield"))) {
+        || (message == WM_SETTEXT && Shield(window))) {
         LayoutShieldButton(window);
     }
     if (message == WM_NCDESTROY) {
-        RemoveProp(window, L"YAB.Shield");
-        RemoveProp(window, L"YAB.ShieldExpansion");
         RemoveWindowSubclass(window, ControlProc, subclassId);
         delete reinterpret_cast<ButtonState*>(data);
     }
@@ -725,16 +722,26 @@ static BOOL CALLBACK RefreshControlDpi(HWND window, LPARAM) {
     }
     wchar_t type[32] = {};
     GetClassName(window, type, 32);
-    if (lstrcmp(type, L"Button") == 0 && GetProp(window, L"YAB.Shield")) LayoutShieldButton(window);
+    if (lstrcmp(type, L"Button") == 0 && Shield(window)) LayoutShieldButton(window);
     return TRUE;
 }
 
-// A click is confirmed only inside the synchronous nsDialogs dispatch that
-// delivered it. Never let an older callback confirm a reused button handle.
+// The NSIS plugin API supplies the callback entry point and the shared
+// script stack. Copy the function pointer, never the transient parameter block.
+using ExecuteSegment = int (WINAPI *)(int, HWND);
+struct PluginApi { void* flags; ExecuteSegment execute; };
+
+// One live choice page per wizard thread. The two subclasses carry the same
+// generation, so neither a reused HWND nor a delayed confirmation can match.
 struct ScopeWatch {
     HWND page = nullptr, all = nullptr, personal = nullptr, sender = nullptr;
     UINT ticket = 0;
     bool dirty = false, missed = false, claimed = false, invalid = false;
+
+    DWORD_PTR generation = 0;
+    StackEntry** stack = nullptr;
+    ExecuteSegment execute = nullptr;
+    int callback = 0, stringSize = 0;
 
     bool Radio(HWND control) const { return control && (control == all || control == personal); }
     int Reject() {
@@ -756,53 +763,109 @@ struct ScopeWatch {
 };
 static thread_local ScopeWatch scopeWatch;
 static thread_local UINT scopeSequence = 0;
-static constexpr UINT bindScope = WM_APP + 0x543, checkScope = WM_APP + 0x544, claimScope = WM_APP + 0x545;
+static constexpr UINT checkScope = WM_APP + 0x544, claimScope = WM_APP + 0x545;
+static thread_local DWORD_PTR choiceGeneration = 0;
 
-static LRESULT CALLBACK ScopeRadioProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+static LRESULT CALLBACK ChoiceProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
+static bool Bound(HWND window) {
+    DWORD_PTR tag = 0;
+    return window && GetWindowSubclass(window, ChoiceProc, subclassId, &tag)
+        && tag && tag == scopeWatch.generation;
+}
+
+static bool CurrentChoices(HWND page) {
+    const auto& watch = scopeWatch;
+    return page == watch.page && Bound(page) && Bound(watch.all) && GetParent(watch.all) == page
+        && (!watch.personal || (Bound(watch.personal) && GetParent(watch.personal) == page));
+}
+
+static LRESULT CALLBACK ChoiceProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR tag) {
+    auto& watch = scopeWatch;
     if (message == WM_NCDESTROY) {
-        if (scopeWatch.Radio(window)) scopeWatch = {};
-        RemoveWindowSubclass(window, ScopeRadioProc, subclassId);
+        if (tag == watch.generation) watch = {};
+        RemoveWindowSubclass(window, ChoiceProc, subclassId);
+    } else if (window == watch.page && tag == watch.generation && CurrentChoices(window)) {
+        const auto sender = reinterpret_cast<HWND>(lparam);
+        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && watch.Radio(sender)) {
+            if (watch.ticket || !IsWindowEnabled(sender) || LOWORD(wparam) != LOWORD(GetDlgCtrlID(sender)))
+                return watch.Reject();
+            if (++scopeSequence == 0) ++scopeSequence;
+            const UINT ticket = scopeSequence;
+            watch.ticket = ticket;
+            watch.sender = sender;
+            watch.missed = watch.dirty;
+            watch.dirty = true;
+            watch.claimed = watch.invalid = false;
+
+            // Consume exactly this notification, even on failure. Forwarding
+            // it as well would also run the builder's nsDialogs handler.
+            auto* item = static_cast<StackEntry*>(GlobalAlloc(GPTR,
+                sizeof(StackEntry) + static_cast<size_t>(watch.stringSize) * sizeof(wchar_t)));
+            if (item) {
+                swprintf_s(item->text, watch.stringSize, L"%u", static_cast<UINT>(reinterpret_cast<UINT_PTR>(sender)));
+                item->next = *watch.stack;
+                *watch.stack = item;
+                const int error = watch.execute(watch.callback - 1, nullptr);
+                if (error && watch.generation == tag) watch.Reject();
+            }
+            if (watch.generation == tag && watch.ticket == ticket) watch.ticket = 0;
+            return 0;
+        }
+        if (message == claimScope) return watch.Claim(reinterpret_cast<HWND>(wparam));
+        if (message == checkScope)
+            return watch.Check(reinterpret_cast<HWND>(wparam), static_cast<UINT>(lparam));
+        if (message == WM_APP + 0x549 && !watch.personal && watch.all == reinterpret_cast<HWND>(wparam)
+            && IsWindowEnabled(watch.all) && !watch.dirty && !watch.invalid)
+            return reinterpret_cast<LRESULT>(window);
     }
     return DefSubclassProc(window, message, wparam, lparam);
 }
 
-static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
-    if (message == bindScope) {
-        const auto all = reinterpret_cast<HWND>(wparam), user = reinterpret_cast<HWND>(lparam);
-        if (scopeWatch.page || all == user || GetParent(all) != window || GetParent(user) != window) return 0;
-        if (!SetWindowSubclass(all, ScopeRadioProc, subclassId, 0)) return 0;
-        if (!SetWindowSubclass(user, ScopeRadioProc, subclassId, 0)) {
-            RemoveWindowSubclass(all, ScopeRadioProc, subclassId);
-            return 0;
-        }
-        scopeWatch = {window, all, user};
-        return 1;
+// The final stack argument is reused for the success flag even when allocation
+// fails. NSIS addresses returned by GetFunctionAddress are one-based.
+extern "C" __declspec(dllexport) void BindChoices(HWND parent, int size, wchar_t*, StackEntry** stack, PluginApi* api) {
+    const auto page = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    const auto first = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    const auto second = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    if (!*stack) return;
+    const int callback = _wtoi((*stack)->text);
+    (*stack)->text[0] = L'0';
+    (*stack)->text[1] = 0;
+    if (!api || !api->execute || callback <= 0 || size < 16 || scopeWatch.page
+        || !page || !parent || GetParent(page) != parent || first == second
+        || GetWindowThreadProcessId(page, nullptr) != GetCurrentThreadId()) return;
+    const auto valid = [page, second](HWND control) {
+        wchar_t type[32] = {};
+        const auto style = GetWindowLongPtr(control, GWL_STYLE) & BS_TYPEMASK;
+        return control && GetParent(control) == page && GetWindowThreadProcessId(control, nullptr) == GetCurrentThreadId()
+            && GetClassName(control, type, 32) && !lstrcmpi(type, L"Button")
+            && (second ? style == BS_AUTORADIOBUTTON : style == BS_AUTOCHECKBOX);
+    };
+    if (!valid(first) || (second && !valid(second))) return;
+    if (++choiceGeneration == 0) ++choiceGeneration;
+    if (!SetWindowSubclass(first, ChoiceProc, subclassId, choiceGeneration)) return;
+    if (second && !SetWindowSubclass(second, ChoiceProc, subclassId, choiceGeneration)) {
+        RemoveWindowSubclass(first, ChoiceProc, subclassId);
+        return;
     }
-    if (window == scopeWatch.page) {
-        const auto sender = reinterpret_cast<HWND>(lparam);
-        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && scopeWatch.Radio(sender)) {
-            if (scopeWatch.ticket) {
-                scopeWatch.Reject(); // Nested delivery invalidates both callbacks.
-            } else {
-                if (++scopeSequence == 0) ++scopeSequence;
-                const UINT ticket = scopeSequence;
-                scopeWatch.ticket = ticket;
-                scopeWatch.sender = sender;
-                scopeWatch.missed = scopeWatch.dirty;
-                scopeWatch.dirty = true;
-                scopeWatch.claimed = scopeWatch.invalid = false;
-                const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
-                if (scopeWatch.ticket == ticket) scopeWatch.ticket = 0;
-                return result;
-            }
-        }
-        if (message == claimScope) return scopeWatch.Claim(reinterpret_cast<HWND>(wparam));
-        if (message == checkScope)
-            return scopeWatch.Check(reinterpret_cast<HWND>(wparam), static_cast<UINT>(lparam));
-        if (message == WM_NCDESTROY) scopeWatch = {};
-    } else if (message == claimScope || message == checkScope) {
-        return 0;
+    if (!SetWindowSubclass(page, ChoiceProc, subclassId, choiceGeneration)) {
+        if (second) RemoveWindowSubclass(second, ChoiceProc, subclassId);
+        RemoveWindowSubclass(first, ChoiceProc, subclassId);
+        return;
     }
+    scopeWatch = {page, first, second};
+    scopeWatch.generation = choiceGeneration;
+    scopeWatch.execute = api->execute;
+    scopeWatch.stack = stack;
+    scopeWatch.stringSize = size;
+    scopeWatch.callback = callback;
+    (*stack)->text[0] = L'1';
+}
+
+static constexpr DWORD_PTR messageSurface = 1;
+static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR binding) {
+    if (message == WM_APP + 0x546) return binding == messageSurface;
     if (message == WM_DPICHANGED || message == WM_DPICHANGED_AFTERPARENT) {
         // DefDlgProc handles the suggested rectangle and native child layout
         // in PMv2. FontProc restores runtime font overrides after that pass.
@@ -824,7 +887,7 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
     }
     // Keep the real MessageBox layout, text, buttons and return values. Only
     // paint its surface; system message boxes do not inherit the wizard theme.
-    if (GetProp(window, L"YAB.MessageBox") && dark && !highContrast) {
+    if (binding == messageSurface && dark && !highContrast) {
         if (message == WM_ERASEBKGND) {
             RECT rect;
             GetClientRect(window, &rect);
@@ -876,7 +939,6 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
         }
     }
     if (message == WM_NCDESTROY) {
-        RemoveProp(window, L"YAB.MessageBox");
         RemoveWindowSubclass(window, DialogProc, subclassId);
         if (window == wizardWindow) {
             if (messageBoxHook) UnhookWindowsHookEx(messageBoxHook);
@@ -936,17 +998,13 @@ static LRESULT CALLBACK ThemeMessageBox(int code, WPARAM wparam, LPARAM lparam) 
             || GetAncestor(owner, GA_ROOTOWNER) == wizardWindow;
         DWORD process = 0;
         GetWindowThreadProcessId(window, &process);
+        DWORD_PTR binding = 0;
         if (lstrcmp(type, L"#32770") == 0 && process == GetCurrentProcessId() && owned
             && !(GetWindowLongPtr(window, GWL_STYLE) & WS_CHILD) && GetDlgItem(window, 0xFFFF)
-            && standardButtons && standardChildren && statusBrush && !GetProp(window, L"YAB.MessageBox")) {
-            // Keep the entire system dialog intact if only part of the
-            // theme can be attached. The hook chain must still run.
-            if (!SetProp(window, L"YAB.MessageBox", reinterpret_cast<HANDLE>(1)))
+            && standardButtons && standardChildren && statusBrush
+            && !GetWindowSubclass(window, DialogProc, subclassId, &binding)) {
+            if (!SetWindowSubclass(window, DialogProc, subclassId, messageSurface))
                 return CallNextHookEx(messageBoxHook, code, wparam, lparam);
-            if (!SetWindowSubclass(window, DialogProc, subclassId, 0)) {
-                RemoveProp(window, L"YAB.MessageBox");
-                return CallNextHookEx(messageBoxHook, code, wparam, lparam);
-            }
             EnumChildWindows(window, AttachControl, 0);
             const BOOL enabled = TRUE;
             if (FAILED(DwmSetWindowAttribute(window, 20, &enabled, sizeof(enabled)))) {

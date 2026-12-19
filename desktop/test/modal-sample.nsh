@@ -41,28 +41,46 @@ Var samplePosted
   ${endif}
 !macroend
 
+!macro failSample CODE
+  FileWriteUTF16LE $report "sample-failure=${CODE}$\r$\n"
+  !ifdef YAB_WARNING_PREVIEW
+    ; Quit inside a nested MessageBox leaves the warning's modal loop live.
+    ; End only this preview's dialog. Its caller then exits with a failed trace.
+    System::Call 'user32::GetWindowThreadProcessId(p r0, p 0) i.r8'
+    System::Call 'kernel32::GetCurrentThreadId() i.r9'
+    ${if} $8 != $9
+      Return
+    ${endif}
+    StrCpy $samplePosted 1
+    StrCpy $sampleFailure ${CODE}
+    System::Call 'user32::EndDialog(p r0, p $expectedButton) i.r9'
+    FileWriteUTF16LE $report "ended=$9$\r$\n"
+    Return
+  !else
+    FileClose $report
+    SetErrorLevel ${CODE}
+    Quit
+  !endif
+!macroend
+
 !macro sampleModal SUFFIX EXPECTED
   ${if} $samplePosted == 1
     Return
   ${endif}
   IntOp $sampleAttempts $sampleAttempts + 1
   System::Call 'user32::GetActiveWindow() p.r3'
-  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r4'
+  SendMessage $0 0x8546 0 0 $4
   System::Call 'user32::RedrawWindow(p r0, p 0, p 0, i 0x185) i.r5'
   FileWriteUTF16LE $report "sample${SUFFIX}=$sampleAttempts,dialog=$0,active=$3,initial=$4,redraw=$5$\r$\n"
   ${if} $3 P<> $0
     ${if} $sampleAttempts < 10
       Return
     ${endif}
-    FileClose $report
-    SetErrorLevel 19
-    Quit
+    !insertmacro failSample 19
   ${endif}
   ${if} $5 == 0
   ${orIf} $4 != ${EXPECTED}
-    FileClose $report
-    SetErrorLevel 20
-    Quit
+    !insertmacro failSample 20
   ${endif}
   StrCpy $sampleBody -1
   StrCpy $sampleFooter -1
@@ -74,7 +92,7 @@ Var samplePosted
   IntOp $6 $sampleButton | $buttonWitness
   System::Call 'user32::GetDlgCtrlID(p r1) i.r4'
   System::Call 'user32::GetWindowLongW(p r1, i -16) i.r5'
-  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r7'
+  SendMessage $0 0x8546 0 0 $7
   StrCpy $sampleTheme $7
   ; One failed bitmap must not discard evidence from the other surface.
   FileWriteUTF16LE $report "capture${SUFFIX}=$sampleAttempts,$sampleBody,$sampleFooter,$sampleButton,$buttonWitness,$4,$5,$sampleTheme$\r$\n"
@@ -90,17 +108,13 @@ Var samplePosted
     ${if} $sampleAttempts < 10
       Return
     ${endif}
-    FileClose $report
-    SetErrorLevel 19
-    Quit
+    !insertmacro failSample 19
   ${endif}
   IntOp $5 $5 & 15
   FileWriteUTF16LE $report "control${SUFFIX}=$4,$5$\r$\n"
   FileWriteUTF16LE $report "themed${SUFFIX}=$sampleTheme$\r$\nbody${SUFFIX}=$sampleBody$\r$\nfooter${SUFFIX}=$sampleFooter$\r$\nbutton${SUFFIX}=$sampleButton$\r$\nwitness${SUFFIX}=$buttonWitness$\r$\n"
   ${if} $sampleTheme != ${EXPECTED}
-    FileClose $report
-    SetErrorLevel 20
-    Quit
+    !insertmacro failSample 20
   ${endif}
 !macroend
 

@@ -205,6 +205,13 @@ Var testTrace
   FileWrite $testTrace "$testCase:@{EVENT}$\r$\n"
   FileClose $testTrace
 !macroend
+; The headless policy fixture has no page. Live delivery, lost
+; notifications and ticket reuse are tested by the navigation preview.
+!macro yabClaimKeepCheckbox
+  StrCpy $1 0
+  StrCmp $0 42 0 +2
+    StrCpy $1 1
+!macroend
 !macro yabReadKeepCheckbox
   @{if} $testReading != "failed"
     StrCpy $yabDataReading $testReading
@@ -295,9 +302,9 @@ Function un.onInit
   @{GetParameters} $R0
   @{GetOptions} $R0 "--uncheck" $R1
   @{ifNot} @{Errors}
-    StrCpy $yabKeepAppDataCheckbox 0
+    StrCpy $yabKeepAppDataCheckbox 42
     StrCpy $testReading 0
-    Push 0
+    Push 42
     Call un.yabDataChoiceChanged
     ReadEnvStr $testReading "YAB_PREVIEW_READING"
     StrCpy $R4 $testReading 7
@@ -323,7 +330,7 @@ Function un.onInit
         StrCpy $testReading $yabKeepAppData
       @{elseIf} $R5 == "target-again"
         StrCpy $testReading 0
-        Push 0
+        Push 42
         Call un.yabDataChoiceChanged
       @{endif}
       Call un.yabDataLeave
@@ -1952,6 +1959,8 @@ RequestExecutionLevel user
 XPStyle on
 Var report
 Var step
+Var sampleFailure
+!define YAB_WARNING_PREVIEW
 !include "${path.join(__dirname, 'modal-sample.nsh')}"
 Var expectedButton
 Page custom testPage
@@ -1986,6 +1995,8 @@ Function showWarnings
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDRETRY retried
   Abort "Retry was not preserved"
   retried:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-1=4$\r$\n"
   StrCpy $step 2
   StrCpy $sampleAttempts 0
@@ -1994,6 +2005,8 @@ Function showWarnings
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDCANCEL cancelled
   Abort "Cancel was not preserved"
   cancelled:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-2=2$\r$\n"
   StrCpy $step 3
   StrCpy $sampleAttempts 0
@@ -2002,6 +2015,8 @@ Function showWarnings
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDOK confirmed
   Abort "OK was not preserved"
   confirmed:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-3=1$\r$\n"
   StrCpy $step 4
   StrCpy $sampleAttempts 0
@@ -2010,6 +2025,8 @@ Function showWarnings
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDCANCEL declined
   Abort "Cancel was not preserved"
   declined:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-4=2$\r$\n"
   StrCpy $step 5
   StrCpy $sampleAttempts 0
@@ -2017,7 +2034,10 @@ Function showWarnings
   ; Windows uses IDCANCEL for the lone OK control but returns IDOK.
   StrCpy $expectedButton 2
   MessageBox MB_OK|MB_ICONSTOP "YAB 测试错误提示。" /SD IDOK
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-5=1$\r$\n"
+  warning_done:
   @{NSD_KillTimer} inspectWarning
   ; Leave the timer callback before closing the wizard's main message loop.
   !insertmacro postPreview $HWNDPARENT @{WM_CLOSE} 0 0
@@ -2045,6 +2065,7 @@ SectionEnd
     const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
     assert.ifError(run.error);
     const report = await fs.readFile(path.join(scratch, `result-${palette.name}.txt`), 'utf16le');
+    assert.doesNotMatch(report, /^sample-failure=/m, report);
     assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.\n' + report);
     const themed = palette.theme === 0 && !palette.contrast;
     for (let step = 1; step <= 5; step++) {
@@ -2263,6 +2284,112 @@ SectionEnd
   t.diagnostic(`Modern folder previews: ${scratch}`);
 });
 
+test('choice notifications stay single when the old control callback is absent or inactive', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('choice-delivery-');
+  const source = path.join(scratch, 'choice.nsi');
+  const executable = path.join(scratch, 'choice.exe');
+  // Exercise the same BindChoices entry point with a plain Win32 checkbox
+  // and with nsDialogs controls. Never remove or edit private control data.
+  await fs.writeFile(source, String.raw`
+Unicode true
+!include MUI2.nsh
+!include nsDialogs.nsh
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
+!addplugindir /x86-unicode "${path.resolve(__dirname, '../assets')}"
+Name "Isolated choice preview"
+OutFile "${executable}"
+RequestExecutionLevel user
+AutoCloseWindow true
+Var page
+Var box
+Var mode
+Var report
+Var calls
+Page custom create
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE English
+Function create
+  ShowWindow $HWNDPARENT 0
+  ReadEnvStr $mode "YAB_PREVIEW_DELIVERY"
+  FileOpen $report "$EXEDIR\result-$mode.txt" w
+  nsDialogs::Create 1018
+  Pop $page
+  @{if} $mode == "plain"
+    ; No nsDialogs registration or association at any point.
+    System::Call 'kernel32::GetModuleHandleW(p 0) p.r0'
+    System::Call 'user32::CreateWindowExW(i 0,w "Button",w "Keep",i 0x50010003,i 0,i 0,i 120,i 24,p $page,p 404,p r0,p 0) p.r0'
+    StrCpy $box $0
+  @{else}
+    @{NSD_CreateCheckbox} 0 0 100% 18u "Keep"
+    Pop $box
+    @{if} $mode != "unregistered"
+      @{NSD_OnClick} $box legacy
+    @{endif}
+  @{endif}
+  @{NSD_CreateTimer} drive 50
+  nsDialogs::Show
+FunctionEnd
+Function legacy
+  Pop $0
+  FileWrite $report "legacy=$mode$\r$\n"
+  @{if} $mode == "dropped"
+    Return
+  @{endif}
+  FileWrite $report "legacy-delivered$\r$\n"
+FunctionEnd
+Function chosen
+  Pop $0
+  SendMessage $page 0x8545 $0 0 $1
+  SendMessage $page 0x8544 $0 $1 $2
+  SendMessage $page 0x8549 $0 0 $3
+  @{if} $0 P= $box
+  @{andIf} $1 != 0
+  @{andIf} $3 P= $page
+    IntOp $calls $calls + 1
+    @{NSD_GetState} $box $4
+    FileWrite $report "click=$calls,$2,$4$\r$\n"
+  @{endif}
+FunctionEnd
+Function drive
+  @{NSD_KillTimer} drive
+  ; A before-sample records whether the library actually delivered this
+  ; notification. A live handle alone cannot establish registration.
+  StrCpy $calls 0
+  SendMessage $box @{BM_CLICK} 0 0
+  @{NSD_GetState} $box $0
+  FileWrite $report "before=$mode,$0$\r$\n"
+  GetFunctionAddress $0 chosen
+  YabInstallUI::BindChoices /NOUNLOAD $page $box 0 $0
+  Pop $0
+  FileWrite $report "bind=$0$\r$\n"
+  SendMessage $box @{BM_CLICK} 0 0
+  SendMessage $box @{BM_CLICK} 0 0
+  FileClose $report
+  !insertmacro previewNavigate 1
+FunctionEnd
+Section
+SectionEnd
+`.replaceAll('@{', '${'));
+  execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  for (const mode of ['unregistered', 'dropped', 'registered', 'plain']) {
+    execute(executable, [], { env: { ...process.env, YAB_PREVIEW_DELIVERY: mode } });
+    const lines = (await fs.readFile(path.join(scratch, `result-${mode}.txt`), 'ascii')).trim().split(/\r?\n/);
+    const before = lines.indexOf(`before=${mode},1`);
+    assert.ok(before >= 0, lines.join('\n'));
+    const prior = lines.slice(0, before);
+    if (prior.length) {
+      assert.ok(['dropped', 'registered'].includes(mode));
+      assert.deepEqual(prior, mode === 'registered' ? ['legacy=registered', 'legacy-delivered'] : ['legacy=dropped']);
+    }
+    t.diagnostic(`${mode} before binding: ${prior.join(',') || 'no legacy delivery'}`);
+    assert.deepEqual(lines.slice(before + 1), ['bind=1', 'click=1,1,0', 'click=2,1,1']);
+  }
+});
+
 test('real install-mode navigation clears elevation shields and paints the icon with its caption', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -2350,7 +2477,7 @@ Function .onInit
 FunctionEnd
 Function readShield
   GetDlgItem $0 $HWNDPARENT 1
-  System::Call 'user32::GetPropW(p r0, w "YAB.Shield") p.r1'
+  SendMessage $0 0x8547 0 0 $1
   System::Call 'user32::GetWindowRect(p r0, @r2)'
   System::Call '*$2(i.r3, i, i.r4, i)'
   IntOp $4 $4 - $3
@@ -2418,7 +2545,7 @@ Function driveModeShield
   GetDlgItem $0 $HWNDPARENT 1
   ${Array.from({ length: 3 }, () => String.raw`
   SendMessage $0 0x2E2 0 0
-  System::Call 'user32::GetPropW(p r0, w "YAB.ShieldExpansion") p.r1'
+  SendMessage $0 0x8548 0 0 $1
   FileWrite $report "dpi-reset=$1$\r$\n"
   SendMessage $0 0x2E3 0 0
   Call readShield

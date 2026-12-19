@@ -39,7 +39,17 @@ public static class YabDialogProbe {
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr window, string name);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(
+        IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint ms, out IntPtr result);
+    static bool ReadTheme(IntPtr window, string kind, out bool themed) {
+        themed = false;
+        if (kind != "message") return true;
+        IntPtr result;
+        if (SendMessageTimeout(window, 0x8546, IntPtr.Zero, IntPtr.Zero, 0x22, 500, out result) == IntPtr.Zero)
+            return false;
+        themed = result == new IntPtr(1);
+        return themed || result == IntPtr.Zero;
+    }
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
@@ -148,7 +158,11 @@ public static class YabDialogProbe {
                 }
                 attempts[prompt] = count + 1;
                 bool ready = kind != "message" || IsWindowVisible(window);
-                bool initiallyThemed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero;
+                bool initiallyThemed, themed;
+                if (!ReadTheme(window, kind, out initiallyThemed)) {
+                    failure = new InvalidOperationException("Initial theme query failed: " + prompt);
+                    return false;
+                }
                 bool redrawn = RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x185);
                 Thread.Sleep(160);
                 Rect rect; GetClientRect(window, out rect);
@@ -181,10 +195,14 @@ public static class YabDialogProbe {
                     return true;
                 }, IntPtr.Zero);
                 int buttonId = GetDlgCtrlID(button), style = GetWindowLong(button, -16);
+                if (!ReadTheme(window, kind, out themed)) {
+                    failure = new InvalidOperationException("Theme query failed after redraw: " + prompt);
+                    return false;
+                }
                 var sample = new YabPopupSample { Prompt = prompt, Thread = thread,
                     Attempt = count + 1, Ready = ready, ButtonWitness = colors[1],
                     InitiallyThemed = initiallyThemed, Redrawn = redrawn,
-                    Themed = GetProp(window, "YAB.MessageBox") != IntPtr.Zero,
+                    Themed = themed,
                     Body = body, Footer = footer, Button = colors[0], ButtonId = buttonId,
                     ButtonStyle = style == 0 ? -1 : style & 15,
                     StatusBackground = status, StatusCanvas = canvas, HeaderBackgrounds = headers };

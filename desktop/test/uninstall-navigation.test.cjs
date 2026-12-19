@@ -212,7 +212,7 @@ Function un.driveData
   @{NSD_GetState} $yabKeepAppDataCheckbox $0
   FileWriteUTF16LE $report "data=$installMode,$0,$1$\r$\n"
   System::Call 'user32::IsWindowEnabled(p $yabKeepAppDataCheckbox) i.r0'
-  System::Call 'user32::GetPropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+  SendMessage $yabDataDialog 0x8549 $yabKeepAppDataCheckbox 0 $1
   System::Call 'user32::GetParent(p $yabKeepAppDataCheckbox) p.r2'
   FileWriteUTF16LE $report "enabled=$0,keep=$yabKeepAppData$\r$\n"
   @{if} $0 == 0
@@ -246,8 +246,10 @@ Function un.driveData
       @{NSD_SetState} $yabKeepAppDataCheckbox @{BST_CHECKED}
     @{elseIf} $0 == "invalid"
       ; The notification was genuine, but this is no longer its control.
-      System::Call 'user32::RemovePropW(p $yabKeepAppDataCheckbox, w "YAB.KeepData") p.r1'
+      System::Call 'user32::SetParent(p $yabKeepAppDataCheckbox, p $HWNDPARENT) p.r1'
+      SendMessage $yabDataDialog 0x8549 $yabKeepAppDataCheckbox 0 $2
       @{if} $1 P= $yabDataDialog
+      @{andIf} $2 == 0
         FileWriteUTF16LE $report "ownership-lost$\r$\n"
       @{endif}
     @{endif}

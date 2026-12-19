@@ -39,7 +39,8 @@ module.exports = function checkTargets(desktop, compiler, scratch) {
   assert.match(init, /yabRequireUninstallRegistration[^]*?GetOptions[^]*?\/allusers[^]*?\/currentuser/);
   const page = template('multiUserUi');
   assert.match(page, /AllUsers .*BM_CLICK[^]*?CurrentUser .*BM_CLICK[^]*?MUI_PAGE_FUNCTION_CUSTOM SHOW/);
-  assert.match(ui, /NSD_OnClick.*CurrentUser un.yabScopeChanged[^]*?NSD_OnClick.*AllUsers un.yabScopeChanged/);
+  assert.match(ui, /Call un\.yabScopeShow/);
+  assert.match(product, /GetFunctionAddress \$0 un\.yabScopeChanged\s+YabInstallUI::BindChoices .*\.AllUsers .*\.CurrentUser \$0/);
   // The template's default BM_CLICK precedes SHOW. Only subsequent
   // notifications enter our replacement callback. Leave reads the final radio.
   assert.match(page, /Call un\.yabScopeLeave[^]*?UAC_RunElevated[^]*?Call un\.yabScopeApplied/);
@@ -57,7 +58,6 @@ module.exports = function checkTargets(desktop, compiler, scratch) {
   const header = between(product, '    Var yabKeepAppData\n', '    !ifdef YAB_UNINSTALL_SCOPE_PAGE')
     .replace('    Var yabUninstallLocation\n', '').replace('    Var yabDataDialog\n', '');
   const functions = between(product, '    Function un.yabDataChoiceChanged', '    !ifdef YAB_SAFE_DATA_REMOVAL')
-    .replace(/System::Call 'user32::RemovePropW.*'/, '')
     .replaceAll('$LOCALAPPDATA', '$EXEDIR\\local').replaceAll('$APPDATA', '$EXEDIR\\roaming');
   const source = String.raw`
 Unicode true
@@ -118,6 +118,13 @@ Var flow
 !macro yabUnregisteredUninstallNotice
   SetErrorLevel 6
   Quit
+!macroend
+; The headless policy fixture has no page. Live delivery, lost
+; notifications and ticket reuse are tested by the navigation preview.
+!macro yabClaimKeepCheckbox
+  StrCpy $1 0
+  StrCmp $0 42 0 +2
+    StrCpy $1 1
 !macroend
 !macro yabReadKeepCheckbox
   @{if} $reading != "failed"
