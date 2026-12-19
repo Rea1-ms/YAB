@@ -1,4 +1,6 @@
 'use strict';
+
+const { validFrame } = require('./native-preview.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs/promises');
@@ -64,6 +66,7 @@ test('desktop messages render both themes, preserve results and theme system fil
     assert.equal(results.file.canceled, true);
     const samples = JSON.parse((await fs.readFile(pixels, 'utf8')).replace(/^\uFEFF/, ''));
     assert.equal(samples.length, 1);
+    validFrame([samples[0].Body, samples[0].Footer]);
     for (const sample of samples) for (const color of [sample.Body, sample.Footer]) {
       assert.notEqual(color, -1);
       const channels = [color & 255, (color >> 8) & 255, (color >> 16) & 255];

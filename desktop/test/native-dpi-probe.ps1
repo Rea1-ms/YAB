@@ -9,8 +9,6 @@ $ErrorActionPreference = 'Stop'
 # Only move the isolated preview supplied by the test; never change display settings.
 if (-not $CheckDesktop) {
     [Console]::WriteLine('loading the native DPI probe')
-    $preview = Get-Process -Id $PreviewProcessId
-    if ($preview.Path -ne $Executable) { throw 'The preview executable does not match its process.' }
 }
 Add-Type -TypeDefinition @'
 using System;
@@ -71,7 +69,7 @@ public static class YabDpiProbe {
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
@@ -85,7 +83,12 @@ public static class YabDpiProbe {
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr value);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern int GetObjectW(IntPtr value, int size, out LogFont font);
-    [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint flags);
+    [DllImport("user32.dll", SetLastError=true)] static extern uint GetGuiResources(IntPtr process, uint flags);
+    public static uint CheckedCount(uint count, int error) {
+        if (count != 0) return count;
+        if (error != 0) throw new System.ComponentModel.Win32Exception(error, "GetGuiResources failed");
+        throw new InvalidOperationException("No GDI objects in a live preview");
+    }
     [DllImport("gdi32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateFontIndirectW(ref LogFont font);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int DrawTextW(IntPtr dc, string text, int count, ref Rect rect, uint flags);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, byte[] info, uint usage, out IntPtr bits, IntPtr section, uint offset);
@@ -135,10 +138,10 @@ public static class YabDpiProbe {
     static string Title(IntPtr window) {
         var text = new StringBuilder(256); GetWindowText(window, text, text.Capacity); return text.ToString();
     }
-    static IntPtr Find(int process, string title) {
+    static IntPtr Find(Process preview, string title) {
         var watch = Stopwatch.StartNew();
         string observed = "";
-        using var preview = Process.GetProcessById(process);
+        int process = preview.Id;
         while (watch.ElapsedMilliseconds < 10000) {
             if (preview.HasExited) throw new InvalidOperationException("DPI preview exited with code " + preview.ExitCode + " while waiting for " + title);
             IntPtr found = IntPtr.Zero;
@@ -165,7 +168,7 @@ public static class YabDpiProbe {
         if (parent != IntPtr.Zero) GetWindowRect(parent, out origin);
         return new int[] { rect.Left - origin.Left, rect.Top - origin.Top, rect.Right - rect.Left, rect.Bottom - rect.Top };
     }
-    static YabDpiSample Read(IntPtr window, string page, int monitor) {
+    static YabDpiSample Read(Process preview, IntPtr window, string page, int monitor) {
         IntPtr sidebar = IntPtr.Zero, status = IntPtr.Zero, progress = IntPtr.Zero;
         IntPtr originalStatus = IntPtr.Zero, originalProgress = IntPtr.Zero;
         var fonts = new List<YabDpiFont>();
@@ -191,10 +194,14 @@ public static class YabDpiProbe {
             Sidebar = Bounds(sidebar, window), Status = Bounds(status, window), OriginalStatus = Bounds(originalStatus, window),
             Progress = Bounds(progress, window), OriginalProgress = Bounds(originalProgress, window),
             Percent = progress == IntPtr.Zero ? -1 : SendMessage(progress, 0x408, IntPtr.Zero, IntPtr.Zero).ToInt32(),
-            Fonts = fonts, GdiObjects = GetGuiResources(Process.GetProcessById((int)Owner(window)).Handle, 0)
+            Fonts = fonts, GdiObjects = CheckedCount(GetGuiResources(preview.Handle, 0), Marshal.GetLastWin32Error())
         };
     }
-    static uint Owner(IntPtr window) { uint process; GetWindowThreadProcessId(window, out process); return process; }
+    static void CheckOwner(Process preview, IntPtr window) {
+        uint process;
+        if (preview.HasExited || GetWindowThreadProcessId(window, out process) == 0 || process != preview.Id)
+            throw new InvalidOperationException("Lost DPI preview ownership.");
+    }
     static void ReadFont(IntPtr window, List<YabDpiFont> fonts) {
         var type = new StringBuilder(40); GetClassName(window, type, type.Capacity);
         if (type.ToString() != "#32770" && type.ToString() != "Static" && type.ToString() != "Button"
@@ -229,7 +236,7 @@ public static class YabDpiProbe {
         CloseDesktop(desktop);
         return ActiveMonitors().Count == 0 ? "No active monitors in the Windows session." : null;
     }
-    public static List<YabDpiSample> Run(int process, string directory) {
+    public static List<YabDpiSample> Run(Process preview, string directory) {
         IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try {
             var monitors = ActiveMonitors();
@@ -237,27 +244,32 @@ public static class YabDpiProbe {
             var samples = new List<YabDpiSample>();
             foreach (string page in new string[] { "sidebar", "progress", "finish" }) {
                 Console.WriteLine("waiting for the " + page + " page");
-                IntPtr window = Find(process, "YAB-DPI-PREVIEW:" + page);
+                IntPtr window = Find(preview, "YAB-DPI-PREVIEW:" + page);
+                CheckOwner(preview, window);
                 Rect original; GetWindowRect(window, out original);
-                var initial = Read(window, page, -1);
+                var initial = Read(preview, window, page, -1);
                 for (int pass = 0; pass < 4; ++pass) {
                     for (int index = 0; index < monitors.Count; ++index) {
                         Console.WriteLine("sampling " + page + ", pass " + (pass + 1) + "/4, display " + (index + 1) + "/" + monitors.Count);
                         Rect target = monitors[index];
+                        CheckOwner(preview, window);
                         if (!SetWindowPos(window, IntPtr.Zero, target.Left + 20, target.Top + 20, 0, 0, 0x15))
                             throw new InvalidOperationException("Cannot move isolated preview.");
                         Thread.Sleep(180);
                         // Sending a benign message also synchronizes with its UI thread.
+                        CheckOwner(preview, window);
                         SendMessage(window, 0, IntPtr.Zero, IntPtr.Zero);
-                        var sample = Read(window, page, index);
+                        var sample = Read(preview, window, page, index);
                         sample.InitialFonts = initial.Fonts; sample.InitialDpi = initial.Dpi;
                         samples.Add(sample);
                         if (pass == 1) Capture(window, System.IO.Path.Combine(directory, page + "-" + index + ".bmp"));
                     }
                 }
+                CheckOwner(preview, window);
                 SetWindowPos(window, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x15);
                 if (page == "progress") System.IO.File.WriteAllText(System.IO.Path.Combine(directory, "progress-complete.txt"), "complete");
-                else PostMessage(window, 0x111, new IntPtr(1), IntPtr.Zero);
+                else if (!PostMessage(window, 0x111, new IntPtr(1), IntPtr.Zero))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Cannot advance " + page);
             }
             return samples;
         } finally { SetThreadDpiAwarenessContext(previous); }
@@ -268,11 +280,17 @@ if ($CheckDesktop) {
     @{ SkipReason = [YabDpiProbe]::DesktopUnavailableReason() } | ConvertTo-Json -Compress
     return
 }
+$preview = Get-Process -Id $PreviewProcessId
 try {
-    [YabDpiProbe]::Run($PreviewProcessId, (Split-Path $ReportPath)) | ConvertTo-Json -Depth 5 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
-    [Console]::WriteLine('waiting for the preview to close')
-    if (-not $preview.WaitForExit(10000)) { throw 'The finish page did not close the isolated DPI preview.' }
+    if ($preview.Path -ne $Executable) { throw 'The preview executable does not match its process.' }
+    try {
+        [YabDpiProbe]::Run($preview, (Split-Path $ReportPath)) | ConvertTo-Json -Depth 5 -AsArray | Set-Content -LiteralPath $ReportPath -Encoding utf8
+        [Console]::WriteLine('waiting for the preview to close')
+        if (-not $preview.WaitForExit(10000)) { throw 'The finish page did not close the isolated DPI preview.' }
+    } finally {
+        # This marker ends the preview's inert section; it never installs anything.
+        Set-Content -LiteralPath (Join-Path (Split-Path $Executable) 'complete.txt') -Value 'complete' -Encoding utf8
+    }
 } finally {
-    # This marker ends the preview's inert section; it never installs anything.
-    Set-Content -LiteralPath (Join-Path (Split-Path $Executable) 'complete.txt') -Value 'complete' -Encoding utf8
+    $preview.Dispose()
 }

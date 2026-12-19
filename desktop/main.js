@@ -41,7 +41,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { randomBytes } = require('crypto');
-const { readWebSettings, probePort } = require('./webui.cjs');
+const { readWebSettings, probePort, isLoopback } = require('./webui.cjs');
 const { spawn } = require('child_process');
 const { desktopLocations, migrateDesktopData, copyExistingFile, prepareRuntime, recordRuntime } = require('./runtime.cjs');
 const { loadRuntimeSettings } = require('./runtime-settings.cjs');
@@ -94,6 +94,13 @@ const desktopUpdateToken = randomBytes(32).toString('hex');
 const preparation = new AbortController();
 const logLines = []; // 后端 stdout/stderr 环形缓冲
 const startup = new StartupProgress(app.getVersion());
+const { journal, connectStream, redact, describeFailure } = require('./diagnostics.cjs');
+const diagnostic = journal(dataPath, desktopUpdateToken);
+const streams = new Set();
+process.on('exit', () => { for (const finish of streams) finish(); });
+process.on('uncaughtExceptionMonitor', err => diagnostic(4, describeFailure(err)));
+process.on('unhandledRejection', err => diagnostic(4, describeFailure(err)));
+app.on('render-process-gone', (_, contents, details) => diagnostic(4, details.reason));
 const windowModeFile = path.join(dataPath, 'desktop-settings.json');
 const windowMode = new WindowMemoryMode({
   canRelease: () => !quitting && !desktopUpdateBusy && backend?.healthy && startup.state.status === 'complete'
@@ -106,10 +113,18 @@ const windowMode = new WindowMemoryMode({
     checkboxLabel: '下次不再提示', checkboxChecked: true }, { hideParentOnResponse: true }),
   save: action => saveWindowMode(windowModeFile, action),
   onError: error => showMessage(mainWindow, { type: 'error', message: '无法保存关闭窗口设置',
-    detail: error.message, buttons: ['确定'] }),
+    detail: redact(error.message, desktopUpdateToken), buttons: ['确定'] }),
 });
 attachWindowSettings(ipcMain, { mode: windowMode, filename: windowModeFile,
   getWindow: () => mainWindow, pageUrl: () => mainPageUrl() });
+const hotkeys = SMOKE_MODE ? null : require('./hotkeys.cjs').attachHotkeys({
+  ipcMain, registry: require('electron').globalShortcut, filename: path.join(dataPath, 'hotkeys.json'),
+  getWindow: () => mainWindow, pageUrl: mainPageUrl,
+  ready: () => backend?.healthy && !backendExit && !quitting && !desktopUpdateBusy
+    && isLoopback(connectHost),
+  request: body => desktopRequest('/api/desktop-shortcuts', body),
+  failed: () => diagnostic(2, '全局快捷键请求失败'),
+});
 const backendRecovery = new BackendRecovery({
   isQuitting: () => quitting || desktopUpdateBusy,
   log,
@@ -129,12 +144,15 @@ const isWindows = () => process.platform === 'win32';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function log(message) {
+  message = redact(message, desktopUpdateToken);
+  diagnostic(1, message);
   console.log(`[yab-desktop] ${message}`);
   startup.append(`[启动] ${message}\n`);
 }
 
-function pushBackendLog(chunk) {
-  const text = chunk.toString();
+function pushBackendLog(chunk, source = 'setup') {
+  const text = redact(chunk, desktopUpdateToken);
+  diagnostic(source === 'stderr' ? 3 : 1, text.trimEnd(), source);
   process.stdout.write(text); // 转发到控制台
   startup.append(text);
   for (const line of text.split(/\r?\n/)) {
@@ -194,10 +212,10 @@ async function resolveRepoRoot() {
         break;
       } catch (error) {
         if (SMOKE_MODE || preparation.signal.aborted) throw error;
-        startup.fail(error.message);
+        startup.fail(redact(error.message, desktopUpdateToken));
         if (online) {
           const choice = await showMessage(mainWindow, { type: 'error', message: '运行环境准备失败',
-            detail: error.message, buttons: ['调整设置并重试', '退出'], defaultId: 0, cancelId: 1 });
+            detail: redact(error.message, desktopUpdateToken), buttons: ['调整设置并重试', '退出'], defaultId: 0, cancelId: 1 });
           if (choice.response === 0 && await openRuntimeWindow({ ...windowOptions, initial: true })) continue;
         }
         throw error;
@@ -268,6 +286,7 @@ function trySpawnCandidate(candidate, listenArgs, root, { recovery = false } = {
           ...(packagedRuntime ? { YAB_DATA_DIR: packagedRuntime.dataRoot, YAB_OCR_DATA_DIR: packagedRuntime.ocrRoot } : {}),
           YAB_DESKTOP_PORT_OVERRIDE: process.env.BAAS_DESKTOP_PORT ? '1' : '',
           YAB_DESKTOP_RECOVERY: recovery ? '1' : '',
+          YAB_LOG_ROOT: dataPath,
           YAB_DESKTOP_UPDATE_TOKEN: desktopUpdateToken,
           PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -299,10 +318,11 @@ function trySpawnCandidate(candidate, listenArgs, root, { recovery = false } = {
         log(`后端进程退出: code=${code} signal=${signal}`);
       }
     });
-    child.stdout.on('data', pushBackendLog);
-    child.stderr.on('data', pushBackendLog);
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
+    for (const name of ['stdout', 'stderr']) {
+      const finish = connectStream(child[name], line => pushBackendLog(line + '\n', name), desktopUpdateToken);
+      streams.add(finish);
+      child[name].once('close', () => streams.delete(finish));
+    }
   });
 }
 
@@ -339,6 +359,7 @@ async function launchBackend(root, port, options = {}) {
     }
     if (await healthCheck(port, Boolean(packagedRuntime) || options.recovery)) {
       backend.healthy = true;
+      hotkeys?.poll();
       log(`后端就绪: ${mainPageUrl()}`);
       return;
     }
@@ -449,10 +470,14 @@ function killBackendTree(strict = false) {
 }
 
 function updateBackendRequest(action) {
+  return desktopRequest('/api/desktop-update', { action });
+}
+
+function desktopRequest(endpoint, payload) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json', 'X-Yab-Desktop-Token': desktopUpdateToken };
     if (process.env.BAAS_WEBUI_TOKEN) headers.Authorization = `Bearer ${process.env.BAAS_WEBUI_TOKEN}`;
-    const request = http.request({ host: connectHost, port: serverPort, path: '/api/desktop-update',
+    const request = http.request({ host: connectHost, port: serverPort, path: endpoint,
       method: 'POST', headers, timeout: 5000 }, response => {
       let body = '';
       response.setEncoding('utf8');
@@ -468,7 +493,7 @@ function updateBackendRequest(action) {
     });
     request.on('error', reject);
     request.on('timeout', () => request.destroy(new Error('更新准备请求超时')));
-    request.end(JSON.stringify({ action }));
+    request.end(JSON.stringify(payload));
   });
 }
 
@@ -525,6 +550,8 @@ async function configureDesktopUpdates() {
 
 // 统一退出：弹窗（GUI 模式）→ 杀进程树 → app.exit(code)。可重入保护。
 async function fatalExit(title, message, code = 1) {
+  message = redact(message, desktopUpdateToken);
+  diagnostic(4, message);
   if (quitting) return;
   quitting = true;
   if (SMOKE_MODE) {
@@ -537,9 +564,10 @@ async function fatalExit(title, message, code = 1) {
       }
       await showMessage(mainWindow, { type: 'error', title, message: title, detail: message, buttons: ['退出'] });
     } catch (err) {
-      console.error(`弹窗失败: ${err.message}\n${message}`);
+      console.error(`弹窗失败: ${redact(err.message, desktopUpdateToken)}\n${message}`);
     }
   }
+  hotkeys?.close();
   await killBackendTree();
   if (tray) {
     tray.destroy();
@@ -628,7 +656,7 @@ async function showMainWindow() {
     return await windowMode.show(state => createMainWindow({ restoring: true, state }));
   } catch (error) {
     if (!quitting) await showMessage(null, { type: 'error', title: '无法打开主窗口',
-      message: '无法打开主窗口', detail: error.message, buttons: ['确定'] });
+      message: '无法打开主窗口', detail: redact(error.message, desktopUpdateToken), buttons: ['确定'] });
     return null;
   }
 }
@@ -676,7 +704,7 @@ function createTray() {
             userData: app.getPath('userData') });
         } catch (error) {
           await showMessage(mainWindow, { type: 'error', title: '无法打开运行环境设置',
-            message: '无法打开运行环境设置', detail: error.message, buttons: ['确定'] });
+            message: '无法打开运行环境设置', detail: redact(error.message, desktopUpdateToken), buttons: ['确定'] });
         }
       } }] : []),
       { type: 'separator' },
@@ -711,7 +739,7 @@ async function runGui() {
     void desktopUpdater.startAutoChecks().catch(() => log('启动更新检查未能完成'));
   } catch (err) {
     await app.whenReady();
-    await fatalExit('YAB 启动失败', String((err && err.message) || err));
+    await fatalExit('YAB 启动失败', redact((err && err.message) || err, desktopUpdateToken));
   }
 }
 
@@ -730,7 +758,7 @@ async function runSmoke() {
     await killBackendTree();
     app.exit(0);
   } catch (err) {
-    console.error(`SMOKE FAIL: ${String((err && err.message) || err)}`);
+    console.error(`SMOKE FAIL: ${redact((err && err.message) || err, desktopUpdateToken)}`);
     await killBackendTree();
     app.exit(1);
   }
@@ -738,7 +766,9 @@ async function runSmoke() {
 
 // ------------------------------ 生命周期 ------------------------------
 
+app.on('will-quit', () => hotkeys?.close());
 app.on('before-quit', (event) => {
+  hotkeys?.close();
   if (quitting) return;
   desktopUpdater?.stopAutoChecks();
   if (desktopUpdater?.snapshot().phase === 'installing' && updateBackendStopped) {

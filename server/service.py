@@ -2,22 +2,26 @@ import asyncio
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import threading
 import time
-from dataclasses import asdict
+from uuid import uuid4
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from core.config.config_io import (
     EVENT_SETTINGS,
     KNOWN_EVENTS,
     ConfigFileError,
+    RevisionConflict,
     config_lock,
     read_events,
     read_main_config,
     update_events,
     validate_event_settings,
 )
+from core.redact import redact
 from core.paths import profiles_dir
 from server.hub import Hub
 
@@ -71,6 +75,15 @@ def get_version():
     return str(project_metadata().get('project', {}).get('version', 'dev'))
 
 
+@dataclass
+class _ShortcutRun:
+    config: str
+    run_id: str
+    keys: set[str]
+    stopping: bool = False
+    finished: bool = False
+
+
 class BaasService:
     """
     Glue between the web server and BAAS core: holds the OCR `Main` singleton
@@ -85,9 +98,12 @@ class BaasService:
         self.ocr_error = None
         self.threads = {}  # config -> Baas_thread
         self.workers = {}  # config -> threading.Thread
-        self.states = {}  # config -> dict(running, button, current, waiting)
+        self.states = {}  # config -> dict(running, button, current, waiting, runtime_device)
         self._control_lock = threading.RLock()
+        self._shortcut_sequences = {}  # Main-process request numbers, scoped by profile.
+        self._shortcut_runs = {}  # worker -> launch and stop accelerators, under _control_lock
         self._stop_events = {}
+        self._exit_codes = {}
         self._desktop_update_pending = False
         self.config_errors = {}
         self.listener = None
@@ -96,7 +112,7 @@ class BaasService:
         self.plugins = PluginManager(data_path('plugins').parent, self, profile_root=profiles_dir())
 
     def report_config_error(self, config, error):
-        self.config_errors[config] = error
+        self.config_errors[config] = redact(error)
         self.hub.log(config, 3, error)
 
     def provide_config_scan(self):
@@ -149,13 +165,16 @@ class BaasService:
     def get_state(self, config):
         config_path(config, require_exists=False)
         with self._control_lock:
-            return self.states.setdefault(
-                config, {'running': False, 'button': '启动', 'current': '', 'waiting': []})
+            return self.states.setdefault(config, {
+                'running': False, 'button': '启动', 'current': '', 'waiting': [], 'runtime_device': None,
+                'mode': None, 'run_id': None, 'started_at': None, 'ended_at': None, 'exit_code': None,
+            }).copy()
 
     def _set_state(self, config, **patch):
         with self._control_lock:
             state = self.get_state(config)
             state.update(patch)
+            self.states[config] = state
             self.hub.push(f'State:{config}', 'full', dict(state))
 
     def _busy(self, config):
@@ -179,9 +198,9 @@ class BaasService:
                     self._autostart()
             except Exception as e:
                 self.ocr_ready = False
-                self.ocr_error = str(e)
-                self.hub.log('__server__', 3, f'OCR init failed: {e}')
-                self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': str(e)})
+                self.ocr_error = redact(e)
+                self.hub.log(None, 3, f'OCR init failed: {e}')
+                self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': self.ocr_error})
 
         threading.Thread(target=_init, daemon=True, name='baas-ocr-init').start()
 
@@ -193,7 +212,7 @@ class BaasService:
                 if ConfigSet(item['dir']).get('autostart'):
                     self.start(item['dir'])
             except Exception as e:
-                self.hub.log('__server__', 3, f'autostart {item["dir"]} failed: {e}')
+                self.hub.log(None, 3, f'autostart {item["dir"]} failed: {e}')
 
     # ---------- log / signal callbacks ----------
 
@@ -204,11 +223,15 @@ class BaasService:
         with self._control_lock:
             worker = self.workers.get(config)
             if state == '启动' and worker is not None and worker.is_alive():
-                self._set_state(config, running=True, button='停止', current='正在停止')
+                self._set_state(config, running=True, button='停止', current='正在停止', runtime_device=None)
+            elif state == '停止':
+                self._set_state(config, button=state, running=True)
             else:
-                self._set_state(config, button=state, running=(state == '停止'))
+                self._set_state(config, button=state, running=False, runtime_device=None)
 
     def _on_update(self, config, tasks):
+        if config in self._exit_codes:
+            return
         tasks = list(tasks)
         if tasks == ['暂无任务']:
             self._set_state(config, current='暂无任务', waiting=[])
@@ -216,8 +239,12 @@ class BaasService:
             self._set_state(config, current=tasks[0] if tasks else '', waiting=tasks[1:])
 
     def _on_exit(self, config, code):
-        self._on_button(config, '启动')
-        self.hub.log(config, 1, '-- YAB Exited --')
+        with self._control_lock:
+            if type(code) is not int or config not in self._stop_events or config in self._exit_codes:
+                return
+            self._exit_codes[config] = code
+            self._on_button(config, '启动')
+            self.hub.log(config, 1, '-- YAB Exited --')
 
     # ---------- script control ----------
 
@@ -225,13 +252,118 @@ class BaasService:
         from core.config.config_set import ConfigSet
         # a fresh Baas_thread per start, same as the old GUI (unique hash name)
         name = f'{config}-{time.time_ns()}'
-        return self.main.get_thread(
+        task = None
+
+        def owned(handler):
+            def emit(*args):
+                with self._control_lock:
+                    if task is not None and self.threads.get(config) is task:
+                        handler(config, *args)
+            return _Signal(emit)
+
+        task = self.main.get_thread(
             ConfigSet(config), name=name,
-            logger_signal=_Signal(lambda level, msg: self._on_log(config, level, msg)),
-            button_signal=_Signal(lambda state: self._on_button(config, state)),
-            update_signal=_Signal(lambda tasks: self._on_update(config, tasks)),
-            exit_signal=_Signal(lambda code: self._on_exit(config, code)),
+            logger_signal=owned(self._on_log),
+            button_signal=owned(self._on_button),
+            update_signal=owned(self._on_update),
+            exit_signal=owned(self._on_exit),
         )
+        return task
+
+    def control(self, config, action, params):
+        # Legacy UI commands are unconditional. Maintenance names the run under the launch lock.
+        if not params:
+            return self.start(config) if action == 'start' else self.stop(config)
+        with self._control_lock:
+            state = self.get_state(config)
+            if (not state['run_id'] or state['run_id'] != params.get('run_id')
+                    or state['mode'] != 'scheduler' or state['current'] == '正在停止'
+                    or state['running'] != (action == 'stop')):
+                raise ValueError('运行已变化')
+            if action == 'stop':
+                self.stop(config)
+                return state['run_id']
+            if self._busy(config) or state['exit_code'] != 130:
+                raise ValueError('不能恢复此运行')
+            self.start(config)
+            return self.get_state(config)['run_id']
+
+    def _finish(self, config, code):
+        self._exit_codes.pop(config, None)
+        self.threads.pop(config, None)
+        self._stop_events.pop(config, None)
+        self._set_state(config, running=False, button='启动', current='', waiting=[],
+                        runtime_device=None, ended_at=time.time(), exit_code=code)
+        run = self._shortcut_runs.get(threading.current_thread())
+        if run and run.config == config and run.run_id == self.states[config]['run_id']:
+            run.finished = True
+
+    @staticmethod
+    def shortcut_id(config):
+        # A recreated directory must not inherit the old binding, even after a restart.
+        path = config_path(config)
+        if path != profiles_dir().resolve() / config or path.name != config:
+            raise ValueError('无效的配置目录')
+        info = path.stat()
+        if not info.st_ino:
+            raise ValueError('无法确定配置目录')
+        birth = getattr(info, 'st_birthtime_ns', info.st_ctime_ns if os.name == 'nt' else 0)
+        return f'{info.st_dev:x}.{info.st_ino:x}.{birth:x}'
+
+    def shortcut_profiles(self):
+        profiles = {}
+        for name in os.listdir(profiles_dir()):
+            try:
+                if (profiles_dir() / name).is_file():
+                    continue
+                profiles[name] = self.shortcut_id(name)
+            except (OSError, ValueError):
+                # Presence without a verified identity suspends a binding. Only
+                # absence from a successful listing confirms directory removal.
+                profiles[name] = None
+        return profiles
+
+    def settle_shortcut(self, config, sequence):
+        # Waiting for this lock also waits for any accepted start/stop to finish.
+        # If a timed-out request arrives later, its sequence is already consumed.
+        with self._control_lock:
+            self._shortcut_sequences[config] = max(sequence, self._shortcut_sequences.get(config, 0))
+
+    def toggle_shortcut(self, config, identity, sequence=None, key=None):
+        with self._control_lock:
+            if sequence is not None:
+                if sequence <= self._shortcut_sequences.get(config, 0):
+                    raise ValueError('快捷键请求已失效')
+                self._shortcut_sequences[config] = sequence
+            if not identity or self.shortcut_id(config) != identity or self._desktop_update_pending:
+                raise ValueError('配置已变更')
+            # A stop acknowledgement is not proof of exit. Only the original
+            # worker can mark its run finished; it must also have returned.
+            for worker, run in list(self._shortcut_runs.items()):
+                if run.finished and not worker.is_alive():
+                    del self._shortcut_runs[worker]
+                elif key in run.keys and (run.stopping or run.finished or not worker.is_alive()
+                                          or self.get_state(run.config)['run_id'] != run.run_id):
+                    return False
+            state = self.get_state(config)
+            if self._busy(config):
+                if (not state['running'] or state['mode'] != 'scheduler'
+                        or state['current'] == '正在停止' or config in self._exit_codes):
+                    raise ValueError('配置正在执行单次任务或退出')
+                if key:
+                    worker = self.workers.get(config)
+                    if not worker or not state['run_id'] or not worker.is_alive():
+                        raise ValueError('无法确认运行状态')
+                    run = self._shortcut_runs.setdefault(worker, _ShortcutRun(config, state['run_id'], set()))
+                    run.keys.add(key)
+                self.stop(config)
+            else:
+                self.start(config)
+                if key:
+                    # The launch lock also prevents the worker finishing before
+                    # its identity has been recorded for other stop entry points.
+                    self._shortcut_runs[self.workers[config]] = _ShortcutRun(
+                        config, self.get_state(config)['run_id'], {key})
 
     def start(self, config):
         return self._launch(config)
@@ -247,24 +379,24 @@ class BaasService:
                 if task is not None:
                     raise ValueError('配置正在运行，请先停止')
                 return
-            t = self._create_thread(config)
-            cancelled = threading.Event()
-            args = (config, t, task, cancelled)
-            if plugin is not None:
-                args += (plugin,)
-            worker = threading.Thread(target=self._run, args=args,
-                                      daemon=True, name=f'baas-{config}')
-            self.threads[config] = t
-            self.workers[config] = worker
-            self._stop_events[config] = cancelled
-            self._set_state(config, running=True, button='停止', current='初始化', waiting=[])
+            self._set_state(config, running=True, button='停止', current='初始化', waiting=[],
+                            runtime_device=None, mode='scheduler' if task is None else 'single',
+                            run_id=uuid4().hex, started_at=time.time(), ended_at=None, exit_code=None)
             try:
+                t = self._create_thread(config)
+                cancelled = threading.Event()
+                args = (config, t, task, cancelled)
+                if plugin is not None:
+                    args += (plugin,)
+                worker = threading.Thread(target=self._run, args=args,
+                                          daemon=True, name=f'baas-{config}')
+                self.threads[config] = t
+                self.workers[config] = worker
+                self._stop_events[config] = cancelled
                 worker.start()
             except Exception:
-                self._set_state(config, running=False, button='启动', current='', waiting=[])
-                self.threads.pop(config, None)
+                self._finish(config, 1)
                 self.workers.pop(config, None)
-                self._stop_events.pop(config, None)
                 raise
 
             if plugin is not None:
@@ -272,36 +404,64 @@ class BaasService:
 
     def _run(self, config, t, task, cancelled, plugin=None):
         result = error = None
+        initialized = False
+        confirmed = None
+
+        def record_failure(exc):
+            nonlocal error
+            error = exc
+            with self._control_lock:
+                if self.threads.get(config) is t:
+                    self._exit_codes.setdefault(config, 1)
+
+        def report_device(serial):
+            nonlocal confirmed
+            with self._control_lock:
+                if self.threads.get(config) is not t or cancelled.is_set():
+                    return
+                state = self.get_state(config)
+                if state['current'] == '正在停止' or not state['running']:
+                    return
+                confirmed = serial
+                if initialized and state['runtime_device'] != serial:
+                    self._set_state(config, runtime_device=serial)
+
         try:
+            t.device_signal = _Signal(report_device)
             if cancelled.is_set():
                 return
             if not t.init_all_data():
-                error = RuntimeError('设备初始化失败')
+                record_failure(RuntimeError('设备初始化失败'))
                 self.hub.log(config, 3, 'Initialization Failed')
                 return
+            with self._control_lock:
+                if self.threads.get(config) is not t:
+                    return
+                initialized = True
+                report_device(confirmed)
+                if task is not None and not cancelled.is_set():
+                    self._set_state(config, current=task)
             if cancelled.is_set():
                 t.send('stop')
                 return
             if plugin is not None:
                 handler, _ = plugin
-                self._set_state(config, current=task)
                 result = handler(t)
             elif task is None:
                 self.hub.log(config, 1, 'Starting YAB...')
                 t.send('start')
             else:
-                self._set_state(config, current=task)
                 self.hub.log(config, 1, f'Run task: {task}')
-                t.send('solve', task)
+                if t.send('solve', task) is False:
+                    record_failure(RuntimeError('单次任务未完成'))
         except Exception as e:
-            error = e
+            record_failure(e)
             self.hub.log(config, 3, f'Script error: {e}')
         finally:
             with self._control_lock:
                 if self.threads.get(config) is t:
-                    self._set_state(config, running=False, button='启动', current='', waiting=[])
-                    self.threads.pop(config, None)
-                    self._stop_events.pop(config, None)
+                    # Preserve the first exit or stop result until the worker has finished.
+                    self._finish(config, self._exit_codes.get(config, 0))
             if plugin is not None:
                 _, outcome = plugin
                 if cancelled.is_set():
@@ -314,16 +474,25 @@ class BaasService:
     def stop(self, config):
         config_path(config)
         with self._control_lock:
+            # Panel, numbered control and shortcut stops share this path.
+            # Protect both the launch key and any distinct stop key, even if
+            # notifying the worker raises or its public status is incomplete.
+            run = self._shortcut_runs.get(self.workers.get(config))
+            if run:
+                run.stopping = True
             t = self.threads.get(config)
             cancelled = self._stop_events.get(config)
             if cancelled is not None:
+                self._exit_codes.setdefault(config, 130)
                 cancelled.set()
             if t is not None:
+                self._set_state(config, running=True, button='停止', current='正在停止', runtime_device=None)
                 t.send('stop')
-                self._set_state(config, running=True, button='停止', current='正在停止')
                 self.hub.log(config, 1, 'Stop requested by user')
 
     def run_task(self, config, task):
+        if not isinstance(task, str) or not task.strip():
+            raise ValueError('单次任务名称不能为空')
         return self._launch(config, task)
 
     # ---------- plugin actions ----------
@@ -397,26 +566,61 @@ class BaasService:
 
     def config_set(self, config, params):
         if params['key'] == 'name':
-            return self.config_rename(config, params['value'])
-        self.config_set_fields(config, {'values': {params['key']: params['value']}})
+            return self.config_rename(config, params['value'], params.get('revision'))
+        return self.config_set_fields(config, {'revision': params.get('revision'), 'values': {params['key']: params['value']}})
 
     def config_set_fields(self, config, params):
-        from core.config.config_set import ConfigSet
         values = params.get('values')
         if not isinstance(values, dict) or not values or 'name' in values:
             raise ValueError('无效的配置修改')
-        self._usable_profile(config)
-        ConfigSet(config).set_fields(values)
-        self.hub.push_full(f'ConfigArg:{config}')
-        if 'server' in values:
-            self.hub.push_full(f'Panels:{config}')
+        return self._write_fields(config, values, params.get('revision'))
+
+    def _write_fields(self, config, values, expected):
+        from core.config.config_set import ConfigSet
+        with self._control_lock, config_lock:
+            self._usable_profile(config)
+            try:
+                if not isinstance(expected, str) or not expected:
+                    raise RevisionConflict()
+                written = ConfigSet(config).set_fields(values, expected=expected)
+                snapshot = self.provide_config_arg(config)
+                if snapshot['_revision'] != written:
+                    raise RevisionConflict()
+            except RevisionConflict:
+                return {'type': 'conflict', 'snapshot': self.provide_config_arg(config)}
+            if 'name' in values:
+                self.hub.push_full('ConfigScan')
+            self.hub.push_full(f'ConfigArg:{config}')
+            if 'server' in values:
+                self.hub.push_full(f'Panels:{config}')
+            return {'type': 'ack', 'snapshot': snapshot}
+
+    @staticmethod
+    def _preserve_legacy_logs(path):
+        # Older source builds wrote logs inside the profile named "logs".
+        if path.name.casefold() != 'logs' or path.parent != Path('config').resolve():
+            return
+        archive = Path('logs/legacy') / uuid4().hex
+        for file in path.iterdir():
+            if not re.fullmatch(r'yab-(?:system|desktop|tasks)(?:\.[1-9])?\.jsonl', file.name):
+                continue
+            if (archive.parent.resolve() != Path.cwd() / 'logs/legacy' or file.is_symlink()
+                    or not file.is_file() or file.stat().st_nlink != 1):
+                raise ValueError('历史日志归档目录不可用')
+            archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+            file.rename(archive / file.name)
 
     def config_add(self, name):
         from core.config.config_init import check_config
         from core.config.config_set import ConfigSet
         path = config_path(name, require_exists=False)
         if path.exists():
-            raise ValueError(f'Config already exists: {name}')
+            if (not path.is_dir() or name.casefold() != 'logs' or path.name != name
+                    or path.parent != Path('config').resolve() or (path / 'config.json').exists()):
+                raise ValueError(f'Config already exists: {name}')
+            self._preserve_legacy_logs(path)
+            if any(path.iterdir()):
+                raise ValueError(f'Config already exists: {name}')
         check_config([name])
         ConfigSet(name).set('name', name)
         self.hub.push_full('ConfigScan')
@@ -428,17 +632,15 @@ class BaasService:
                 raise ValueError('default_config 不允许删除')
             if self._busy(name) or self.plugins.active_jobs(name):
                 raise ValueError('配置正在运行，请先停止')
+            self._preserve_legacy_logs(path)
             shutil.rmtree(path)
             self.hub.push_full('ConfigScan')
 
-    def config_rename(self, config, new_name):
-        from core.config.config_set import ConfigSet
+    def config_rename(self, config, new_name, revision=None):
         self._usable_profile(config)
         if not isinstance(new_name, str) or not new_name.strip():
             raise ValueError('名称不能为空')
-        ConfigSet(config).set('name', new_name.strip())
-        self.hub.push_full('ConfigScan')
-        self.hub.push_full(f'ConfigArg:{config}')
+        return self._write_fields(config, {'name': new_name.strip()}, revision)
 
     # ---------- topic providers ----------
 
@@ -457,7 +659,6 @@ class BaasService:
     def set_sweep(self, config, params):
         """Set mainlinePriority / hardPriority and refresh the companion
         unfinished task lists, replicating the old GUI panel logic."""
-        from core.config.config_set import ConfigSet
         from module.explore_tasks.sweep_task import read_task
         self._usable_profile(config)
         key = params.get('key')
@@ -466,17 +667,15 @@ class BaasService:
         is_normal = key == 'mainlinePriority'
         raw = str(params.get('value', ''))
         content = raw.replace(' ', '').replace('，', ',')
-        cs = ConfigSet(config)
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
         tasks = [list(read_task(item, is_normal)) for item in content.split(',')] if content else []
-        cs.set_fields({key: content, companion: tasks})
-        self.hub.push_full(f'ConfigArg:{config}')
-        return content
+        return self._write_fields(config, {key: content, companion: tasks}, params.get('revision'))
 
     def provide_config_arg(self, config):
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
-        return asdict(ConfigSet(config).config)
+        cs = ConfigSet(config)
+        return {**asdict(cs.config), '_revision': cs.revision}
 
     def provide_event_config(self, config):
         folder = self._usable_profile(config)

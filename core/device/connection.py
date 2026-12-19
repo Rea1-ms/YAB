@@ -10,8 +10,10 @@ from core.device.adb_devices import connect_device, device_serial, split_serial
 
 # reference : [ https://github.com/LmeSzinc/AzurLaneAutoScript/blob/master/module/device/connection.py ]
 class Connection:
+    device_signal = None
 
     def __init__(self, Baas_instance):
+        self.device_signal = getattr(Baas_instance, 'device_signal', None)
         self.Baas_thread = Baas_instance
         self.logger = Baas_instance.get_logger()
         self.config_set = Baas_instance.get_config()
@@ -204,7 +206,12 @@ class Connection:
         except ValueError:
             return False
 
+    def _report_device(self, serial):
+        if self.device_signal is not None:
+            self.device_signal.emit(serial)
+
     def set_serial(self, serial):
+        self._report_device(None)
         ip, port = split_serial(serial)
         self.config_set.set('adbIP', ip)
         self.config_set.set('adbPort', port)
@@ -296,6 +303,7 @@ class Connection:
         return []
 
     def kill_adb(self):
+        self._report_device(None)
         self.logger.info("Kill ADB Server")
         adb.server_kill()
 
@@ -338,10 +346,12 @@ class Connection:
         return ""
 
     def adb_connect(self):
+        self._report_device(None)
         host, port = split_serial(self.serial)
         for _ in range(3):
             try:
-                connect_device(host, port)
+                confirmed = connect_device(host, port)
+                self._report_device(confirmed['serial'])
                 self.logger.info(f'Device connected: {self.serial}')
                 return True
             except (AdbError, RuntimeError) as exc:

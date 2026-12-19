@@ -269,13 +269,15 @@ async function verifyBundle(bundle, manifest, progress = () => {}) {
   }
 }
 
+const { connectStream, redact } = require('./diagnostics.cjs');
+
 function runProcess(command, args, { cwd, env, signal, output }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, signal, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const tail = [];
     for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding('utf8');
-      stream.on('data', text => {
+      connectStream(stream, line => {
+        const text = line + '\n';
         output(text);
         tail.push(text);
         if (tail.length > 20) tail.shift();
@@ -293,9 +295,18 @@ async function prepareRuntime(bundle, userData, options = {}) {
   const signal = options.signal;
   let env = runtimeEnvironment(false, userData);
   await fs.mkdir(userData, { recursive: true });
-  const log = await fs.open(path.join(userData, 'desktop-setup.log'), 'a');
-  const pendingWrites = [];
-  const output = text => { pendingWrites.push(log.write(text)); options.output?.(text); };
+  const filename = path.join(userData, 'desktop-setup.log');
+  const stat = await fs.lstat(filename).catch(() => null);
+  const log = !stat || (stat.isFile() && stat.nlink === 1)
+    ? await fs.open(filename, 'w', 0o600).catch(() => null) : null;
+  let pending = Promise.resolve(), remaining = 10 * 1024 * 1024;
+  const output = chunk => {
+    const text = redact(chunk);
+    if (log && (remaining -= Buffer.byteLength(text)) >= 0) {
+      pending = pending.then(() => log.write(text)).catch(() => {});
+    }
+    options.output?.(text);
+  };
   const execute = (command, args, cwd = userData) => run(command, args, { cwd, env, signal, output });
   try {
     progress('正在校验发行文件…', 2);
@@ -376,8 +387,8 @@ async function prepareRuntime(bundle, userData, options = {}) {
     return { id: manifest.id, version: manifest.version, runtimeKey: manifest.runtimeKey, configRoot,
       root, dataRoot, ocrRoot, python: path.join(runtimeRoot, '.venv/Scripts/python.exe') };
   } finally {
-    await Promise.allSettled(pendingWrites);
-    await log.close();
+    await pending;
+    await log?.close().catch(() => {});
   }
 }
 

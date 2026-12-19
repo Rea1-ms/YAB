@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { editor } from '../stores';
+  import { get } from 'svelte/store';
   import { api } from '../api';
   import { t, tNow } from '../i18n';
   import { navigate, pendingNavDir, type GlobalPageId, type PageId } from '../router';
@@ -32,6 +34,15 @@
   let newName = $state('');
   let showRename = $state(false);
   let renameValue = $state('');
+  let renameDir = $state('');
+  let saveName = $state<(name: string) => Promise<boolean>>();
+  $effect(() => {
+    if (showRename && dir !== renameDir) showRename = false;
+    if (!showRename) {
+      saveName = undefined;
+      renameValue = '';
+    }
+  });
   let showDelete = $state(false);
   const unavailable = $derived(!dir || !!configError);
   const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
@@ -41,7 +52,10 @@
       newName = '';
       showAdd = true;
     } else if (action === 'rename') {
-      renameValue = currentName;
+      renameDir = dir;
+      const session = editor(dir).beginRename(currentName);
+      saveName = session.save;
+      renameValue = session.name;
       showRename = true;
     } else {
       showDelete = true;
@@ -73,8 +87,17 @@
       toast('info', tNow()('名称不能为空'));
       return;
     }
-    const r = await api.profiles.rename(dir, name);
-    if (r !== undefined) showRename = false;
+    const target = renameDir;
+    const submit = saveName;
+    if (target !== dir || !submit) return;
+    const saved = await submit(name);
+    if (
+      target === dir &&
+      submit === saveName &&
+      renameValue.trim() === name &&
+      (saved || get(editor(target).conflict))
+    )
+      showRename = false;
   }
 
   async function doDelete(): Promise<void> {
@@ -130,19 +153,21 @@
   />
 </Modal>
 
-<Modal
-  bind:open={showRename}
-  title={$t('重命名「{0}」').replace('{0}', () => currentName)}
-  confirmText="确定"
-  onconfirm={doRename}
->
-  <input
-    class="input"
-    aria-label={$t('新的显示名称')}
-    placeholder={$t('新的显示名称')}
-    bind:value={renameValue}
-  />
-</Modal>
+{#key saveName}
+  <Modal
+    bind:open={showRename}
+    title={$t('重命名「{0}」').replace('{0}', () => currentName)}
+    confirmText="确定"
+    onconfirm={doRename}
+  >
+    <input
+      class="input"
+      aria-label={$t('新的显示名称')}
+      placeholder={$t('新的显示名称')}
+      bind:value={renameValue}
+    />
+  </Modal>
+{/key}
 
 <Modal bind:open={showDelete} title={$t('删除配置')} confirmText="删除" danger onconfirm={doDelete}>
   <p>{$t('确认删除配置「{0}」？该操作不可恢复。').replace('{0}', () => currentName)}</p>

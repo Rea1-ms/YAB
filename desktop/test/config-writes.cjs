@@ -14,7 +14,7 @@ async function watchConfigWrites(devtools) {
     if (method === 'Network.webSocketFrameSent') {
       if (frame.f === 'set' || frame.f === 'webui_save') pending.set(key, frame);
     } else if (pending.has(key)) {
-      completed.push({ request: pending.get(key), error: frame.e });
+      completed.push({ request: pending.get(key), error: frame.e, result: frame.r });
       pending.delete(key);
     }
   });
@@ -25,7 +25,7 @@ async function watchConfigWrites(devtools) {
       const reply = completed.find(({ request }) => request.f === method && matches(request.v));
       if (reply) {
         assert.equal(reply.error ?? null, null);
-        return;
+        return { params: reply.request.v, result: reply.result };
       }
       await sleep(30);
     }

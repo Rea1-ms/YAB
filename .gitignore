@@ -8,6 +8,7 @@ __pycache__/
 
 # runtime artifacts
 /config/
+/logs/
 error.log
 output.log
 setup.toml

@@ -79,6 +79,10 @@ class WebAccess:
                 return
             return await self.app(scope, receive, send)
 
+        if scope['path'] in ('/api/diagnostics', '/api/desktop-shortcuts') and (
+                not local or not same_origin or any(k.startswith(('forwarded', 'x-forwarded-', 'x-real-ip'))
+                                                    for k in headers)):
+            return await JSONResponse({}, status_code=403)(scope, receive, send)
         if not self.token and not local:
             return await JSONResponse({'error': '远程访问需要设置访问密码'}, status_code=403)(scope, receive, send)
         if scope['path'] == '/login' and self.token:

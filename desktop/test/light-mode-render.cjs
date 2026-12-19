@@ -57,6 +57,12 @@ async function main() {
   const settingsFile = path.join(process.env.YAB_LIGHT_MODE_TEST_DATA, 'desktop-settings.json');
   attachWindowSettings(ipcMain, { mode, filename: settingsFile,
     getWindow: () => mode.window, pageUrl: () => url });
+  require('../hotkeys.cjs').attachHotkeys({
+    ipcMain, getWindow: () => mode.window, pageUrl: () => url,
+    filename: path.join(process.env.YAB_LIGHT_MODE_TEST_DATA, 'hotkeys.json'),
+    registry: { register: assert.fail, unregister: assert.fail },
+    request: async () => ({ default_config: 'fixture' }), ready: () => ready, failed: assert.fail,
+  });
   const recovery = new BackendRecovery({ restart: async () => { throw new Error('Unexpected backend restart'); } });
   attachBackendRecovery(ipcMain, { recovery,
     getWindow: () => mode.window, pageUrl: () => url });

@@ -7,9 +7,11 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
+const { runPolicy, verifyPolicy } = require('./uninstall-policy.cjs');
+const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
-  '*.bmp', '*-pixels.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
-  'result.txt', 'result-*.txt', 'navigation.txt', 'finish.txt', 'extraction.txt', 'palette.txt',
+  '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'navigation-*.txt', 'shield-*.raw', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json', 'policy-*.jsonl',
 ]);
 
 async function nsisCompiler() {
@@ -127,6 +129,30 @@ SectionEnd
   assert.equal(otherPaths.userData, path.join(local, 'YAB/all-users/data'));
 });
 
+test('compiled multi-user initialization binds cleanup to the requested registration and directory', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('uninstall-targets-');
+  require('./uninstall-targets.cjs')(path.resolve(__dirname, '..'), compiler, scratch);
+  t.diagnostic(`Mock registrations and cleanup paths: ${scratch}`);
+});
+
+test('uninstall rejection requires this process to reach the expected policy branch', () => {
+  const scenario = { reject: 'reject-update' };
+  const stages = ['init', 'before-theme', 'before-policy', 'parsed', 'reject-update'].map(stage => 'case:' + stage);
+  const row = { id: 'case', pid: 42, status: 2, stages, result: 'case', children: 'case', cleanup: 'case' };
+  verifyPolicy(row, scenario);
+  for (const bad of [
+    { stages: [] }, { stages: stages.slice(0, -1) }, { stages: stages.map(s => s.replace('case:', 'old:')) },
+    { stages: [...stages, 'case:cleanup'] }, { stages: [...stages, 'case:forward'] },
+    { result: 'old' }, { children: '' }, { cleanup: '' }, { status: 1 }, { pid: 0 }, { error: 'timeout' },
+    { stderr: 'unexpected failure' }, { signal: 'SIGTERM' },
+  ]) assert.throws(() => verifyPolicy({ ...row, ...bad }, scenario));
+  assert.throws(() => verifyPolicy(row, { reject: 'reject-invalid' }));
+});
+
 test('compiled uninstall policy preserves data by default and during upgrades', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -170,12 +196,38 @@ Var testLog
 Var testEmptyBusy
 Var testEmptyAttempts
 Var testInner
+Var testReading
+Var testCase
+Var testTrace
+!macro yabPolicyTrace EVENT
+  FileOpen $testTrace "$EXEDIR\$testCase\trace.txt" a
+  FileSeek $testTrace 0 END
+  FileWrite $testTrace "$testCase:@{EVENT}$\r$\n"
+  FileClose $testTrace
+!macroend
+; The headless policy fixture has no page. Live delivery, lost
+; notifications and ticket reuse are tested by the navigation preview.
+!macro yabClaimKeepCheckbox
+  StrCpy $1 0
+  StrCmp $0 42 0 +2
+    StrCpy $1 1
+!macroend
+!macro yabReadKeepCheckbox
+  @{if} $testReading != "failed"
+    StrCpy $yabDataReading $testReading
+  @{endif}
+!macroend
+!macro yabRemoveDataMarkers
+  ; Never remove files in this preview.
+  !insertmacro yabPolicyTrace cleanup
+!macroend
 !define UAC_IsInnerInstance '$testInner == 1'
 !define UAC_SYNCREGISTERS 1
 !macro UAC_AsUser_GetGlobalVar OUTPUT
   StrCpy @{OUTPUT} 0
 !macroend
 !macro UAC_AsUser_Call TYPE NAME FLAGS
+  !insertmacro yabPolicyTrace forward
   FileWrite $testLog "as-launching-account$\r$\n"
   Call @{NAME}
 !macroend
@@ -187,7 +239,7 @@ Var testInner
   FileWrite $testLog "@{DIRECTORY}$\r$\n"
 !macroend
 !macro yabRemoveEmptyInstallDirectory
-  FileOpen $R9 "$EXEDIR\empty-cleanup.txt" a
+  FileOpen $R9 "$EXEDIR\$testCase\empty-cleanup.txt" a
   FileSeek $R9 0 END
   FileWrite $R9 "$INSTDIR|$OUTDIR$\r$\n"
   FileClose $R9
@@ -200,7 +252,7 @@ Var testInner
   @{endif}
 !macroend
 !macro yabRemoveEmptyProgramDirectories
-  FileOpen $R9 "$EXEDIR\child-cleanup.txt" a
+  FileOpen $R9 "$EXEDIR\$testCase\child-cleanup.txt" a
   FileSeek $R9 0 END
   FileWrite $R9 "$INSTDIR\resources\backend\app|$OUTDIR$\r$\n"
   FileClose $R9
@@ -225,9 +277,17 @@ UninstPage custom un.testMultiUserTheme
 !insertmacro MUI_LANGUAGE TradChinese
 !insertmacro customHeader
 Function un.onInit
+  ReadEnvStr $testCase "YAB_PREVIEW_CASE"
+  !insertmacro yabPolicyTrace init
   StrCpy $LANGUAGE @{LANG_SIMPCHINESE}
   ReadEnvStr $installMode "YAB_PREVIEW_MODE"
   ReadEnvStr $testInner "YAB_PREVIEW_INNER"
+  StrCpy $yabEntryDir $INSTDIR
+  @{if} $installMode == "all"
+    StrCpy $yabRegisteredMachine $INSTDIR
+  @{else}
+    StrCpy $yabRegisteredUser $INSTDIR
+  @{endif}
   StrCpy $testUpdated "0"
   StrCpy $testEmptyAttempts 0
   ReadEnvStr $testEmptyBusy "YAB_PREVIEW_EMPTY_BUSY"
@@ -237,24 +297,77 @@ Function un.onInit
     StrCpy $testUpdated "1"
   @{endif}
   !insertmacro customUnInit
+  ReadEnvStr $LANGUAGE "YAB_PREVIEW_LANGUAGE"
+  ReadEnvStr $testReading "YAB_PREVIEW_READING"
   @{GetParameters} $R0
   @{GetOptions} $R0 "--uncheck" $R1
   @{ifNot} @{Errors}
-    StrCpy $yabKeepAppData @{BST_UNCHECKED}
+    StrCpy $yabKeepAppDataCheckbox 42
+    StrCpy $testReading 0
+    Push 42
+    Call un.yabDataChoiceChanged
+    ReadEnvStr $testReading "YAB_PREVIEW_READING"
+    StrCpy $R4 $testReading 7
+    @{if} $R4 == "target-"
+      StrCpy $R5 $testReading
+      StrCpy $testReading 0
+      Call un.yabDataBack
+      @{if} $R5 == "target-dir"
+        StrCpy $INSTDIR "$INSTDIR-changed"
+      @{elseIf} $R5 != "target-same"
+        @{if} $installMode == "all"
+          StrCpy $installMode "current"
+        @{else}
+          StrCpy $installMode "all"
+        @{endif}
+      @{endif}
+      Call un.yabPrepareDataChoice
+      StrCpy $testReading $yabKeepAppData
+      @{if} $R5 == "target-round"
+        Call un.yabDataBack
+        ReadEnvStr $installMode "YAB_PREVIEW_MODE"
+        Call un.yabPrepareDataChoice
+        StrCpy $testReading $yabKeepAppData
+      @{elseIf} $R5 == "target-again"
+        StrCpy $testReading 0
+        Push 42
+        Call un.yabDataChoiceChanged
+      @{endif}
+      Call un.yabDataLeave
+      ; Restore the fixture before the mock cleanup checks the bound target.
+      ReadEnvStr $installMode "YAB_PREVIEW_MODE"
+      @{if} $R5 == "target-dir"
+        StrCpy $INSTDIR $INSTDIR -8
+      @{endif}
+    @{elseIf} $testReading == "back"
+      StrCpy $testReading 0
+      Call un.yabDataBack
+    @{elseIf} $testReading == "stale"
+      ; A prior unchecked notification without a successful Leave.
+    @{elseIf} $testReading == "changed"
+      StrCpy $testReading 0
+      Call un.yabDataLeave
+      StrCpy $yabDeleteScope "other"
+    @{else}
+      Call un.yabDataLeave
+    @{endif}
   @{endif}
+  !insertmacro yabPolicyTrace initialized
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"
 SectionEnd
 Section Uninstall
-  FileOpen $testLog "$EXEDIR\child-cleanup.txt" w
+  !insertmacro yabPolicyTrace section
+  FileOpen $testLog "$EXEDIR\$testCase\child-cleanup.txt" w
   FileClose $testLog
-  FileOpen $testLog "$EXEDIR\empty-cleanup.txt" w
+  FileOpen $testLog "$EXEDIR\$testCase\empty-cleanup.txt" w
   FileClose $testLog
-  FileOpen $testLog "$EXEDIR\result.txt" w
+  FileOpen $testLog "$EXEDIR\$testCase\result.txt" w
   FileWrite $testLog "state=$yabKeepAppData$\r$\n"
   !insertmacro customUnInstall
   FileClose $testLog
+  !insertmacro yabPolicyTrace done
 SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
@@ -271,14 +384,24 @@ SectionEnd
       { name: 'machine owner clears their data', args: ['--uncheck'], state: 0, remove: true, folder: machineDir },
       { name: 'other machine user clears only their own data', args: ['--uncheck'], state: 0, remove: true, folder: otherDir },
       { name: 'machine update keeps data', args: ['--updated', '--uncheck'], state: 0, folder: machineDir },
+      ...['--delete-app-data=false', '--delete-app-data=0', '--delete-app-data-extra',
+        '--delete-app-dat', '--delete-app-data false', '--note=--delete-app-data'].map(arg =>
+        ({ name: arg, args: [arg], state: 1, remove: false })),
+      ...[undefined, machineDir].flatMap(folder =>
+        ['target-dir', 'target-switch', 'target-round', 'target-same', 'target-again'].map(reading => ({
+          name: reading, args: ['--uncheck'], folder, reading,
+          state: ['target-same', 'target-again'].includes(reading) ? 0 : 1, remove: reading === 'target-same',
+        }))),
+      ...['2052', '1028', '1033'].flatMap(language => [undefined, machineDir].flatMap(folder =>
+        ['1', '2', 'failed', 'back', 'stale', 'changed', '0'].map(reading => ({
+          name: [language, folder || 'personal', reading].join(' '), args: ['--uncheck'], reading,
+          language, folder, state: ['1', '2', 'failed'].includes(reading) ? 1 : 0, remove: reading === '0',
+        })))),
     ];
     for (const scenario of cases) {
       const directory = scenario.folder || installDir;
-      execute(uninstaller, ['/S', ...scenario.args, `_?=${directory}`], {
-        env: { ...process.env, YAB_PREVIEW_EMPTY_BUSY: scenario.busy ? '1' : scenario.transient ? 'once' : '0',
-          YAB_PREVIEW_MODE: scenario.folder ? 'all' : 'current', YAB_PREVIEW_INNER: scenario.folder ? '1' : '0' },
-      });
-      const lines = (await fs.readFile(path.join(scratch, 'result.txt'), 'utf8')).trim().split(/\r?\n/);
+      const evidence = await runPolicy(uninstaller, ['/S', ...scenario.args], directory, scenario);
+      const lines = evidence.result.split(/\r?\n/);
       assert.equal(lines[0], `state=${scenario.state}`, scenario.name);
       assert.deepEqual(lines.slice(1), scenario.remove ? [
         ...(scenario.folder ? ['as-launching-account'] : []),
@@ -286,8 +409,7 @@ SectionEnd
         path.join(process.env.LOCALAPPDATA, 'YAB', scenario.folder ? 'all-users' : 'current-user'),
         path.join(process.env.APPDATA, 'yab-desktop'),
       ] : [], scenario.name);
-      const cleanup = (await fs.readFile(path.join(scratch, 'empty-cleanup.txt'), 'utf8')).trim();
-      const children = (await fs.readFile(path.join(scratch, 'child-cleanup.txt'), 'utf8')).trim();
+      const { cleanup, children } = evidence;
       if (scenario.args.includes('--updated')) {
         assert.equal(cleanup, '', 'Updates must leave the installation directory available.');
         assert.equal(children, '', 'Updates must also skip the final child-directory cleanup.');
@@ -301,15 +423,14 @@ SectionEnd
           'Each final retry includes child directories, not just the installation root.');
       }
     }
-    const before = await fs.readFile(path.join(scratch, 'result.txt'), 'utf8');
-    for (const args of [['/S', '--updated', '--delete-app-data'], ['--delete-app-data']]) {
-      const result = spawnSync(uninstaller, [...args, `_?=${installDir}`], {
-        encoding: 'utf8', windowsHide: true, timeout: 30000,
+    for (const args of [
+      ['/S', '--delete-app-data', '--keep-app-data'], ['/S', '--delete-app-data', '--delete-app-data'],
+      ['/S', '--delete-app-data', '/allusers', '/currentuser'], ['/S', '--delete-app-data', '--updated'],
+      ['/S', '--updated', '--delete-app-data'], ['--delete-app-data'],
+    ]) {
+      await runPolicy(uninstaller, args, installDir, {
+        reject: args.includes('--updated') ? 'reject-update' : 'reject-invalid',
       });
-      assert.ifError(result.error);
-      assert.notEqual(result.status, 0, 'Reject flags that would bypass upgrade or UI data protection.');
-      assert.equal(await fs.readFile(path.join(scratch, 'result.txt'), 'utf8'), before,
-        'Rejected uninstall must not run cleanup callbacks.');
     }
   }
   for (const folder of [machineDir, otherDir]) {
@@ -616,6 +737,9 @@ Function checkRendering
   ; owned by MUI, while the plugin replaces and releases only its own images.
   System::Call 'kernel32::GetCurrentProcess() p.r0'
   System::Call 'user32::GetGuiResources(p r0, i 0) i.R9'
+  IntCmp $R9 0 0 0 +3
+    SetErrorLevel 19
+    Quit
   ${[...sizes, ...sizes.slice().reverse()].map(([nextWidth, nextHeight]) => String.raw`
   System::Call 'user32::SetWindowPos(p R7, p 0, i 0, i 0, i ${nextWidth}, i ${nextHeight}, i 0x16)'
   SendMessage $R7 @{STM_GETIMAGE} @{IMAGE_BITMAP} 0 $0
@@ -625,6 +749,9 @@ Function checkRendering
 `).join('')}
   System::Call 'kernel32::GetCurrentProcess() p.r0'
   System::Call 'user32::GetGuiResources(p r0, i 0) i.r0'
+  IntCmp $0 0 0 0 +3
+    SetErrorLevel 19
+    Quit
   IntOp $0 $0 - $R9
   FileWriteUTF16LE $R5 "gdi-growth=$0$\r$\n"
   System::Call 'gdi32::GetObjectW(p R8, i 24, p R6) i.r0'
@@ -802,6 +929,7 @@ test('license paragraphs, branding and elevated resume use the real page callbac
   const source = path.join(scratch, 'license-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -875,7 +1003,7 @@ Function inspectLicense
   System::Call 'user32::GetWindowTextW(p $mui.LicensePage.LicenseText, w.r1, i @{NSIS_MAX_STRLEN})'
   FileWriteUTF16LE $report "content=$1$\r$\n"
   SendMessage $mui.LicensePage.LicenseText @{EM_SETSEL} 0 0
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function afterLicense
   FileWriteUTF16LE $report "after-license$\r$\n"
@@ -910,6 +1038,7 @@ test('welcome and license pages survive Back navigation after elevated resume', 
   const source = path.join(scratch, 'navigation-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -950,16 +1079,16 @@ Function .onInit
 FunctionEnd
 Function inspectWelcome
   FileWrite $report "welcome$\r$\n"
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function inspectLicense
   FileWrite $report "license$\r$\n"
   @{if} $testBack == "1"
   @{andIf} $testBackToWelcome != "1"
     StrCpy $testBackToWelcome "1"
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
   @{else}
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function afterLicense
@@ -972,7 +1101,7 @@ Function afterLicense
   StrCpy $testBack "1"
   nsDialogs::Create 1018
   Pop $0
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+  !insertmacro previewNavigate 3
   nsDialogs::Show
 FunctionEnd
 Section
@@ -1000,6 +1129,7 @@ test('installation status remains visible and updates when the builder suppresse
   const source = path.join(scratch, 'status-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -1090,7 +1220,7 @@ Function testProgress
   Call .onInstSuccess
   !insertmacro recordProgress
   FileClose $4
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
   nsDialogs::Show
 FunctionEnd
 Section
@@ -1215,6 +1345,51 @@ SectionEnd
   }
 });
 
+// Both additions are confined to the uninstaller's LEAVE function. Restore
+// only their exact bytes, including the original installer radio read.
+function verifyScopeTemplate(upstream, generated) {
+  const text = generated.toString('utf8');
+  const radio = 'SendMessage $MultiUser.InstallModePage.AllUsers ${BM_GETCHECK} 0 0 $MultiUser.InstallModePage.ReturnValue';
+  const first = '!ifdef BUILD_UNINSTALLER\n  Call un.yabScopeLeave\n!else\n  ' + radio + '\n!endif';
+  const last = '!ifdef BUILD_UNINSTALLER\n  Call un.yabScopeApplied\n!endif\n';
+  const start = 'Function "${UNINSTALLER_FUNCPREFIX}${LEAVE}"\n\t\t';
+  const end = '!insertmacro MUI_PAGE_FUNCTION_CUSTOM LEAVE\n\tFunctionEnd';
+  for (const marker of [first, last, 'Call un.yabScopeLeave', 'Call un.yabScopeApplied', radio]) {
+    assert.equal(text.split(marker).length, 2, 'Missing or repeated scope instruction: ' + marker);
+  }
+  assert.ok(text.includes(start + first + '\n\n\t\t${if} $MultiUser.InstallModePage.ReturnValue = ${BST_CHECKED}'));
+  assert.ok(text.includes('!insertmacro setInstallModePerUser\n\t\t${endif}\n\n\t\t' + last + end));
+  const body = text.slice(text.indexOf(first), text.indexOf(last));
+  const elevate = body.indexOf('!insertmacro UAC_RunElevated');
+  assert.ok(elevate > 0 && body.indexOf('!insertmacro setInstallModePerAllUsers') > elevate);
+  assert.deepEqual(Buffer.from(text.replace(first, radio).replace(last, '')), upstream);
+}
+
+test('only two uninstaller guards may change the upstream scope page', async () => {
+  const scratch = await newTestDirectory('scope-template-');
+  const name = 'multiUserUi.nsh';
+  const upstream = await fs.readFile(path.join(installerTemplateRoot(), name));
+  const generated = await fs.readFile(path.join(prepareInstallerProgress(scratch), name));
+  verifyScopeTemplate(upstream, generated);
+  const text = generated.toString('utf8');
+  const before = 'Call un.yabScopeLeave';
+  const after = 'Call un.yabScopeApplied';
+  const mutations = [
+    text.replace(before, ''), text.replace(after, ''),
+    text.replace(before, before + '\n' + before), text.replace(after, after + '\n' + after),
+    text.replace(before, 'TEMP').replace(after, before).replace('TEMP', after),
+    text.replace('!ifdef BUILD_UNINSTALLER\n  ' + before, '!ifndef BUILD_UNINSTALLER\n  ' + before),
+    text.replace('!ifdef BUILD_UNINSTALLER\n  ' + after, '!ifndef BUILD_UNINSTALLER\n  ' + after),
+    text.replace(/(!ifdef BUILD_UNINSTALLER\n  Call un\.yabScopeApplied\n!endif\n)([^\n]+)/, '$2\n$1'),
+    text.replace(/(!ifdef BUILD_UNINSTALLER\n  Call un\.yabScopeLeave[^]*?!endif)\n\n([^\n]+)/, '$2\n\n$1'),
+    text.replace('nsDialogs::Show', 'nsDialogs::Show ; unrelated change'),
+  ];
+  for (const mutation of mutations) {
+    assert.notEqual(mutation, text);
+    assert.throws(() => verifyScopeTemplate(upstream, Buffer.from(mutation)), assert.AssertionError);
+  }
+});
+
 test('the packaged extraction template keeps builder retries and drives the real staged progress', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -1255,7 +1430,12 @@ test('the packaged extraction template keeps builder retries and drives the real
     } else if (entry.name === 'multiUser.nsh') {
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
-      assert.equal(patched.replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
+      assert.match(patched, /Call un\.yabSilentDataChoice\n +!insertmacro UAC_RunElevated/);
+      assert.equal(patched.replace('        Call un.yabSilentDataChoice\n', '')
+        .replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
+    } else if (entry.name === 'multiUserUi.nsh') {
+      verifyScopeTemplate(await fs.readFile(path.join(path.dirname(templateDir), entry.name)),
+        await fs.readFile(path.join(includeDir, entry.name)));
     } else if (entry.name === 'installSection.nsh') {
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');
@@ -1536,6 +1716,7 @@ test('uninstall pages keep localized version text and removal status after the s
   const source = path.join(scratch, 'status.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define BUILD_UNINSTALLER
@@ -1571,7 +1752,10 @@ RequestExecutionLevel user
 !macroend
 Function un.onInit
   ReadEnvStr $LANGUAGE "YAB_PREVIEW_LANGUAGE"
-  StrCpy $installMode "current"
+  StrCpy $installMode "CurrentUser"
+  StrCpy $yabEntryDir $INSTDIR
+  StrCpy $yabRegisteredUser $INSTDIR
+  StrCpy $yabRegisteredMachine ""
   !insertmacro customUnInit
 FunctionEnd
 Function un.inspectWelcome
@@ -1582,8 +1766,8 @@ Function un.inspectWelcome
   FileWriteUTF16LE $R8 "$1$\r$\n"
   FileClose $R8
   ; Continue through the welcome and data pages to the real uninstall section.
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
+  !insertmacro previewNavigate 1
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"
@@ -1661,6 +1845,7 @@ XPStyle on
 Var phase
 Var report
 Var description
+!include "${path.join(__dirname, 'modal-sample.nsh')}"
 Page custom testPage
 !insertmacro customPageAfterChangeDir
 !insertmacro MUI_PAGE_INSTFILES
@@ -1688,7 +1873,9 @@ Function inspectModal
     @{if} $phase == 0
       StrCpy $phase 1
       ; Exercise the real Cancel callback and the real native MessageBox.
-      System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 2, p 0)'
+      StrCpy $sampleAttempts 0
+      StrCpy $samplePosted 0
+      !insertmacro postPreview $HWNDPARENT @{WM_COMMAND} 2 0
     @{elseIf} $phase == 2
       System::Call 'user32::IsWindowEnabled(p $HWNDPARENT) i.r1'
       FileWriteUTF16LE $report "resumed=$1$\r$\n"
@@ -1696,7 +1883,7 @@ Function inspectModal
       FileWriteUTF16LE $report "page=$1$\r$\n"
       StrCpy $phase 3
       ; The title-bar close button must use the same confirmation.
-      System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_CLOSE}, p 0, p 0)'
+      !insertmacro postPreview $HWNDPARENT @{WM_CLOSE} 0 0
     @{endif}
     Return
   @{endif}
@@ -1707,30 +1894,17 @@ Function inspectModal
     Return
   @{endif}
   @{if} $phase == 1
-    System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r3'
-    FileWriteUTF16LE $report "themed=$3$\r$\n"
+    !insertmacro sampleModal "" ${Number(theme === 0)}
     GetDlgItem $3 $0 65535
     System::Call 'user32::GetWindowTextW(p r3, w.r4, i @{NSIS_MAX_STRLEN})'
     FileWriteUTF16LE $report "prompt=$4$\r$\n"
-    System::Call 'user32::GetClientRect(p r0, @r3)'
-    System::Call '*$3(i, i, i, i.r4)'
-    System::Call 'user32::GetDC(p r0) p.r5'
-    System::Call 'gdi32::GetPixel(p r5, i 5, i 5) i.r6'
-    FileWriteUTF16LE $report "body=$6$\r$\n"
-    IntOp $4 $4 - 5
-    System::Call 'gdi32::GetPixel(p r5, i 5, i r4) i.r6'
-    FileWriteUTF16LE $report "footer=$6$\r$\n"
-    System::Call 'user32::ReleaseDC(p r0, p r5)'
-    System::Call 'user32::GetDC(p r1) p.r5'
-    System::Call 'gdi32::GetPixel(p r5, i 8, i 7) i.r6'
-    FileWriteUTF16LE $report "button=$6$\r$\n"
-    System::Call 'user32::ReleaseDC(p r1, p r5)'
+    !insertmacro postPreview r0 @{WM_COMMAND} 7 r2
+    StrCpy $samplePosted 1
     StrCpy $phase 2
-    System::Call 'user32::PostMessageW(p r0, i @{WM_COMMAND}, p 7, p r2)'
   @{elseIf} $phase == 3
     FileWriteUTF16LE $report "close-prompt=1$\r$\n"
     @{NSD_KillTimer} inspectModal
-    System::Call 'user32::PostMessageW(p r0, i @{WM_COMMAND}, p 6, p r1)'
+    !insertmacro postPreview r0 @{WM_COMMAND} 6 r1
   @{endif}
 FunctionEnd
 Function recordExit
@@ -1745,21 +1919,8 @@ SectionEnd
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
     assert.ifError(run.error);
-    assert.equal(run.status, 1, 'Yes exits with the native user-cancel result.');
     const report = await fs.readFile(path.join(scratch, `result-${theme}.txt`), 'utf16le');
-    assert.match(report, new RegExp(`themed=${theme === 0 ? 1 : 0}\\r?\\n`));
-    assert.match(report, /prompt=你确实要退出 YAB cancel test 安装程序吗？/);
-    assert.match(report, /resumed=1\r?\npage=Keep this page/);
-    assert.match(report, /close-prompt=1\r?\nexit=1/);
-    const body = Number(report.match(/body=(\d+)/)[1]);
-    const footer = Number(report.match(/footer=(\d+)/)[1]);
-    if (theme === 0) {
-      assert.equal(body, 0x202020, 'The actual native dialog body uses the dark canvas.');
-      assert.equal(footer, 0x202020, 'The native button footer must also be dark.');
-      assert.match(report, new RegExp(`button=${0xFFCD60}\\r?\\n`), 'Reuse the wizard button renderer.');
-    } else {
-      assert.notEqual(body, 0x202020, 'Keep the standard light dialog appearance.');
-    }
+    const { body, footer } = checkCancel(report, theme, run.status);
     t.diagnostic(`theme=${theme}: body=${body}, footer=${footer}`);
   }
 });
@@ -1798,7 +1959,9 @@ RequestExecutionLevel user
 XPStyle on
 Var report
 Var step
-Var sampled
+Var sampleFailure
+!define YAB_WARNING_PREVIEW
+!include "${path.join(__dirname, 'modal-sample.nsh')}"
 Var expectedButton
 Page custom testPage
 !insertmacro customPageAfterChangeDir
@@ -1825,44 +1988,60 @@ FunctionEnd
 Function showWarnings
   @{NSD_KillTimer} showWarnings
   StrCpy $step 1
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 4
   ; Same flags and prompt as the builder's process/file-in-use warning.
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDRETRY retried
   Abort "Retry was not preserved"
   retried:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-1=4$\r$\n"
   StrCpy $step 2
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 2
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "YAB 无法关闭。$\n请手动关闭它，然后单击重试以继续。" /SD IDCANCEL IDCANCEL cancelled
   Abort "Cancel was not preserved"
   cancelled:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-2=2$\r$\n"
   StrCpy $step 3
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 1
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDOK confirmed
   Abort "OK was not preserved"
   confirmed:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-3=1$\r$\n"
   StrCpy $step 4
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   StrCpy $expectedButton 2
   MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "YAB 正在运行。是否继续？" /SD IDOK IDCANCEL declined
   Abort "Cancel was not preserved"
   declined:
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-4=2$\r$\n"
   StrCpy $step 5
-  StrCpy $sampled 0
+  StrCpy $sampleAttempts 0
+  StrCpy $samplePosted 0
   ; Windows uses IDCANCEL for the lone OK control but returns IDOK.
   StrCpy $expectedButton 2
   MessageBox MB_OK|MB_ICONSTOP "YAB 测试错误提示。" /SD IDOK
+  StrCmp $sampleFailure "" +2
+    Goto warning_done
   FileWriteUTF16LE $report "result-5=1$\r$\n"
+  warning_done:
   @{NSD_KillTimer} inspectWarning
-  FileClose $report
   ; Leave the timer callback before closing the wizard's main message loop.
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_CLOSE}, p 0, p 0)'
+  !insertmacro postPreview $HWNDPARENT @{WM_CLOSE} 0 0
+  FileClose $report
 FunctionEnd
 Function inspectWarning
   System::Call 'user32::GetLastActivePopup(p $HWNDPARENT) p.r0'
@@ -1873,33 +2052,10 @@ Function inspectWarning
   @{if} $1 P= 0
     Return
   @{endif}
-  System::Call 'user32::GetPropW(p r0, w "YAB.MessageBox") p.r2'
-  ; Draw synchronously before sampling; a hidden/inactive desktop can return -1.
-  System::Call 'user32::RedrawWindow(p r0, p 0, p 0, i 0x185)'
-  System::Call 'user32::GetDC(p r0) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 5, i 5) i.r6'
-  System::Call 'user32::ReleaseDC(p r0, p r5)'
-  @{if} $6 == -1
-    Return
-  @{endif}
-  @{if} $sampled == 0
-    StrCpy $sampled 1
-    Return
-  @{endif}
-  FileWriteUTF16LE $report "themed-$step=$2$\r$\nbody-$step=$6$\r$\n"
-  System::Call 'user32::GetClientRect(p r0, @r3)'
-  System::Call '*$3(i, i, i, i.r4)'
-  IntOp $4 $4 - 5
-  System::Call 'user32::GetDC(p r0) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 5, i r4) i.r6'
-  System::Call 'user32::ReleaseDC(p r0, p r5)'
-  FileWriteUTF16LE $report "footer-$step=$6$\r$\n"
-  System::Call 'user32::GetDC(p r1) p.r5'
-  System::Call 'gdi32::GetPixel(p r5, i 8, i 7) i.r6'
-  System::Call 'user32::ReleaseDC(p r1, p r5)'
-  FileWriteUTF16LE $report "button-$step=$6$\r$\n"
-  ; Click the real native button so the MessageBox returns its original ID.
-  System::Call 'user32::PostMessageW(p r1, i @{BM_CLICK}, p 0, p 0)'
+  !insertmacro sampleModal "-$step" ${Number(palette.theme === 0 && !palette.contrast)}
+  ; One real click per prompt, recorded only after a successful post.
+  !insertmacro postPreview r1 @{BM_CLICK} 0 0
+  StrCpy $samplePosted 1
 FunctionEnd
 Section
   SetErrorLevel 17
@@ -1908,21 +2064,12 @@ SectionEnd
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     const run = spawnSync(executable, [], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
     assert.ifError(run.error);
-    assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.');
     const report = await fs.readFile(path.join(scratch, `result-${palette.name}.txt`), 'utf16le');
+    assert.doesNotMatch(report, /^sample-failure=/m, report);
+    assert.equal(run.status, 1, 'Close the preview with the native user-cancel result.\n' + report);
     const themed = palette.theme === 0 && !palette.contrast;
     for (let step = 1; step <= 5; step++) {
-      assert.match(report, new RegExp(`themed-${step}=${Number(themed)}\\r?\\n`), palette.name);
-      const body = Number(report.match(new RegExp(`body-${step}=(-?\\d+)`))[1]);
-      const footer = Number(report.match(new RegExp(`footer-${step}=(-?\\d+)`))[1]);
-      assert.notEqual(body, -1, 'The body pixel must come from a rendered dialog.');
-      assert.notEqual(footer, -1, 'The footer pixel must come from a rendered dialog.');
-      if (themed) {
-        assert.equal(body, 0x202020);
-        assert.equal(footer, 0x202020);
-        const buttonColor = step === 2 || step === 4 ? 0x333333 : 0xFFCD60;
-        assert.match(report, new RegExp(`button-${step}=${buttonColor}\\r?\\n`));
-      }
+      checkWarning(report, step, themed);
     }
     for (const [index, expected] of [4, 2, 1, 2, 1].entries()) {
       assert.match(report, new RegExp(`result-${index + 1}=${expected}\\r?\\n`));
@@ -2026,15 +2173,11 @@ SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
     if (uninstall) execute(generator, ['/S']);
-    const preview = spawn(executable, uninstall ? [`_?=${scratch}`] : [], { windowsHide: true, timeout: 35000 });
-    const finished = new Promise((resolve, reject) => {
-      preview.once('error', reject);
-      preview.once('exit', (code, signal) => resolve({ code, signal }));
-    });
     const pixels = path.join(scratch, `${name}-pixels.json`);
-    execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
-      '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', pixels]);
-    assert.deepEqual(await finished, { code: 0, signal: null }, name);
+    await runPreview(executable, uninstall ? [`_?=${scratch}`] : [], pid =>
+      execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
+        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels,
+        '-ExpectedTheme', String(Number(palette.theme === 0 && !palette.contrast))]));
     const report = await fs.readFile(path.join(scratch, `${name}.txt`), 'utf8');
     const uiThread = Number(report.match(/ui-thread=(\d+)/)?.[1]);
     const workerThread = Number(report.match(/worker-thread=(\d+)/)?.[1]);
@@ -2045,13 +2188,16 @@ SectionEnd
       assert.match(report, new RegExp(`worker-result-${index + 1}=${value}`));
     }
     const samples = JSON.parse((await fs.readFile(pixels, 'utf8')).replace(/^\uFEFF/, ''));
+    const attempts = JSON.parse((await fs.readFile(pixels + '.attempts.json', 'utf8')).replace(/^\uFEFF/, ''));
     assert.equal(samples.length, 6, name);
     for (const [index, sample] of samples.entries()) {
-      assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, name);
-      assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, name);
-      assert.notEqual(sample.Body, -1);
-      assert.notEqual(sample.Footer, -1);
+      assert.equal(sample.Thread, index === 0 ? uiThread : workerThread, `${name}: ${sample.Prompt}`);
+      assert.equal(sample.Themed, palette.theme === 0 && !palette.contrast, `${name}: ${sample.Prompt} ${JSON.stringify(sample)}`);
+      checkThreadSample(sample, attempts, palette.theme === 0 && !palette.contrast);
+      assert.equal(sample.ButtonId, [2, 4, 2, 1, 2, 2][index], sample.Prompt);
+      assert.ok([0, 1].includes(sample.ButtonStyle), sample.Prompt);
       if (index > 0) {
+        validFrame([...sample.HeaderBackgrounds, sample.StatusCanvas, sample.StatusBackground]);
         assert.notEqual(sample.StatusBackground, -1, `${name}: progress label exists`);
         assert.equal(sample.StatusBackground, sample.StatusCanvas, `${name}: progress label matches its page`);
         assert.deepEqual(sample.HeaderBackgrounds, Array(3).fill(sample.StatusCanvas),
@@ -2115,15 +2261,10 @@ Section
 SectionEnd
 `.replaceAll('@{', '${'));
     execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
-    const preview = spawn(executable, [], { windowsHide: true, timeout: 35000 });
-    const finished = new Promise((resolve, reject) => {
-      preview.once('error', reject);
-      preview.once('exit', (code, signal) => resolve({ code, signal }));
-    });
     const pixels = path.join(scratch, `folder-${theme}.json`);
-    execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
-      '-PreviewProcessId', String(preview.pid), '-Executable', executable, '-ReportPath', pixels, '-Kind', 'folder']);
-    assert.deepEqual(await finished, { code: 0, signal: null });
+    await runPreview(executable, [], pid =>
+      execute('pwsh.exe', ['-NoProfile', '-File', path.join(__dirname, 'native-dialog-probe.ps1'),
+        '-PreviewProcessId', String(pid), '-Executable', executable, '-ReportPath', pixels, '-Kind', 'folder']));
     const report = await fs.readFile(path.join(scratch, `folder-${theme}.txt`), 'utf16le');
     assert.ok(report.endsWith(`selected=${scratch}\r\ncancelled=\r\n`), report);
     const dark = report.startsWith('dark=1');
@@ -2132,6 +2273,7 @@ SectionEnd
     assert.equal(samples.length, 2);
     for (const sample of samples) {
       assert.equal(sample.Themed, false, 'Common dialogs must not be subclassed as message boxes.');
+      validFrame([sample.Body, sample.Footer]);
       for (const color of [sample.Body, sample.Footer]) {
         assert.notEqual(color, -1);
         const channels = [color & 255, (color >> 8) & 255, (color >> 16) & 255];
@@ -2140,6 +2282,112 @@ SectionEnd
     }
   }
   t.diagnostic(`Modern folder previews: ${scratch}`);
+});
+
+test('choice notifications stay single when the old control callback is absent or inactive', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const compiler = await nsisCompiler();
+  if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
+  const scratch = await newTestDirectory('choice-delivery-');
+  const source = path.join(scratch, 'choice.nsi');
+  const executable = path.join(scratch, 'choice.exe');
+  // Exercise the same BindChoices entry point with a plain Win32 checkbox
+  // and with nsDialogs controls. Never remove or edit private control data.
+  await fs.writeFile(source, String.raw`
+Unicode true
+!include MUI2.nsh
+!include nsDialogs.nsh
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
+!addplugindir /x86-unicode "${path.resolve(__dirname, '../assets')}"
+Name "Isolated choice preview"
+OutFile "${executable}"
+RequestExecutionLevel user
+AutoCloseWindow true
+Var page
+Var box
+Var mode
+Var report
+Var calls
+Page custom create
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE English
+Function create
+  ShowWindow $HWNDPARENT 0
+  ReadEnvStr $mode "YAB_PREVIEW_DELIVERY"
+  FileOpen $report "$EXEDIR\result-$mode.txt" w
+  nsDialogs::Create 1018
+  Pop $page
+  @{if} $mode == "plain"
+    ; No nsDialogs registration or association at any point.
+    System::Call 'kernel32::GetModuleHandleW(p 0) p.r0'
+    System::Call 'user32::CreateWindowExW(i 0,w "Button",w "Keep",i 0x50010003,i 0,i 0,i 120,i 24,p $page,p 404,p r0,p 0) p.r0'
+    StrCpy $box $0
+  @{else}
+    @{NSD_CreateCheckbox} 0 0 100% 18u "Keep"
+    Pop $box
+    @{if} $mode != "unregistered"
+      @{NSD_OnClick} $box legacy
+    @{endif}
+  @{endif}
+  @{NSD_CreateTimer} drive 50
+  nsDialogs::Show
+FunctionEnd
+Function legacy
+  Pop $0
+  FileWrite $report "legacy=$mode$\r$\n"
+  @{if} $mode == "dropped"
+    Return
+  @{endif}
+  FileWrite $report "legacy-delivered$\r$\n"
+FunctionEnd
+Function chosen
+  Pop $0
+  SendMessage $page 0x8545 $0 0 $1
+  SendMessage $page 0x8544 $0 $1 $2
+  SendMessage $page 0x8549 $0 0 $3
+  @{if} $0 P= $box
+  @{andIf} $1 != 0
+  @{andIf} $3 P= $page
+    IntOp $calls $calls + 1
+    @{NSD_GetState} $box $4
+    FileWrite $report "click=$calls,$2,$4$\r$\n"
+  @{endif}
+FunctionEnd
+Function drive
+  @{NSD_KillTimer} drive
+  ; A before-sample records whether the library actually delivered this
+  ; notification. A live handle alone cannot establish registration.
+  StrCpy $calls 0
+  SendMessage $box @{BM_CLICK} 0 0
+  @{NSD_GetState} $box $0
+  FileWrite $report "before=$mode,$0$\r$\n"
+  GetFunctionAddress $0 chosen
+  YabInstallUI::BindChoices /NOUNLOAD $page $box 0 $0
+  Pop $0
+  FileWrite $report "bind=$0$\r$\n"
+  SendMessage $box @{BM_CLICK} 0 0
+  SendMessage $box @{BM_CLICK} 0 0
+  FileClose $report
+  !insertmacro previewNavigate 1
+FunctionEnd
+Section
+SectionEnd
+`.replaceAll('@{', '${'));
+  execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  for (const mode of ['unregistered', 'dropped', 'registered', 'plain']) {
+    execute(executable, [], { env: { ...process.env, YAB_PREVIEW_DELIVERY: mode } });
+    const lines = (await fs.readFile(path.join(scratch, `result-${mode}.txt`), 'ascii')).trim().split(/\r?\n/);
+    const before = lines.indexOf(`before=${mode},1`);
+    assert.ok(before >= 0, lines.join('\n'));
+    const prior = lines.slice(0, before);
+    if (prior.length) {
+      assert.ok(['dropped', 'registered'].includes(mode));
+      assert.deepEqual(prior, mode === 'registered' ? ['legacy=registered', 'legacy-delivered'] : ['legacy=dropped']);
+    }
+    t.diagnostic(`${mode} before binding: ${prior.join(',') || 'no legacy delivery'}`);
+    assert.deepEqual(lines.slice(before + 1), ['bind=1', 'click=1,1,0', 'click=2,1,1']);
+  }
 });
 
 test('real install-mode navigation clears elevation shields and paints the icon with its caption', {
@@ -2158,6 +2406,7 @@ test('real install-mode navigation clears elevation shields and paints the icon 
   const source = path.join(scratch, 'shield-check.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -2221,12 +2470,14 @@ Function .onInit
   StrCpy $perMachineInstallationFolder ""
   StrCpy $perUserInstallationFolder ""
   StrCpy $testStep 0
-  FileOpen $report "$EXEDIR\navigation.txt" w
+  FileOpen $report "$EXEDIR\navigation-$testTheme.txt" w
+  System::Call 'kernel32::GetCurrentProcessId() i.r0'
+  FileWrite $report "pid=$0 theme=$testTheme$\r$\n"
   !insertmacro customInit
 FunctionEnd
 Function readShield
   GetDlgItem $0 $HWNDPARENT 1
-  System::Call 'user32::GetPropW(p r0, w "YAB.Shield") p.r1'
+  SendMessage $0 0x8547 0 0 $1
   System::Call 'user32::GetWindowRect(p r0, @r2)'
   System::Call '*$2(i.r3, i, i.r4, i)'
   IntOp $4 $4 - $3
@@ -2241,18 +2492,27 @@ Function inspectWelcomeShield
   @{if} $testStep == 1
     StrCpy $testStep 2
   @{endif}
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function inspectLicenseShield
   Call readShield
   FileWrite $report "license=$1$\r$\n"
+  @{if} $testStep == 3
+    SetErrorLevel 0
+    Quit
+  @{endif}
   @{if} $testStep == 1
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    !insertmacro previewNavigate 3
   @{else}
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function inspectModeShield
+  ; Let the real page enter its message loop before sending button clicks.
+  @{NSD_CreateTimer} driveModeShield 50
+FunctionEnd
+Function driveModeShield
+  @{NSD_KillTimer} driveModeShield
   Call readShield
   FileWrite $report "mode=$1$\r$\n"
   @{if} $testStep == 2
@@ -2264,14 +2524,20 @@ Function inspectModeShield
     @{if} $1 == "$(^NextBtn)"
       FileWrite $report "returned-next$\r$\n"
     @{endif}
-    FileClose $report
-    SetErrorLevel 0
-    Quit
+    ; Return through the real Back handler so nsDialogs::Show can unwind.
+    ; Quit inside a timer callback can leave its nested loop running.
+    StrCpy $testStep 3
+    !insertmacro previewNavigate 3
+    Return
   @{endif}
   SendMessage $MultiUser.InstallModePage.CurrentUser @{BM_CLICK} 0 0
+  @{NSD_GetState} $MultiUser.InstallModePage.CurrentUser $0
+  FileWrite $report "click=current,$0,$installMode$\r$\n"
   Call readShield
   FileWrite $report "current=$1$\r$\n"
   SendMessage $MultiUser.InstallModePage.AllUsers @{BM_CLICK} 0 0
+  @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
+  FileWrite $report "click=all,$0,$installMode$\r$\n"
   Call readShield
   FileWrite $report "all=$1$\r$\n"
   ; Simulate only the child notification order here. Real per-monitor moves
@@ -2279,7 +2545,7 @@ Function inspectModeShield
   GetDlgItem $0 $HWNDPARENT 1
   ${Array.from({ length: 3 }, () => String.raw`
   SendMessage $0 0x2E2 0 0
-  System::Call 'user32::GetPropW(p r0, w "YAB.ShieldExpansion") p.r1'
+  SendMessage $0 0x8548 0 0 $1
   FileWrite $report "dpi-reset=$1$\r$\n"
   SendMessage $0 0x2E3 0 0
   Call readShield
@@ -2287,7 +2553,11 @@ Function inspectModeShield
 `).join('')}
   Call captureNextButton
   StrCpy $testStep 1
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+  !insertmacro previewNavigate 3
+FunctionEnd
+Function .onGUIEnd
+  FileWrite $report "gui-end$\r$\n"
+  FileClose $report
 FunctionEnd
 Function captureNextButton
   GetDlgItem $0 $HWNDPARENT 1
@@ -2305,7 +2575,7 @@ Function captureNextButton
   System::Free $R8
   System::Call 'gdi32::SelectObject(p R0, p R1) p.R2'
   SendMessage $0 0x318 $R0 4
-  System::Call 'kernel32::CreateFileW(w "$EXEDIR\shield.raw", i 0x40000000, i 0, p 0, i 2, i 0x80, p 0) p.r2'
+  System::Call 'kernel32::CreateFileW(w "$EXEDIR\shield-$testTheme.raw", i 0x40000000, i 0, p 0, i 2, i 0x80, p 0) p.r2'
   IntOp $R8 $R6 * $R7
   IntOp $R8 $R8 * 4
   System::Call 'kernel32::WriteFile(p r2, p R9, i R8, *i.r3, p 0)'
@@ -2319,12 +2589,25 @@ Section
 SectionEnd
 `.replaceAll('@{', '${'));
   execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  const failures = [];
   for (const theme of [0, 1]) {
     execute(executable, [], { env: { ...process.env, YAB_PREVIEW_THEME: String(theme) } });
-    const lines = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf8')).trim().split(/\r?\n/);
+    try {
+      await verifyShield(theme);
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      failures.push('theme=' + theme + '\n' + error.message);
+    }
+  }
+  assert.equal(failures.length, 0, failures.join('\n'));
+
+  async function verifyShield(theme) {
+    const lines = (await fs.readFile(path.join(scratch, 'navigation-' + theme + '.txt'), 'utf8')).trim().split(/\r?\n/);
+    assert.match(lines.shift(), new RegExp('^pid=[1-9][0-9]* theme=' + theme + '$'));
     assert.deepEqual(lines.filter(line => !/^(bitmap|dpi|layout|dpi-reset)=/.test(line)), [
-      'welcome=0', 'license=0', 'mode=0', 'current=0', 'all=1',
+      'welcome=0', 'license=0', 'mode=0', 'click=current,1,CurrentUser', 'current=0', 'click=all,1,all', 'all=1',
       'license=0', 'welcome=0', 'license=0', 'mode=1', 'returned-all=1', 'returned-next',
+      'license=0', 'gui-end',
     ], 'The real install-mode callback owns the shield only while its page is visible.');
     const layouts = lines.filter(line => line.startsWith('layout=')).map(line => line.slice(7).split(',').map(Number));
     assert.deepEqual(lines.filter(line => line.startsWith('dpi-reset=')), Array(3).fill('dpi-reset=0'),
@@ -2344,7 +2627,7 @@ SectionEnd
     }
     const dpi = Number(lines.find(line => line.startsWith('dpi=')).slice(4));
     const [width, height] = lines.find(line => line.startsWith('bitmap=')).slice(7).split(',').map(Number);
-    const pixels = await fs.readFile(path.join(scratch, 'shield.raw'));
+    const pixels = await fs.readFile(path.join(scratch, 'shield-' + theme + '.raw'));
     assert.equal(pixels.length, width * height * 4);
     const yellow = [], ink = [];
     for (let y = 2; y < height - 2; y++) {
@@ -2404,9 +2687,9 @@ test('manual reinstall follows the selected scope and fresh directories survive 
     execute(path.join(scratch, 'routing.exe'), []);
     const lines = (await fs.readFile(path.join(scratch, 'result-' + name + '.txt'), 'utf16le')).trim().split(/\r?\n/);
     // Compare the button text the user sees, without accelerator markers or the stock Next arrow.
-    const visible = lines.map(line => line.replace(/^((?:scope|directory)\|)([^|]+)/, (_, prefix, caption) =>
+    const visible = lines.filter(line => !line.startsWith('trace|')).map(line => line.replace(/^((?:scope|directory)\|)([^|]+)/, (_, prefix, caption) =>
       prefix + caption.replaceAll('&', '').replace(/\s*>$/, '')));
-    assert.deepEqual(visible, expected, name);
+    assert.deepEqual(visible, expected, name + '\n' + lines.join('\n'));
   }
 
   await preview('current', { personal }, ['all', 'current', 'next'], [
@@ -2661,6 +2944,7 @@ async function checkDpiPreview(t, executable) {
           const baseline = rows[count + index % count][key];
           assert.deepEqual(rows[index][key], baseline, `Repeated monitor visits retain ${page} ${key}.`);
         }
+        assert.ok(rows[index].GdiObjects > 0 && rows[count + index % count].GdiObjects > 0);
         assert.ok(rows[index].GdiObjects <= rows[count + index % count].GdiObjects + 2,
           'Repeated monitor moves must release replaced font resources.');
       }
@@ -2692,6 +2976,7 @@ test('the real builder finish page defaults to opening YAB and honors unchecking
   const source = path.join(scratch, 'finish-preview.nsi');
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define APP_FILENAME "YAB"
@@ -2760,7 +3045,7 @@ Function clickFinish
   FileSeek $R8 0 END
   FileWriteUTF16LE $R8 "label=$1|default=$0|after=$2$\r$\n"
   FileClose $R8
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function .onGUIEnd
   FileOpen $R8 "$EXEDIR\finish.txt" a

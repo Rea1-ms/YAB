@@ -32,6 +32,15 @@ function installedAt(executable, resources) {
 async function createUpdateManifest(directory, config, version, notes = '') {
   const { createHash } = require('node:crypto');
   const filename = installerName(version, config.variant);
+  if (!notes.trim()) {
+    const source = path.join(__dirname, 'release-notes', 'v' + version + '.md');
+    const text = await fs.promises.readFile(source, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    const section = text.match(/<summary>更新记录<\/summary>([\s\S]*?)<\/details>/);
+    notes = (section?.[1] || '').split(/\r?\n/).filter(line => line.startsWith('- ')).join('\n');
+  }
   const file = path.join(directory, filename);
   const hash = createHash('sha512');
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);

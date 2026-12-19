@@ -69,9 +69,10 @@ class InstalledPathsTests(unittest.TestCase):
         (binary / 'resource' / 'global_setting.json').write_text(json.dumps(defaults))
         with patch.object(BaasOcrClient, 'server_folder_path', str(binary)), \
                 patch('core.ocr.baas_ocr_client.Client.subprocess.Popen') as spawn, \
-                patch('core.ocr.baas_ocr_client.Client.requests.get', return_value=Mock(status_code=200)):
+                patch.object(BaasOcrClient, '_wait_for_server'):
             client = BaasOcrClient()
             client.start_server()
+            client.stop_server()
         self.assertEqual(spawn.call_args.args[0], str(binary / 'BAAS_ocr_server.exe'))
         self.assertEqual(spawn.call_args.kwargs['cwd'], str(self.ocr))
         self.assertTrue((self.ocr / 'config' / 'global_setting.json').is_file())

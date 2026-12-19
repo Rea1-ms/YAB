@@ -15,6 +15,7 @@ ${LangFileString} yabDirectoryNotWritable "Cannot write to the installation fold
 ${LangFileString} yabDataTitle "Application data"
 ${LangFileString} yabUninstallLocationLabel "Uninstall location"
 ${LangFileString} yabUnregisteredUninstall "No YAB installation is registered for the requested scope. The folder to uninstall could not be determined."
+${LangFileString} yabReselectScope "Select the installation again. The scope could not be verified. Application data will be kept by default."
 ${LangFileString} yabUnregisteredUpdate "The current YAB installation could not be identified. Open the installer directly to update YAB."
 ${LangFileString} yabDataSubtitle "Choose whether to keep your settings and runtime data."
 ${LangFileString} yabKeepData "Keep application data (recommended)"
