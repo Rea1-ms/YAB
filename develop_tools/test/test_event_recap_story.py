@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import pathlib
 import unittest
 from types import SimpleNamespace
@@ -437,6 +438,9 @@ class EventRecapStoryTests(unittest.TestCase):
 
 
 _real_stage_id = event_recap_story._read_stage_id
+_real_stars = event_recap_story._is_stage_row_three_star
+_real_wait = image.wait_region_settle
+_real_availability = event_recap_story.check_sweep_availability
 
 
 class RecapEntryTests(unittest.TestCase):
@@ -533,6 +537,110 @@ class RecapEntryTests(unittest.TestCase):
         with patch.object(picture, 'co_detect', side_effect=['fighting_feature', 'reward_acquired'] * 6):
             return self.w.send('solve', 'event_recap_story')
 
+    def test_frame_recheck_uses_current_row_stars_and_visual_progress(self):
+        from module.activities import activity_utils
+
+        for mode in ('starred', 'late', 'stable', 'blank', 'lost', 'moved', 'removed', 'digit',
+                     'direct', 'noise', 'shift', 'progress', 'next_row', 'linked'):
+            with self.subTest(mode=mode):
+                self.push.reset_mock()
+                self.battle.reset_mock()
+                self.w.ratio = 1
+                self.w.identifier = 'CN'
+                self.w.rgb_feature = json.loads((REPO_ROOT / 'src/rgb_feature/CN.json').read_bytes())['rgb_feature']
+                self.w.ocr = MagicMock()
+                self.w.push_and_log_error_msg = MagicMock()
+                opened, fought, ids = [], [], []
+                row = SimpleNamespace(y=235, stage='10', cleared=mode == 'starred', visible=True)
+
+                def frame():
+                    a = np.zeros((720, 1280, 3), dtype=np.uint8)
+                    cv2.putText(a, row.stage, (716, row.y + 16), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.65, (220, 220, 220), 2, cv2.LINE_AA)
+                    if mode == 'noise' and fought:
+                        a[row.y:row.y + 16, 716:756] += 3
+                    if row.cleared:
+                        a[row.y + 40, [721, 737, 753]] = [20, 221, 245]
+                    self.w.latest_img_array = a
+
+                def switch_side(*_):
+                    row.cleared = False
+                    frame()
+                    return True
+
+                def advance():
+                    if mode == 'linked':
+                        row.cleared = len(fought) > event_recap_story._switch_linked_event.call_count
+                    if ids == ['']:
+                        row.cleared = mode == 'late'
+                        row.visible = mode != 'lost'
+                        if mode == 'moved':
+                            row.y = 340
+                    if fought and mode in ('progress', 'next_row'):
+                        row.stage = '11'
+                        row.cleared = len(fought) == 2
+                    if fought and mode in ('shift', 'next_row'):
+                        row.y = 340
+                    frame()
+
+                def number(worker, area, *_):
+                    self.assertTrue(image.screenshot_cut(worker, area).any())
+                    value = row.stage
+                    if (not ids and mode in ('late', 'blank', 'lost', 'moved', 'removed')
+                            or len(ids) == 1 and mode in ('digit', 'progress') or mode == 'blank'):
+                        value = ''
+                    elif (len(ids) == 2 and mode == 'digit'
+                          or len(ids) == 1 and mode in ('direct', 'noise', 'shift')):
+                        value = '1'
+                    ids.append(value)
+                    return value
+
+                def open_row(worker, x, y):
+                    opened.append((row.stage, y, _real_stars(worker, x, y)))
+                    return 'activity_task-info'
+
+                frame()
+                er = event_recap_story
+                er._switch_linked_event.reset_mock()
+                er._switch_linked_event.side_effect = switch_side
+                self.switch.return_value = mode == 'linked'
+                self.locked.side_effect = [True, False, False] if mode == 'linked' else None
+                self.w.update_screenshot_array = MagicMock(side_effect=advance)
+                self.w.ocr.get_region_res.side_effect = number
+                self.visible.side_effect = lambda *_: row.visible
+                er._find_visible_story_buttons.side_effect = lambda *_: (
+                    [] if mode == 'removed' and ids else [(1100, row.y)])
+                self.star.side_effect = _real_stars
+                er._read_stage_id.side_effect = _real_stage_id
+                image.wait_region_settle.side_effect = _real_wait
+                er.open_story_stage_modal.side_effect = open_row
+                er.check_sweep_availability.side_effect = _real_availability
+                self.battle.side_effect = lambda *_: fought.append((row.stage, row.y, row.cleared))
+                with (patch.object(activity_utils, 'compare_image', return_value=False),
+                      patch.object(picture, 'co_detect', side_effect=['fighting_feature', 'reward_acquired'] * 6)):
+                    result = self.w.send('solve', 'event_recap_story')
+                self.w.push_and_log_error_msg.assert_not_called()
+                self.w.deal_with_func_call_timeout.assert_not_called()
+                complete = mode in ('starred', 'late', 'progress', 'next_row')
+                expected = [] if mode in ('starred', 'late', 'blank', 'lost', 'moved', 'removed') else [
+                    ('10', 235, False)]
+                if mode in ('progress', 'next_row'):
+                    expected.append(('11', row.y, False))
+                if mode == 'linked':
+                    self.assertEqual(er._switch_linked_event.call_count, 2)
+                    expected.append(('10', 235, False))
+                self.assertEqual(fought, expected)
+                self.assertEqual(opened, expected)
+                self.assertIs(result, complete)
+                self.assertEqual(self.push.call_count, int(complete))
+                if not complete:
+                    self.assertTrue(any('核对' in str(c) for c in self.w.logger.mock_calls))
+                self.w.logger.reset_mock()
+                if mode == 'digit':
+                    self.assertEqual(ids[:3], ['10', '', '1'])
+                if mode == 'progress':
+                    self.assertEqual(ids[:3], ['10', '', '11'])
+
     def test_missing_stage_number_is_never_a_new_stage(self):
         for ids, starts in [(['', '01', '01', '01'], 1), (['01', '', '01', '01'], 1),
                             (['', '', ''], 0), (['01', '', ''], 1), (['01', '01'], 1)]:
@@ -569,7 +677,6 @@ class RecapEntryTests(unittest.TestCase):
         self.push.assert_called_once()
 
     def test_old_scheduler_records_and_subtasks_cannot_start_manual_story(self):
-        import json
         from copy import deepcopy
         from core.config.default_config import EVENT_DEFAULT_CONFIG
         from core.scheduler import Scheduler

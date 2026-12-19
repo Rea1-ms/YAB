@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import re
 
+import cv2
+import numpy as np
+
 from core import color, image, picture
 from core.exception import FunctionCallTimeout, PackageIncorrect
 from module import battle, main_story
@@ -356,7 +359,7 @@ def clear_single_archived_event(self, click_x: int, click_y: int) -> str:
     other_side_pending = False
     last_side_progress = False
     switches = 0
-    started_by_side = (set(), set())
+    started_by_side = ({}, {})
 
     for _ in range(MAX_LINKED_EVENT_SWITCHES + 1):
         side_status, side_progress = _clear_current_event_side(self, started_by_side[switches % 2])
@@ -416,14 +419,13 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
 
     cleared_stages: set[str] = set()
     if started is None:
-        started = set()
+        started = {}
     made_progress = False
     scroll_index = 0
     awaiting_unlock = False
     saw_locked = False
 
-    def _select_next_stage() -> tuple[tuple[int, int] | None, str | None]:
-        buttons = _find_visible_story_buttons(self)
+    def _select_next_stage(buttons) -> tuple[tuple[int, int] | None, str | None]:
         for bx, by in buttons:
             if _is_stage_row_three_star(self, bx, by):
                 continue
@@ -472,13 +474,31 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
                 self.logger.warning("No standard story stage buttons found in archived event.")
                 return "unsupported", False
 
-        target_button, target_stage_id = _select_next_stage()
+        target_button, target_stage_id = _select_next_stage(buttons)
+        if target_button is not None and not image.compare_image(self, "activity_menu"):
+            self.logger.warning("回顾大厅已不可见，请手动核对剧情进度。")
+            return "unconfirmed", made_progress
+        if target_button is not None and not target_stage_id:
+            image.wait_region_settle(self, STAGE_LIST_COMPARE_AREA, max_checks=4)
+            if (not self.flag_run or not image.compare_image(self, "activity_menu")
+                    or _find_visible_story_buttons(self) != buttons):
+                self.logger.warning("补读时回顾大厅或关卡行已变化，请手动核对剧情进度。")
+                return "unconfirmed", made_progress
+            # A fresh lobby frame can show new stars, even at identical button coordinates.
+            if getattr(self, "latest_img_array", None) is not None:
+                target_button, target_stage_id = _select_next_stage(buttons)
+            else:
+                target_stage_id = _read_stage_id(self, *target_button)
 
         if target_button is not None:
             if not target_stage_id or not self.flag_run:
                 self.logger.warning("无法确认回顾关号，停止本次回顾，请手动核对剧情进度。")
                 return "unconfirmed", made_progress
             bx, by = target_button
+            pixels = _stage_number_image(self, bx, by)
+            if target_stage_id in started or any(_same_number_image(pixels, old) for old in started.values()):
+                self.logger.warning("回顾关号重复或读数与画面矛盾，停止本次回顾，请手动核对剧情进度。")
+                return "unconfirmed", made_progress
             modal = open_story_stage_modal(self, bx, by)
             if modal is None:
                 return "unsupported", made_progress
@@ -493,13 +513,10 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
                     return "unsupported", made_progress
                 continue
 
-            if target_stage_id in started:
-                self.logger.warning(f"关卡 {target_stage_id} 已尝试但未确认通关，停止本次回顾。")
-                return "unconfirmed", made_progress
             if not self.flag_run:
                 return "stopped", made_progress
             self.logger.info(f"Starting archived story stage {target_stage_id}.")
-            started.add(target_stage_id)
+            started[target_stage_id] = pixels
             saw_locked = False
             outcome = run_story_episode(self, modal)
             if outcome != "ok":
@@ -592,21 +609,38 @@ def _find_visible_story_buttons(self) -> list[tuple[int, int]]:
     return distinct
 
 
+def _stage_number_region(bx, by):
+    return max(0, bx - 387), max(0, by - 6), bx - 337, min(720, by + 22)
+
+
+def _stage_number_image(self, bx, by):
+    if getattr(self, "latest_img_array", None) is None:
+        return None
+    crop = image.screenshot_cut(self, _stage_number_region(bx, by))
+    return cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (50, 28), interpolation=cv2.INTER_AREA)
+
+
+def _same_number_image(current, previous):
+    """Compare the number relative to the button, allowing small alignment and colour changes."""
+    if previous is None or current is None:
+        return False
+    for y in range(5):
+        for x in range(5):
+            diff = cv2.absdiff(current[2:-2, 2:-2], previous[y:y + 24, x:x + 46])
+            if np.mean(diff > 16) < 0.02:
+                return True
+    return False
+
+
 def _read_stage_id(self, bx: int, by: int) -> str | None:
-    """A screen position can be reused by a different stage. Only a number identifies a stage."""
+    """Read only the current frame. The caller must reselect the row after a refresh."""
     if getattr(self, "ocr", None) is None:
         return None
-    region = (max(0, bx - 387), max(0, by - 6), bx - 337, min(720, by + 22))
-    for attempt in range(2):
-        if attempt:
-            image.wait_region_settle(self, STAGE_LIST_COMPARE_AREA, max_checks=4)
-            if (not self.flag_run or not image.compare_image(self, "activity_menu")
-                    or (bx, by) not in _find_visible_story_buttons(self)):
-                return None
-        raw = self.ocr.get_region_res(self, region, "en-us", "Event Recap Story Stage", "0123456789l")
-        number = str(raw).replace("l", "1").strip()
-        if re.fullmatch(r"[0-9]{1,2}", number) and int(number) > 0:
-            return number.zfill(2)
+    region = _stage_number_region(bx, by)
+    raw = self.ocr.get_region_res(self, region, "en-us", "Event Recap Story Stage", "0123456789l")
+    number = str(raw).replace("l", "1").strip()
+    if re.fullmatch(r"[0-9]{1,2}", number) and int(number) > 0:
+        return number.zfill(2)
     return None
 
 
