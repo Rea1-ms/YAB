@@ -17,6 +17,7 @@ from module import joint_firing_drill
 from module import lesson
 from module import mail
 from module import main_story
+from module import event_recap_story
 from module import mini_story
 from module import momo_talk
 from module import no1_cafe_invite

@@ -44,6 +44,7 @@ func_dict = {
     'explore_hard_task': module.explore_tasks.explore_task.explore_hard_task,
     'mail': module.mail.implement,
     'main_story': module.main_story.implement,
+    'event_recap_story': module.event_recap_story.implement,
     'group_story': module.group_story.implement,
     'mini_story': module.mini_story.implement,
     'scrimmage': module.scrimmage.implement,
@@ -72,6 +73,7 @@ func_dict = {
 
 SINGLE_RUN_COMPLETION_TASKS = {
     'main_story': '推主线剧情',
+    'event_recap_story': '推活动回顾剧情',
     'group_story': '推小组剧情',
     'mini_story': '推支线剧情',
     'explore_activity_story': '推活动剧情',
@@ -748,6 +750,8 @@ class Baas_thread:
             "final_restriction_rls_best-record": (640, 537),
             'activity_task-info': (1128, 141),
             'normal_task_challenge-menu': (640, 490),
+            'event_recap_display-setting': (1211, 88),
+            'event_recap_menu': (57, 38),
             'main_story_episode-info': (917, 161),
             "total_assault_reach-season-highest-record": (640, 528),
             "total_assault_total-assault-info": (1165, 107),

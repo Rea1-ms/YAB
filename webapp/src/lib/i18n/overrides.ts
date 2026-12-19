@@ -4,6 +4,7 @@
 
 export default {
   en_US: {
+    开始推活动回顾剧情: 'Start Event Recap stories',
     插件: 'Plugins',
     安装插件包: 'Install plugin package',
     插件任务: 'Plugin jobs',
@@ -437,6 +438,7 @@ export default {
     'RPC 超时：{0}': 'RPC timeout: {0}',
   },
   ja_JP: {
+    开始推活动回顾剧情: 'イベント回想のストーリーを進める',
     插件: 'プラグイン',
     安装插件包: 'プラグインのインストール',
     插件任务: 'プラグインのジョブ',
@@ -874,6 +876,7 @@ export default {
     'RPC 超时：{0}': 'RPC タイムアウト：{0}',
   },
   ko_KR: {
+    开始推活动回顾剧情: '이벤트 회상 스토리 진행',
     插件: '플러그인',
     安装插件包: '플러그인 패키지 설치',
     插件任务: '플러그인 작업',
