@@ -91,6 +91,17 @@ class SweepStorageTests(unittest.TestCase):
             guard.start()
             self.addCleanup(guard.stop)
 
+    def test_resumed_slot_count_survives_reopen_and_failed_replace(self):
+        from contextlib import ExitStack
+        from develop_tools.test.test_submission import check_resumed_crafting
+
+        for phase in (2, 3):
+            for mode in ('direct', 'slot', 'clean', 'after', 'other', 'denied', 'two', 'old_slot'):
+                with self.subTest(phase=phase, mode=mode), ExitStack() as stack:
+                    store = ConfigSet('test')
+                    check_resumed_crafting(self, stack, phase, mode, store, self.path)
+                    self.assertEqual(ConfigSet('test').config.alreadyCreateTime, store.config.alreadyCreateTime)
+
     def test_manufacture_count_is_persisted_only_for_verified_slot(self):
         from contextlib import ExitStack
         from develop_tools.test.test_submission import craft_attempt

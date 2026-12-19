@@ -585,6 +585,7 @@ class Baas_thread:
         """
             execute the task by call the corresponding function in func_dict
         """
+        craft_run = module.create.CraftRun() if activity == 'create' else None
         for i in range(0, 3):
             if not self.flag_run:
                 return True
@@ -593,6 +594,8 @@ class Baas_thread:
             try:
                 if activity == 'normal_task' and i == 0 and not self.config.unfinished_normal_tasks:
                     module.explore_tasks.sweep_task.rebuild_normal_queue(self)
+                if craft_run is not None and func_dict[activity] is module.create.implement:
+                    return module.create.implement(self, run=craft_run)
                 return func_dict[activity](self)
             except GameUnderMaintenance:
                 raise

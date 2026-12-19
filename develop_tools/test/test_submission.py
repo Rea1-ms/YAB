@@ -4,7 +4,7 @@ import json
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from core import picture
 from core.config.config_io import ConfigFileError
@@ -96,6 +96,104 @@ def craft_attempt(stack, phase, mode, store=None):
     return w, starts
 
 
+def check_resumed_crafting(test, stack, phase, mode, store=None, path=None):
+    from copy import deepcopy
+    from core import Baas_thread
+
+    w = isolated_worker(stack, store)
+    del w.deal_with_func_call_timeout  # Exercise the solver's restart path, including re-entry.
+    settings = dict(createTime='2' if mode in ('two', 'regular') else '1',
+                    alreadyCreateTime='0', create_phase=phase, use_acceleration_ticket=False)
+    if store is None:
+        w.config = SimpleNamespace(**settings)
+    else:
+        store.set_fields(settings)
+        w.config = deepcopy(store.config)
+    pending = f'create_phase-{phase}-wait-to-check-node'
+    slots = ['unfinished', 'empty', 'empty']
+    entered, started = [], []
+    state = SimpleNamespace(page=pending if mode == 'old' else 'create_crafting-list',
+                            slot=0 if mode == 'old' else None, step=0, retries=0)
+
+    def restart(worker):
+        state.retries += 1
+        state.page = {
+            'clean': 'create_crafting-list', 'slot': 'create_crafting-list',
+            'after': 'create_crafting-list', 'occupied': 'create_crafting-list',
+            'wrong': 'create_phase-1-wait-to-check-node', 'start': 'create_start-crafting',
+        }.get(mode, pending)
+        if mode == 'occupied':
+            slots[1] = 'unfinished'
+        return True
+
+    def choose(worker, step):
+        state.step = step
+        state.page = 'create_select-node'
+        return True
+
+    def match(worker, feature, *_):
+        if (state.step == phase and state.page == 'create_select-node' and not state.retries
+                and mode not in ('after', 'regular', 'old_slot')):
+            raise FunctionCallTimeout()
+        return feature == state.page
+
+    def click(x, y, **kwargs):
+        if x == 1153:
+            state.slot = [288, 407, 534].index(y)
+            entered.append(state.slot)
+            resume = mode == 'old_slot' or (mode == 'slot' and state.retries)
+            state.page = pending if resume and not started else 'create_material-list'
+        elif (x, y) in ((383, 204), (769, 284), (841, 279)):
+            state.page = 'create_select-node'
+        elif state.page == 'create_select-node' and (x, y) == (1116, 648):
+            state.page = 'create_start-crafting'
+        elif (x, y) == (854, 654):
+            state.page = 'create_material-list'
+        elif state.page == 'create_start-crafting' and (x, y) in ((1116, 648), (1115, 657)):
+            state.page = 'create_start-crafting-notice'
+        elif state.page == 'create_start-crafting-notice' and (x, y) == (769, 501):
+            started.append(state.slot)
+            slots[2 if mode == 'other' else state.slot] = 'unfinished'
+            state.page = 'create_crafting-list'
+            if mode == 'after' and not state.retries:
+                raise FunctionCallTimeout()
+        else:
+            raise AssertionError((state.page, x, y))
+
+    w.click = Mock(side_effect=click)
+    stack.enter_context(patch.dict(Baas_thread.func_dict, restart=restart))
+    stack.enter_context(patch.object(picture, 'match_img_feature', side_effect=match))
+    stack.enter_context(patch.object(create, 'create_phase', side_effect=choose))
+    stack.enter_context(patch.object(create, 'select_node'))
+    stack.enter_context(patch.object(create, 'check_crafting_list_status', side_effect=lambda _: slots.copy()))
+    stack.enter_context(patch.object(create, 'get_next_execute_time'))
+    if mode == 'denied':
+        write = stack.enter_context(patch('core.config.config_set.replace_json', side_effect=ConfigFileError('busy')))
+    result = w.solve('create')
+    w.push_and_log_error_msg.assert_not_called()
+    old = mode in ('old', 'old_slot', 'wrong', 'occupied')
+    success = not old and mode not in ('other', 'denied')
+    count = int(settings['createTime']) if success else 0
+    test.assertEqual(started, [] if old else [1, 2] if count == 2 else [1])
+    test.assertEqual(entered, [] if mode == 'old' else [1, 1] if mode in ('slot', 'clean')
+                     else [1, 2] if count == 2 else [1])
+    test.assertEqual(state.retries, int(mode not in ('old', 'old_slot', 'regular')))
+    test.assertEqual(slots, ['unfinished',
+                             'unfinished' if (started and mode != 'other') or mode == 'occupied' else 'empty',
+                             'unfinished' if count == 2 or mode == 'other' else 'empty'])
+    test.assertIs(result, success)
+    if not success:
+        test.assertTrue(any('核对' in str(c) for c in w.logger.mock_calls))
+    test.assertEqual(int(w.config.alreadyCreateTime), count)
+    if store is not None:
+        test.assertEqual(int(store.config.alreadyCreateTime), count)
+        test.assertEqual(int(json.loads(path.read_bytes())['alreadyCreateTime']), count)
+        if mode == 'denied':
+            write.assert_called_once()
+    else:
+        test.assertEqual(w.config_set.set.call_args_list, [call('alreadyCreateTime', n + 1) for n in range(count)])
+
+
 def sweep_attempt(stack, mode, store=None):
     from module.explore_tasks import sweep_task as sw
 
@@ -146,6 +244,13 @@ def sweep_attempt(stack, mode, store=None):
 
 
 class SubmissionTests(unittest.TestCase):
+    def test_restart_keeps_pending_slot_and_quota_only_for_current_run(self):
+        for phase in (2, 3):
+            for mode in ('direct', 'slot', 'clean', 'start', 'after', 'two', 'regular',
+                         'old', 'old_slot', 'occupied', 'wrong', 'other'):
+                with self.subTest(phase=phase, mode=mode), ExitStack() as stack:
+                    check_resumed_crafting(self, stack, phase, mode)
+
     def test_sweep_does_not_confirm_again_until_outcome_is_known(self):
         for mode in ('before', 'lost', 'stale', 'click_timeout', 'back', 'denied', 'ok'):
             with self.subTest(mode=mode), ExitStack() as stack:
