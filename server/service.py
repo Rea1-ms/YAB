@@ -476,7 +476,14 @@ class BaasService:
     def provide_config_arg(self, config):
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
-        return asdict(ConfigSet(config).config)
+        from core.config.shop_config import SHOPS, needs_review
+        saved = ConfigSet(config)
+        data = asdict(saved.config)
+        for key, (_, table) in SHOPS.items():
+            rows = getattr(saved.static_config, table)[saved.server_mode]
+            if needs_review(saved.config, key, rows):
+                data[key + 'NeedsReview'] = True
+        return data
 
     def provide_event_config(self, config):
         folder = self._usable_profile(config)

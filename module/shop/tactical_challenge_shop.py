@@ -3,10 +3,12 @@ import numpy as np
 
 from core import picture
 from core.config.shop_config import migrate_tactical_shop_list, validate_tactical_shop_list
-from module.shop.shop_utils import get_purchase_state, to_common_shop, goto_shop_by_name, buy
+from module.shop.shop_utils import refresh_shop, refresh_count, get_purchase_state, to_common_shop, goto_shop_by_name, buy
 
 
 def implement(self):
+    if not refresh_shop(self, 'TacticalChallengeShopList'):
+        return False
     price = self.static_config.tactical_challenge_shop_price_list[self.server]
     flags = migrate_tactical_shop_list(self.config.TacticalChallengeShopList, self.server, price)
     validate_tactical_shop_list(flags, price)
@@ -28,7 +30,7 @@ def implement(self):
     }
     goto_shop_by_name(self, shop_name_idx[self.server])
     tactical_challenge_assets = get_tactical_challenge_assets(self)
-    refresh_time = min(self.config.TacticalChallengeShopRefreshTime, 3)
+    refresh_time = refresh_count(self.config.TacticalChallengeShopRefreshTime)
     refresh_price = [10, 10, 10]
     for i in range(0, refresh_time + 1):
         self.logger.info("Assets Required : " + str(asset_required))

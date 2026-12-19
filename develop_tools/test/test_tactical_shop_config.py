@@ -114,7 +114,7 @@ class TacticalShopConfigTests(unittest.TestCase):
     def test_bootstrap_persists_migration_without_changing_other_settings(self):
         old = self.write_config()
         check_and_update_user_config('account')
-        expected = {**old, 'TacticalChallengeShopList': [1, 1] + [0] * 15, 'schemaVersion': 1}
+        expected = {**old, 'TacticalChallengeShopCatalog': PRICES['Global'], 'TacticalChallengeShopList': [1, 1] + [0] * 15, 'schemaVersion': 1}
         self.assertEqual(self.read_config(), expected)
         check_and_update_user_config('account')
         self.assertEqual(self.read_config(), expected)
@@ -226,6 +226,12 @@ class TacticalShopConfigTests(unittest.TestCase):
 
 
 class TacticalShopPurchaseTests(unittest.TestCase):
+    def setUp(self):
+        # Boundary reload uses real temporary profiles in test_shop_catalog.
+        gate = patch.object(shop, 'refresh_shop', return_value=True)
+        gate.start()
+        self.addCleanup(gate.stop)
+
     def worker(self, flags):
         return SimpleNamespace(
             config=SimpleNamespace(TacticalChallengeShopList=flags, TacticalChallengeShopRefreshTime=0),

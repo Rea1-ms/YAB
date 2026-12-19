@@ -471,6 +471,7 @@ DEFAULT_CONFIG = """
     "activity_sweep_task_number": 1,
     "activity_sweep_times": "0",
     "TacticalChallengeShopRefreshTime": "0",
+    "TacticalChallengeShopCatalog": [],
     "TacticalChallengeShopList": [
         0,
         0,
@@ -490,7 +491,16 @@ DEFAULT_CONFIG = """
         0
     ],
     "CommonShopRefreshTime": "0",
+    "CommonShopCatalog": [],
     "CommonShopList": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,

@@ -4,6 +4,9 @@
 
 export default {
   en_US: {
+    '商品目录或勾选已变化，已暂停购买。旧勾选序号':
+      'Shopping paused after catalog or selection changes. Previous slots',
+    '清空旧勾选，重新选择': 'Clear old selections and choose again',
     开始推活动回顾剧情: 'Start Event Recap stories',
     插件: 'Plugins',
     安装插件包: 'Install plugin package',
@@ -438,6 +441,9 @@ export default {
     'RPC 超时：{0}': 'RPC timeout: {0}',
   },
   ja_JP: {
+    '商品目录或勾选已变化，已暂停购买。旧勾选序号':
+      '商品一覧または選択の変更により購入を停止しました。以前の選択番号',
+    '清空旧勾选，重新选择': '選択をクリアして選び直す',
     开始推活动回顾剧情: 'イベント回想のストーリーを進める',
     插件: 'プラグイン',
     安装插件包: 'プラグインのインストール',
@@ -876,6 +882,9 @@ export default {
     'RPC 超时：{0}': 'RPC タイムアウト：{0}',
   },
   ko_KR: {
+    '商品目录或勾选已变化，已暂停购买。旧勾选序号':
+      '상품 목록 또는 선택이 변경되어 구매를 중단했습니다. 이전 선택 번호',
+    '清空旧勾选，重新选择': '기존 선택을 지우고 다시 선택',
     开始推活动回顾剧情: '이벤트 회상 스토리 진행',
     插件: '플러그인',
     安装插件包: '플러그인 패키지 설치',

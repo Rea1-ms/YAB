@@ -51,3 +51,37 @@ def validate_tactical_shop_list(flags, price_rows):
             f'竞技场商店购买配置无效：当前 {count} 项，商品表 {len(price_rows)} 项，'
             '且每项必须为 0 或 1。请在配置页重新勾选购买物品并保存。'
         )
+
+
+SHOPS = {
+    'CommonShopList': ('CommonShopCatalog', 'common_shop_price_list'),
+    'TacticalChallengeShopList': ('TacticalChallengeShopCatalog', 'tactical_challenge_shop_price_list'),
+}
+
+
+def prepare_shop(data, key, server, rows):
+    """Migrate once. Never reinterpret a saved snapshot against a newer catalog."""
+    catalog = SHOPS[key][0]
+    flags = data[key]
+    if not _is_flag_list(flags):
+        return
+    if not any(flags):
+        data[key] = [0] * len(rows)
+        data[catalog] = []
+    elif not data[catalog]:
+        if key == 'TacticalChallengeShopList':
+            data[key] = migrate_tactical_shop_list(flags, server, rows)
+        if len(data[key]) == len(rows):
+            data[catalog] = [list(row) for row in rows]
+
+
+def needs_review(config, key, rows):
+    flags = getattr(config, key)
+    return not _is_flag_list(flags) or len(flags) != len(rows) or (
+        any(flags) and getattr(config, SHOPS[key][0]) != rows
+    )
+
+
+def validate_selection(flags, rows):
+    if not _is_flag_list(flags) or len(flags) != len(rows):
+        raise ValueError('商店勾选与商品表不符，请重新勾选购买物品并保存。')

@@ -17,9 +17,8 @@ from core.config.default_config import DEFAULT_CONFIG
 from core.config.generated_static_config import StaticConfig
 from core.config.generated_user_config import Config
 from core.config.shop_config import (
-    migrate_tactical_shop_list,
+    SHOPS, needs_review, prepare_shop, validate_selection,
     remap_tactical_shop_list,
-    validate_tactical_shop_list,
 )
 from core.paths import profiles_dir
 
@@ -46,7 +45,7 @@ def migrate_v0_to_v1(data):
 MIGRATIONS = (migrate_v0_to_v1,)
 
 
-def prepare_config(path, original, prices):
+def prepare_config(path, original, prices, common_prices):
     version = schema_version(path, original)
     data = deepcopy(original)
     for migrate in MIGRATIONS[version:PROFILE_SCHEMA_VERSION]:
@@ -68,9 +67,8 @@ def prepare_config(path, original, prices):
     server = ConfigSet.get_server_mode(data['server'])
     if server is None:
         raise ConfigFileError(f'无法识别配置中的游戏服务器：{path}。请检查文件，或使用支持该服务器的版本。')
-    if server in prices:
-        data['TacticalChallengeShopList'] = migrate_tactical_shop_list(data['TacticalChallengeShopList'],
-                                                                        server, prices[server])
+    prepare_shop(data, 'TacticalChallengeShopList', server, prices[server])
+    prepare_shop(data, 'CommonShopList', server, common_prices[server])
     return data
 
 
@@ -115,7 +113,8 @@ class ConfigSet:
     def _init_config(self):
         with config_lock:
             original, _, _ = read_main_config(self._path)
-        data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list)
+        data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list,
+                              self.static_config.common_shop_price_list)
         self.config = Config(**{key: data[key] for key in CONFIG_FIELDS})
         self._loaded = asdict(self.config)
         self.server_mode = self.get_server_mode(self.config.server)
@@ -154,15 +153,27 @@ class ConfigSet:
         if key == 'push_onepush':
             from core.push_config import validate_channels
             value = validate_channels(value)
-        elif key == 'TacticalChallengeShopList':
-            validate_tactical_shop_list(value, prices[self.server_mode])
+        elif key in SHOPS:
+            catalog, table = SHOPS[key]
+            rows = getattr(self.static_config, table)[self.server_mode]
+            validate_selection(value, rows)
+            if any(value) and needs_review(self.config, key, rows):
+                raise ValueError('商品目录已变化，请先清空旧勾选，再重新选择。')
+            setattr(self.config, catalog, deepcopy(rows) if any(value) else [])
+        elif key in {catalog for catalog, _ in SHOPS.values()}:
+            raise ValueError('商品目录随勾选保存，不能单独修改。')
         elif key == 'server':
             server = self.get_server_mode(value)
             if server is None:
                 raise ValueError('未知的游戏服务器')
             if server != self.server_mode:
+                if needs_review(self.config, 'TacticalChallengeShopList', prices[self.server_mode]):
+                    raise ValueError('切换区服前请先清空竞技场商店旧勾选。')
                 self.config.TacticalChallengeShopList = remap_tactical_shop_list(
                     self.config.TacticalChallengeShopList, prices[self.server_mode], prices[server]
+                )
+                self.config.TacticalChallengeShopCatalog = (
+                    deepcopy(prices[server]) if any(self.config.TacticalChallengeShopList) else []
                 )
                 self.server_mode = server
         setattr(self.config, key, value)
@@ -174,12 +185,12 @@ class ConfigSet:
         with config_lock:
             original, raw, version = read_main_config(self._path)
             prices = self.static_config.tactical_challenge_shop_price_list
-            data = prepare_config(self._path, original, prices)
+            data = prepare_config(self._path, original, prices, self.static_config.common_shop_price_list)
             edited = asdict(self.config)
             migrated = data != original
             _apply_edits(data, self._loaded, edited)
             # Check the result before copying or replacing any file.
-            data = prepare_config(self._path, data, prices)
+            data = prepare_config(self._path, data, prices, self.static_config.common_shop_price_list)
             if data != original:
                 if migrated:
                     backup_migration(self._path, raw, version)

@@ -1,6 +1,8 @@
 import time
 
 from core import color, image, picture
+from core.config.config_set import ConfigSet
+from core.config.shop_config import SHOPS, needs_review
 from core.exception import RequestHumanTakeOver
 from core.utils import build_possible_string_dict_and_length, most_similar_string
 
@@ -9,6 +11,34 @@ SHOP_ITEM_ROW_X = {
     'Global': [650, 800, 950, 1100],
     'JP': [650, 800, 950, 1100]
 }
+
+
+def refresh_shop(self, key):
+    """Read only this shop at the task boundary. Do not replace a running profile."""
+    try:
+        saved = ConfigSet(self.config_set.config_dir)
+    except (OSError, ValueError, TypeError) as error:
+        self.logger.warning(f"无法读取商店配置，已跳过购买。{type(error).__name__}")
+        return False
+    if saved.server_mode != self.server or saved.config.server != self.config.server:
+        self.logger.warning("区服已变更，请重新启动任务。")
+        return False
+    catalog, table = SHOPS[key]
+    rows = getattr(self.static_config, table)[self.server]
+    if needs_review(saved.config, key, rows):
+        self.logger.warning("商品目录或勾选已变化，已跳过购买。请在商店设置中重新选择。")
+        return False
+    for field in (key, catalog, key[:-4] + "RefreshTime"):
+        setattr(self.config, field, getattr(saved.config, field))
+    return True
+
+
+def refresh_count(value):
+    try:
+        return max(0, min(int(value), 3))
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
 
 def get_purchase_state(self):
     img_ends = [
@@ -116,6 +146,8 @@ def buy(self, buy_list, shop_type="common_shop"):
             # 商品编号按固定列位置计算，漏识别一件不能让后续商品整体前移。
             columns = min(len(SHOP_ITEM_ROW_X[self.server]), length - last_checked_idx)
             detected_columns = {item[0][0] for item in row_items}
+            if len(detected_columns) != len(row_items) or any(col < 0 or col >= columns for col in detected_columns):
+                raise RuntimeError("商店出现重复或越界商品，已停止购买。")
             missing = [last_checked_idx + col + 1 for col in range(columns) if col not in detected_columns]
             if missing:
                 break
@@ -155,6 +187,12 @@ def buy(self, buy_list, shop_type="common_shop"):
         if stalled_swipes >= 3:
             raise RuntimeError(f"商店连续三次滑动没有进展，已停止购买；下一个待检查商品为第 {last_checked_idx + 1} 件。")
         last_checked_y -= y_diff
+
+    if not self.flag_run:
+        raise RequestHumanTakeOver
+    if total_item:
+        raise RuntimeError("未完成商品核对，已停止购买。")
+
 
 def get_item_position(self, shop_type="common_shop"):
     """
