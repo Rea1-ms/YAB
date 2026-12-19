@@ -1338,6 +1338,51 @@ SectionEnd
   }
 });
 
+// Both additions are confined to the uninstaller's LEAVE function. Restore
+// only their exact bytes, including the original installer radio read.
+function verifyScopeTemplate(upstream, generated) {
+  const text = generated.toString('utf8');
+  const radio = 'SendMessage $MultiUser.InstallModePage.AllUsers ${BM_GETCHECK} 0 0 $MultiUser.InstallModePage.ReturnValue';
+  const first = '!ifdef BUILD_UNINSTALLER\n  Call un.yabScopeLeave\n!else\n  ' + radio + '\n!endif';
+  const last = '!ifdef BUILD_UNINSTALLER\n  Call un.yabScopeApplied\n!endif\n';
+  const start = 'Function "${UNINSTALLER_FUNCPREFIX}${LEAVE}"\n\t\t';
+  const end = '!insertmacro MUI_PAGE_FUNCTION_CUSTOM LEAVE\n\tFunctionEnd';
+  for (const marker of [first, last, 'Call un.yabScopeLeave', 'Call un.yabScopeApplied', radio]) {
+    assert.equal(text.split(marker).length, 2, 'Missing or repeated scope instruction: ' + marker);
+  }
+  assert.ok(text.includes(start + first + '\n\n\t\t${if} $MultiUser.InstallModePage.ReturnValue = ${BST_CHECKED}'));
+  assert.ok(text.includes('!insertmacro setInstallModePerUser\n\t\t${endif}\n\n\t\t' + last + end));
+  const body = text.slice(text.indexOf(first), text.indexOf(last));
+  const elevate = body.indexOf('!insertmacro UAC_RunElevated');
+  assert.ok(elevate > 0 && body.indexOf('!insertmacro setInstallModePerAllUsers') > elevate);
+  assert.deepEqual(Buffer.from(text.replace(first, radio).replace(last, '')), upstream);
+}
+
+test('only two uninstaller guards may change the upstream scope page', async () => {
+  const scratch = await newTestDirectory('scope-template-');
+  const name = 'multiUserUi.nsh';
+  const upstream = await fs.readFile(path.join(installerTemplateRoot(), name));
+  const generated = await fs.readFile(path.join(prepareInstallerProgress(scratch), name));
+  verifyScopeTemplate(upstream, generated);
+  const text = generated.toString('utf8');
+  const before = 'Call un.yabScopeLeave';
+  const after = 'Call un.yabScopeApplied';
+  const mutations = [
+    text.replace(before, ''), text.replace(after, ''),
+    text.replace(before, before + '\n' + before), text.replace(after, after + '\n' + after),
+    text.replace(before, 'TEMP').replace(after, before).replace('TEMP', after),
+    text.replace('!ifdef BUILD_UNINSTALLER\n  ' + before, '!ifndef BUILD_UNINSTALLER\n  ' + before),
+    text.replace('!ifdef BUILD_UNINSTALLER\n  ' + after, '!ifndef BUILD_UNINSTALLER\n  ' + after),
+    text.replace(/(!ifdef BUILD_UNINSTALLER\n  Call un\.yabScopeApplied\n!endif\n)([^\n]+)/, '$2\n$1'),
+    text.replace(/(!ifdef BUILD_UNINSTALLER\n  Call un\.yabScopeLeave[^]*?!endif)\n\n([^\n]+)/, '$2\n\n$1'),
+    text.replace('nsDialogs::Show', 'nsDialogs::Show ; unrelated change'),
+  ];
+  for (const mutation of mutations) {
+    assert.notEqual(mutation, text);
+    assert.throws(() => verifyScopeTemplate(upstream, Buffer.from(mutation)), assert.AssertionError);
+  }
+});
+
 test('the packaged extraction template keeps builder retries and drives the real staged progress', {
   skip: process.platform !== 'win32',
 }, async t => {
@@ -1381,6 +1426,9 @@ test('the packaged extraction template keeps builder retries and drives the real
       assert.match(patched, /Call un\.yabSilentDataChoice\n +!insertmacro UAC_RunElevated/);
       assert.equal(patched.replace('        Call un.yabSilentDataChoice\n', '')
         .replace(/\n {6}StrCpy \$R5 \$R9 1 -1\n[^]*?StrCpy \$R9 \$R9 "" 1\n {6}\$\{EndIf\}/, ''), original);
+    } else if (entry.name === 'multiUserUi.nsh') {
+      verifyScopeTemplate(await fs.readFile(path.join(path.dirname(templateDir), entry.name)),
+        await fs.readFile(path.join(includeDir, entry.name)));
     } else if (entry.name === 'installSection.nsh') {
       const patched = await fs.readFile(path.join(includeDir, entry.name), 'utf8');
       const original = await fs.readFile(path.join(path.dirname(templateDir), entry.name), 'utf8');

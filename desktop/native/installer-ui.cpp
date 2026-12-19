@@ -729,41 +729,79 @@ static BOOL CALLBACK RefreshControlDpi(HWND window, LPARAM) {
     return TRUE;
 }
 
-// nsDialogs may deliver BN_CLICKED to the page without entering the
-// registered script callback. Remember this independently, including a
-// missed click followed by another click restoring the original selection.
+// A click is confirmed only inside the synchronous nsDialogs dispatch that
+// delivered it. Never let an older callback confirm a reused button handle.
 struct ScopeWatch {
-    HWND page = nullptr, all = nullptr, personal = nullptr, pending = nullptr;
-    bool missed = false;
+    HWND page = nullptr, all = nullptr, personal = nullptr, sender = nullptr;
+    UINT ticket = 0;
+    bool dirty = false, missed = false, claimed = false, invalid = false;
 
-    void Click(HWND sender) {
-        if (sender && (sender == all || sender == personal)) {
-            missed = missed || pending != nullptr;
-            pending = sender;
-        }
+    bool Radio(HWND control) const { return control && (control == all || control == personal); }
+    int Reject() {
+        dirty = invalid = true;
+        return 0;
     }
-    int Check(HWND sender) {
-        if (!sender) return pending ? 0 : 1;
-        if (sender != pending) return 0;
-        pending = nullptr;
-        return std::exchange(missed, false) ? 2 : 1;
+    UINT Claim(HWND control) {
+        if (!ticket || claimed || invalid || sender != control) return Reject();
+        claimed = true;
+        return ticket;
+    }
+    int Check(HWND control, UINT sequence) {
+        if (!control && !sequence) return !dirty && !ticket;
+        if (!claimed || !ticket || ticket != sequence || sender != control || invalid || !dirty)
+            return Reject();
+        dirty = false;
+        return missed ? 2 : 1;
     }
 };
 static thread_local ScopeWatch scopeWatch;
-static constexpr UINT bindScope = WM_APP + 0x543, checkScope = WM_APP + 0x544;
+static thread_local UINT scopeSequence = 0;
+static constexpr UINT bindScope = WM_APP + 0x543, checkScope = WM_APP + 0x544, claimScope = WM_APP + 0x545;
+
+static LRESULT CALLBACK ScopeRadioProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+    if (message == WM_NCDESTROY) {
+        if (scopeWatch.Radio(window)) scopeWatch = {};
+        RemoveWindowSubclass(window, ScopeRadioProc, subclassId);
+    }
+    return DefSubclassProc(window, message, wparam, lparam);
+}
 
 static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
     if (message == bindScope) {
         const auto all = reinterpret_cast<HWND>(wparam), user = reinterpret_cast<HWND>(lparam);
-        if (all == user || GetParent(all) != window || GetParent(user) != window) return 0;
+        if (scopeWatch.page || all == user || GetParent(all) != window || GetParent(user) != window) return 0;
+        if (!SetWindowSubclass(all, ScopeRadioProc, subclassId, 0)) return 0;
+        if (!SetWindowSubclass(user, ScopeRadioProc, subclassId, 0)) {
+            RemoveWindowSubclass(all, ScopeRadioProc, subclassId);
+            return 0;
+        }
         scopeWatch = {window, all, user};
         return 1;
     }
     if (window == scopeWatch.page) {
-        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED)
-            scopeWatch.Click(reinterpret_cast<HWND>(lparam));
-        if (message == checkScope) return scopeWatch.Check(reinterpret_cast<HWND>(wparam));
+        const auto sender = reinterpret_cast<HWND>(lparam);
+        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && scopeWatch.Radio(sender)) {
+            if (scopeWatch.ticket) {
+                scopeWatch.Reject(); // Nested delivery invalidates both callbacks.
+            } else {
+                if (++scopeSequence == 0) ++scopeSequence;
+                const UINT ticket = scopeSequence;
+                scopeWatch.ticket = ticket;
+                scopeWatch.sender = sender;
+                scopeWatch.missed = scopeWatch.dirty;
+                scopeWatch.dirty = true;
+                scopeWatch.claimed = scopeWatch.invalid = false;
+                const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+                if (scopeWatch.ticket == ticket) scopeWatch.ticket = 0;
+                return result;
+            }
+        }
+        if (message == claimScope) return scopeWatch.Claim(reinterpret_cast<HWND>(wparam));
+        if (message == checkScope)
+            return scopeWatch.Check(reinterpret_cast<HWND>(wparam), static_cast<UINT>(lparam));
         if (message == WM_NCDESTROY) scopeWatch = {};
+    } else if (message == claimScope || message == checkScope) {
+        return 0;
     }
     if (message == WM_DPICHANGED || message == WM_DPICHANGED_AFTERPARENT) {
         // DefDlgProc handles the suggested rectangle and native child layout

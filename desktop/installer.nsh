@@ -217,21 +217,30 @@
 
       Function un.yabScopeChanged
         Pop $yabScopeSender
-        SendMessage $MultiUser.InstallModePage 0x8544 $yabScopeSender 0 $0
-        ${if} $0 == 2
-          ; Another click had no callback. Even a change back to the old
-          ; target cannot restore its previous permission to delete data.
-          Call un.yabResetDataChoice
-        ${elseIf} $0 != 1
+        ; Claim this synchronous notification before reading either radio.
+        SendMessage $MultiUser.InstallModePage 0x8545 $yabScopeSender 0 $0
+        ${if} $0 == 0
           Call un.yabRejectScope
           Return
         ${endif}
+        Push $0
         Call un.yabReadScope
         ${if} $yabScopeMode == "all"
         ${andIf} $yabScopeSender P= $MultiUser.InstallModePage.AllUsers
         ${elseIf} $yabScopeMode == "CurrentUser"
         ${andIf} $yabScopeSender P= $MultiUser.InstallModePage.CurrentUser
         ${else}
+          Pop $0
+          Call un.yabRejectScope
+          Return
+        ${endif}
+        Pop $0
+        SendMessage $MultiUser.InstallModePage 0x8544 $yabScopeSender $0 $0
+        ${if} $0 == 2
+          ; Another click had no callback. Even a change back to the old
+          ; target cannot restore its previous permission to delete data.
+          Call un.yabResetDataChoice
+        ${elseIf} $0 != 1
           Call un.yabRejectScope
           Return
         ${endif}

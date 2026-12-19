@@ -6,7 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { prepareInstallerProgress } = require('../installer-progress.cjs');
-const newTestDirectory = require('./output.cjs').testDirectories(['navigation.txt', 'navigation-*.txt']);
+const { instrument, evidence, verifyFault } = require('./scope-evidence.cjs');
+const newTestDirectory = require('./output.cjs').testDirectories(['navigation-*.txt', 'navigation-*.json']);
 
 test('uninstall confirms the data choice after scope selection and preserves it across Back', {
   skip: process.platform !== 'win32',
@@ -15,6 +16,15 @@ test('uninstall confirms the data choice after scope selection and preserves it 
   const [compiler] = await Array.fromAsync(fs.glob('nsis-*/*/makensis.exe', { cwd: cache }));
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('uninstall-navigation-');
+  const observed = path.join(scratch, 'observed.nsh');
+  const desktop = path.resolve(__dirname, '..');
+  await fs.writeFile(observed, instrument(await fs.readFile(path.join(desktop, 'installer.nsh'), 'utf8'), desktop));
+  async function readCase(id) {
+    const file = path.join(scratch, 'navigation' + id);
+    const events = (await fs.readFile(file + '.txt', 'utf16le')).trim().split(/\r?\n/);
+    await fs.writeFile(file + '.json', JSON.stringify({ id, ...evidence(events) }, null, 2), { flag: 'wx' });
+    return events;
+  }
   const includes = prepareInstallerProgress(scratch);
   const assisted = await fs.readFile(path.join(includes, 'assistedInstaller.nsh'), 'utf8');
   assert.match(assisted, /ReadRegStr \$perUserInstallationFolder HKCU[^]*?!insertmacro yabRequireUninstallRegistration[^]*?\$\{GetOptions\} \$R0 "\/allusers"/);
@@ -53,6 +63,8 @@ Var perMachineInstallationFolder
 Var perUserInstallationFolder
 Var report
 Var previewCase
+Var fault
+Var phase
 !macro yabReadThemePreference OUTPUT
   StrCpy @{OUTPUT} 1
 !macroend
@@ -95,7 +107,7 @@ Var previewCase
   FileWriteUTF16LE $report "$(yabUnregisteredUninstall)$\r$\n"
   FileClose $report
 !macroend
-!include "${path.resolve(__dirname, '../installer.nsh')}"
+!include "${observed}"
 !include "${mode}"
 Name "YAB isolated uninstall navigation"
 OutFile "${generator}"
@@ -265,16 +277,16 @@ SectionEnd
   execute(path.join(cache, compiler), ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
   execute(generator, ['/S']);
   for (const [scope, forced] of [['none', ''], ['user', 'machine'], ['machine', 'user']]) {
-    const env = { ...process.env, YAB_PREVIEW_CASE: '', YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
+    const id = '-reject-' + scope;
+    const env = { ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
     assert.throws(() => execute(uninstaller, [`_?=${scratch}`], env), error => error.status === 2);
-    assert.equal((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim(),
-      '在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。');
+    assert.deepEqual(await readCase(id), ['在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。']);
   }
   assert.throws(() => execute(uninstaller, [`_?=${scratch}`], {
-    ...process.env, YAB_PREVIEW_CASE: '', YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
+    ...process.env, YAB_PREVIEW_CASE: '-elevate', YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
     YAB_PREVIEW_INNER: '0', YAB_PREVIEW_ADMIN: '0', YAB_PREVIEW_LANGUAGE: '2052',
   }), error => error.status === 5);
-  assert.deepEqual((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/),
+  assert.deepEqual(await readCase('-elevate'),
     ['welcome', 'elevation-requested']);
   const failures = [];
   for (const [scope, inner, seen, language, scopePage, welcome] of [
@@ -288,9 +300,21 @@ SectionEnd
     execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_RECHECK: recheck,
       YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
       YAB_PREVIEW_SEEN: seen, YAB_PREVIEW_LANGUAGE: language, YAB_PREVIEW_ADMIN: scope === 'user' ? '0' : '1' });
-    const events = (await fs.readFile(path.join(scratch, 'navigation' + id + '.txt'), 'utf16le')).trim().split(/\r?\n/);
+    const events = await readCase(id);
     try {
-      verifyNavigation(events, scope, inner, language, scopePage, welcome, recheck);
+      const audit = evidence(events);
+      assert.equal(audit.callbacks, Number(scopePage));
+      assert.equal(audit.completions, Number(scopePage));
+      assert.equal(audit.tickets.length, Number(scopePage));
+      if (scopePage) assert.match(audit.tickets[0], /^-?[1-9]\d*$/);
+      assert.deepEqual(audit.routes, scopePage ? ['back', 'next', 'next'] : []);
+      assert.deepEqual(audit.observer, scopePage ? Array(3).fill('1,,1') : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-bind=')), scopePage ? Array(3).fill('audit-bind=1') : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-ack=')), scopePage ? ['audit-ack=1'] : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-data=')),
+        Array(recheck === 'click' ? 2 : 1).fill(['audit-data=enter', 'audit-data=complete']).flat());
+      assert.ok(!events.some(e => e.startsWith('audit-reject=')));
+      verifyNavigation(events.filter(e => !e.startsWith('audit-')), scope, inner, language, scopePage, welcome, recheck);
     } catch (error) {
       if (!(error instanceof assert.AssertionError)) throw error;
       failures.push(id + '\n' + error.message);
@@ -299,7 +323,7 @@ SectionEnd
   // A failed delivery must not carry an old choice across an elevation,
   // a direct Next, or Back followed by reconstruction of the controls.
   for (const initial of ['CurrentUser', 'all']) {
-    for (const fault of ['next', 'back', 'return', 'recover', 'disabled', 'ambiguous', 'invalid', 'directory']) {
+    for (const fault of ['next', 'back', 'return', 'recover', 'disabled', 'ambiguous', 'invalid', 'directory', 'cut', 'back-recover']) {
       for (const prior of ['0', '1']) {
         const id = '-' + [initial, fault, prior].join('-');
         try {
@@ -308,43 +332,8 @@ SectionEnd
             YAB_PREVIEW_INNER: '0', YAB_PREVIEW_LANGUAGE: '1033', YAB_PREVIEW_ADMIN: '1',
             YAB_PREVIEW_FAULT: fault, YAB_PREVIEW_INITIAL: initial, YAB_PREVIEW_OLD: prior,
           });
-          const events = (await fs.readFile(path.join(scratch, 'navigation' + id + '.txt'), 'utf16le')).trim().split(/\r?\n/);
-          const lines = key => events.filter(line => line.startsWith(key + '=')).map(line => line.slice(key.length + 1));
-          const folder = mode => path.join(scratch, mode === 'all' ? 'machine' : 'personal');
-          const trace = [id, ...events].join('\n');
-          assert.deepEqual(lines('observer'), ['1'], trace);
-          assert.deepEqual(lines('start'), [initial + (prior === '1' ? ',0,' + folder(initial) : ',1,')], trace);
-          assert.deepEqual(lines('launching-user'), []);
-          assert.ok(!events.includes('elevation-requested'), trace);
-          const recovery = fault === 'recover';
-          const switchedBack = fault === 'return';
-          const selected = recovery ? (initial === 'all' ? 'CurrentUser' : 'all') : initial;
-          if (['next', 'back', 'return', 'recover'].includes(fault)) {
-            assert.match(lines('request')[0], /^[1-9]\d*$/);
-            assert.deepEqual(lines('suppressed'), lines('request'), trace);
-            assert.equal(lines('notify')[0], lines('request')[0] + ',' + initial);
-            assert.deepEqual(lines('pending'), ['0,' + initial], trace);
-            assert.deepEqual(lines('radios'), ['1,0'], trace);
-          }
-          assert.deepEqual(lines('callback-return'), recovery || switchedBack ? [selected + ',1,'] : [], trace);
-          assert.deepEqual(lines('reopened'), fault === 'back' ? ['1,1,'] : [], trace);
-          assert.deepEqual(lines('blocked'), switchedBack ? [] :
-            ['1,1,,,,Select the installation again. The scope could not be verified. Application data will be kept by default.'], trace);
-          assert.deepEqual(lines('visit'), [
-            ...(prior === '1' ? ['bind,' + initial + ',' + folder(initial) + ',1'] : []),
-            ...(switchedBack || recovery ? ['final,' + selected + ',' + folder(selected) + ',1'] : []),
-          ], trace);
-          assert.deepEqual(lines('choice'), [
-            ...(prior === '1' ? [initial + ',' + folder(initial) + ',0'] : []),
-            ...(recovery ? [selected + ',' + folder(selected) + ',0'] : []),
-          ], trace);
-          assert.deepEqual(lines('confirmed'), recovery ? ['page,keep=0'] : switchedBack ? [',keep=1'] : [], trace);
-          assert.deepEqual(lines('remove'), recovery ? [
-            path.join(folder(selected), 'config'), path.join(folder(selected), 'data'),
-            path.join(process.env.LOCALAPPDATA, 'YAB', selected === 'all' ? 'all-users' : 'current-user'),
-            path.join(process.env.APPDATA, 'yab-desktop'),
-          ] : [], trace);
-          assert.equal(events.at(-1), recovery || switchedBack ? 'finish' : 'stopped', trace);
+          const events = await readCase(id);
+          verifyFault(events, initial, fault, prior, scratch);
         } catch (error) {
           failures.push(id + '\n' + error.message);
         }
