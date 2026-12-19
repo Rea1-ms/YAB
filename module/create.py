@@ -1,6 +1,7 @@
 import re
 
 from core import color, image, picture
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, PackageIncorrect, RequestHumanTakeOver
 from core.utils import build_possible_string_dict_and_length, most_similar_string
 
 
@@ -48,18 +49,18 @@ def implement(self):
                         return False
                     if not self.flag_run or not create_phase(self, phase):
                         return False
-                if not self.flag_run or confirm_select_node(self, 1) != "create_crafting-list":
+                if not self.flag_run:
                     return False
-                if not self.flag_run or to_manufacture_store(self) != "create_crafting-list":
-                    return False
-                # A confirmation click alone does not prove this particular slot started.
-                status = check_crafting_list_status(self)
-                if not self.flag_run or status[i] not in ("unfinished", "finished"):
-                    self.logger.warning("未确认制造槽开始制作，停止本轮制造。")
+                status = _start_and_verify(self, i)
+                if not status:
                     return False
                 need_acc_collect = True
                 count = int(self.config.alreadyCreateTime) + 1
-                self.config_set.set("alreadyCreateTime", count)
+                try:
+                    self.config_set.set("alreadyCreateTime", count)
+                except Exception as error:
+                    self.logger.error(f"制造已开始，次数保存失败，请手动核对第 {i+1} 槽与今日次数。{type(error).__name__}")
+                    return False
                 self.config.alreadyCreateTime = count
                 self.logger.info(f"Today Total Create Times : [ {count} ].")
                 if count >= int(self.config.createTime):
@@ -73,6 +74,47 @@ def implement(self):
     if status and self.flag_run:
         get_next_execute_time(self, status)
     return bool(self.flag_run)
+
+
+class _ConfirmationInterrupted(Exception):
+    """The final click may have reached the game. Never let the solver replay the whole task."""
+
+
+def _start_and_verify(self, slot):
+    def read_slot():
+        if self.flag_run and to_manufacture_store(self, verify_only=True) == "create_crafting-list":
+            status = check_crafting_list_status(self)
+            if self.flag_run and status[slot] in ("unfinished", "finished"):
+                return status
+        return None
+
+    try:
+        result = confirm_select_node(self, 1)
+    except _ConfirmationInterrupted as interrupted:
+        error = interrupted.__cause__
+    else:
+        error = None
+        if result == "create_crafting-list":
+            try:
+                status = read_slot()
+                if status:
+                    return status
+            except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver) as exc:
+                error = exc
+
+    # Recover navigation once, solely to inspect the original slot. Never select another empty slot.
+    if self.flag_run and isinstance(error, (FunctionCallTimeout, PackageIncorrect)):
+        try:
+            recovered = (self.deal_with_func_call_timeout() if isinstance(error, FunctionCallTimeout)
+                         else self.deal_with_package_incorrect(error.message))
+            if recovered:
+                status = read_slot()
+                if status:
+                    return status
+        except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver):
+            pass
+    self.logger.warning(f"未确认第 {slot+1} 槽制造结果，已停止，请手动核对该槽和今日次数。")
+    return None
 
 
 def solve_unfinished_create(self, phase_text):
@@ -94,15 +136,32 @@ def confirm_select_node(self, tp=0):
     p = [(854, 654), (1116, 648)]
     p = p[tp]
     img_possibles = {
+        "create_start-crafting-notice": (769, 501),
         "create_select-node": (1116, 648),
         "create_start-crafting": p,
-        "create_start-crafting-notice": (769, 501)
     }
     img_ends = [
         "create_material-list",
         "create_crafting-list"
     ]
-    return picture.co_detect(self, None, None, img_ends, img_possibles, True)
+    if not tp:
+        return picture.co_detect(self, None, None, img_ends, img_possibles, True)
+
+    sent = False
+
+    def mark_sent(feature, _position):
+        nonlocal sent
+        if feature in img_possibles:
+            # A slow transition may keep the same button visible beyond the ordinary debounce time.
+            sent = True
+            img_possibles[feature] = (-1, -1)
+
+    try:
+        return picture.co_detect(self, None, None, img_ends, img_possibles, True, before_reaction=mark_sent)
+    except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver) as error:
+        if not sent:
+            raise
+        raise _ConfirmationInterrupted() from error
 
 
 def start_phase(self, phase_num):
@@ -267,7 +326,7 @@ def select_item(self, check_state, item_name, weight):
     return True
 
 
-def to_manufacture_store(self, skip_first_screenshot=False):
+def to_manufacture_store(self, skip_first_screenshot=False, *, verify_only=False):
     crafting_x = {
         'CN': 680,
         'Global': 652,
@@ -288,6 +347,8 @@ def to_manufacture_store(self, skip_first_screenshot=False):
         "create_start-crafting-notice": (769, 501),
         "create_select-node": (1115, 657),
     }
+    if verify_only:
+        img_possibles = {}
     img_possibles.update(picture.GAME_ONE_TIME_POP_UPS[self.server])
     return picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot)
 

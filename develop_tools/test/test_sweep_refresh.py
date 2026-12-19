@@ -91,6 +91,23 @@ class SweepStorageTests(unittest.TestCase):
             guard.start()
             self.addCleanup(guard.stop)
 
+    def test_manufacture_count_is_persisted_only_for_verified_slot(self):
+        from contextlib import ExitStack
+        from develop_tools.test.test_submission import craft_attempt
+
+        for phase in (2, 3):
+            for mode in ('before', 'during', 'timeout', 'empty', 'other', 'unverified', 'denied', 'ok'):
+                with self.subTest(phase=phase, mode=mode), ExitStack() as stack:
+                    store = ConfigSet('test')
+                    store.set_fields(dict(createTime='1', alreadyCreateTime='0', use_acceleration_ticket=False,
+                                          create_phase=phase))
+                    w, starts = craft_attempt(stack, phase, mode, store)
+                    expected = mode in ('before', 'during', 'timeout', 'ok')
+                    self.assertEqual(w.solve('create'), expected)
+                    self.assertEqual(starts, [1])
+                    self.assertEqual(int(w.config.alreadyCreateTime), int(expected))
+                    self.assertEqual(int(json.loads(self.path.read_bytes())['alreadyCreateTime']), int(expected))
+
     def test_web_rejects_invalid_batch_without_partial_save(self):
         from server.service import BaasService
         svc = BaasService(Mock())
