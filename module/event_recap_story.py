@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from core import color, image, picture
-from core.exception import FunctionCallTimeout
+from core.exception import FunctionCallTimeout, PackageIncorrect
 from module import battle, main_story
 from module.activities.activity_utils import check_sweep_availability
 
@@ -87,7 +87,15 @@ def _select_grid_card(self, card_index: int) -> tuple[int, int] | None:
 
 
 def implement(self) -> bool:
-    """Push unfinished archived event stories by filtering 'Unfinished' and clearing from the first card."""
+    # The generic solver retries a whole task on timeout. A battle may already have consumed AP.
+    try:
+        return _push_unfinished(self)
+    except (FunctionCallTimeout, PackageIncorrect):
+        self.logger.warning("回顾剧情中断，未确认进度，本次不自动重试。")
+        return False
+
+
+def _push_unfinished(self) -> bool:
     if not self.flag_run:
         return False
     if self.server not in SUPPORTED_SERVERS:
@@ -106,8 +114,7 @@ def implement(self) -> bool:
         if not self.flag_run:
             return False
 
-        # Live CN/JP/Global verification confirmed 'Unfinished' + 'asc' places unfinished events first
-        # and moves completed events to the bottom.
+        # Inspect the first unfinished card again after sorting the list.
         ensure_unfinished_sort(self, direction="asc")
         if not self.flag_run:
             return False
@@ -119,7 +126,7 @@ def implement(self) -> bool:
             self.logger.info(
                 f"Reached end of archived event grid (cleared_in_run={cleared_count}, skipped={skipped_count})."
             )
-            return skipped_count == 0
+            return False
 
         card_x, card_y = card_pos
         self.logger.info(
@@ -129,7 +136,7 @@ def implement(self) -> bool:
 
         if not self.flag_run or status == "stopped":
             return False
-        if status == "battle_failed":
+        if status in ("battle_failed", "unconfirmed", "exited_to_recap", "stage_limit"):
             return False
         if status == "inadequate_ap":
             self.logger.warning("Stopping event recap story due to inadequate AP.")
@@ -342,24 +349,25 @@ def _switch_linked_event(self) -> bool:
 def clear_single_archived_event(self, click_x: int, click_y: int) -> str:
     """Enter one archived event card and push all story stages, including linked dual-event sides."""
     page = enter_archived_event_card(self, click_x, click_y, enter_timeout=60)
-    if page == "unsupported":
+    if page != "activity_menu":
         return "unsupported"
 
     any_progress = False
     other_side_pending = False
     last_side_progress = False
     switches = 0
+    started_by_side = (set(), set())
 
     for _ in range(MAX_LINKED_EVENT_SWITCHES + 1):
-        side_status, side_progress = _clear_current_event_side(self)
+        side_status, side_progress = _clear_current_event_side(self, started_by_side[switches % 2])
         if side_progress:
             any_progress = True
 
         if side_status in ("stopped", "inadequate_ap", "battle_failed", "unsupported", "stage_limit"):
             return side_status
 
-        if side_status == "exited_to_recap":
-            return "cleared" if any_progress else "already_cleared"
+        if side_status not in ("cleared", "already_cleared", "locked"):
+            return "unconfirmed"
 
         if side_status == "locked":
             if not _has_switch_event_button(self) or switches >= MAX_LINKED_EVENT_SWITCHES:
@@ -375,7 +383,13 @@ def clear_single_archived_event(self, click_x: int, click_y: int) -> str:
             switches += 1
             continue
 
-        # Current side has zero remaining unlocked un-cleared stages and zero locked stages.
+        # Finishing the first side does not establish the state of the linked event.
+        if switches == 0 and _has_switch_event_button(self):
+            if not _switch_linked_event(self):
+                return "unconfirmed"
+            switches += 1
+            last_side_progress = side_progress
+            continue
         if other_side_pending:
             if side_progress and _has_switch_event_button(self) and switches < MAX_LINKED_EVENT_SWITCHES:
                 other_side_pending = False
@@ -391,7 +405,7 @@ def clear_single_archived_event(self, click_x: int, click_y: int) -> str:
     return "blocked_by_locked_stage"
 
 
-def _clear_current_event_side(self) -> tuple[str, bool]:
+def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
     """Push all unlocked story stages in the currently open archived event lobby.
 
     Returns (status, made_progress), where status is one of:
@@ -401,7 +415,9 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
     ensure_archived_story_tab(self)
 
     cleared_stages: set[str] = set()
-    attempted_stages: set[str] = set()
+    if started is None:
+        started = set()
+    made_progress = False
     scroll_index = 0
     awaiting_unlock = False
     saw_locked = False
@@ -412,14 +428,14 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
             if _is_stage_row_three_star(self, bx, by):
                 continue
             stage_id = _read_stage_id(self, bx, by, scroll_index, idx)
-            if stage_id in cleared_stages or stage_id in attempted_stages:
+            if stage_id in cleared_stages:
                 continue
             return (bx, by), stage_id
         return None, None
 
     for _ in range(MAX_STAGE_LOOP_STEPS):
         if not self.flag_run:
-            return "stopped", bool(attempted_stages)
+            return "stopped", made_progress
 
         if awaiting_unlock:
             # Wait for post-clear padlock-unlock / auto-scroll animation to reveal the next stage
@@ -434,10 +450,10 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
             )
             awaiting_unlock = False
             if not self.flag_run:
-                return "stopped", bool(attempted_stages)
+                return "stopped", made_progress
 
         buttons = _find_visible_story_buttons(self)
-        if not buttons and not attempted_stages and scroll_index == 0:
+        if not buttons and not made_progress and scroll_index == 0:
             # A newly entered archived event plays a ~1.5s white padlock-unlock glow over Stage 01's
             # Enter button right after Play Guide closes; wait until the button becomes readable.
             image.wait_region_settle(
@@ -463,34 +479,36 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
             bx, by = target_button
             modal = open_story_stage_modal(self, bx, by)
             if modal is None:
-                return "unsupported", bool(attempted_stages)
+                return "unsupported", made_progress
 
             if check_sweep_availability(self, modal) == "sss":
                 self.logger.info(f"Archived story stage {target_stage_id} already cleared.")
                 cleared_stages.add(target_stage_id)
                 page = to_archived_event_lobby(self, skip_first_screenshot=True)
                 if page == "event_recap_menu":
-                    return "exited_to_recap", bool(attempted_stages)
+                    return "exited_to_recap", made_progress
                 if page == "unsupported":
-                    return "unsupported", bool(attempted_stages)
+                    return "unsupported", made_progress
                 continue
 
+            if target_stage_id in started:
+                self.logger.warning(f"关卡 {target_stage_id} 已尝试但未确认通关，停止本次回顾。")
+                return "unconfirmed", made_progress
+            if not self.flag_run:
+                return "stopped", made_progress
             self.logger.info(f"Starting archived story stage {target_stage_id}.")
-            attempted_stages.add(target_stage_id)
+            started.add(target_stage_id)
             saw_locked = False
             outcome = run_story_episode(self, modal)
-            if outcome == "unconfirmed":
-                return "unsupported", False
-            if outcome == "inadequate_ap":
-                return "inadequate_ap", bool(attempted_stages)
-            if outcome == "battle_failed":
-                return "battle_failed", bool(attempted_stages)
+            if outcome != "ok":
+                return outcome, made_progress
+            made_progress = True
 
             page = to_archived_event_lobby(self, skip_first_screenshot=True)
             if page == "event_recap_menu":
                 return "exited_to_recap", True
             if page == "unsupported":
-                return "unsupported", True
+                return "unconfirmed", True
             ensure_archived_story_tab(self)
             awaiting_unlock = True
             continue
@@ -498,9 +516,9 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
         if not image.compare_image(self, "activity_menu"):
             page = to_archived_event_lobby(self, skip_first_screenshot=True, enter_timeout=30)
             if page == "event_recap_menu":
-                return "exited_to_recap", bool(attempted_stages)
+                return "exited_to_recap", made_progress
             if page != "activity_menu":
-                return "unsupported", bool(attempted_stages)
+                return "unsupported", made_progress
             continue
 
         if _has_locked_story_stage(self):
@@ -512,11 +530,13 @@ def _clear_current_event_side(self) -> tuple[str, bool]:
             scroll_index += 1
         else:
             if saw_locked or _has_locked_story_stage(self):
-                return "locked", bool(attempted_stages)
-            return ("cleared" if attempted_stages else "already_cleared"), bool(attempted_stages)
+                return "locked", made_progress
+            if not buttons:
+                return "unconfirmed", made_progress
+            return ("cleared" if made_progress else "already_cleared"), made_progress
 
     self.logger.warning("Reached stage loop limit inside archived event.")
-    return "stage_limit", bool(attempted_stages)
+    return "stage_limit", made_progress
 
 
 def to_archived_event_lobby(
@@ -677,7 +697,7 @@ def run_story_episode(self, modal_type: str) -> str:
         return _wait_story_battle_end(self)
     if res in formation_screens:
         return _start_and_finish_story_battle(self, res)
-    return "ok"
+    return "unconfirmed"
 
 
 def _start_and_finish_story_battle(self, initial_screen: str) -> str:
@@ -735,7 +755,7 @@ def _start_and_finish_story_battle(self, initial_screen: str) -> str:
     if ret == "normal_task_fail-confirm":
         return "battle_failed"
     if ret != "fighting_feature":
-        return "ok"
+        return _battle_result(ret)
 
     battle.set_acc_and_auto(self)
     return _wait_story_battle_end(self)
@@ -769,6 +789,13 @@ def _wait_story_battle_end(self) -> str:
         pop_ups_img_reactions=pop_ups,
         time_out=300,
     )
-    if res == "normal_task_fail-confirm":
+    return _battle_result(res)
+
+
+def _battle_result(screen):
+    if screen == "normal_task_fail-confirm":
         return "battle_failed"
-    return "ok"
+    if screen in ("reward_acquired", "activity_reward-acquired", "normal_task_fight-confirm",
+                  "activity_fight-success-confirm", "activity_story-fight-success-confirm", "main_story_fight-confirm"):
+        return "ok"
+    return "unconfirmed"

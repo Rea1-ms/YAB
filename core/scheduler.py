@@ -35,14 +35,17 @@ class Scheduler:
                 return item['interval']
         return 0
 
+    def _schedulable(self, name):
+        # Manual actions may still be present in imported histories and in the full task registry.
+        return name != 'event_recap_story' and (self.supported_tasks is None or name in self.supported_tasks)
+
     def _read_config(self):
         with config_lock:
             main = self.event_config_path.with_name('config.json')
             if main.exists():
                 read_main_config(main)
             events, _ = read_events(self.event_config_path)
-        self._event_config = [item for item in events if self.supported_tasks is None
-                              or item['func_name'] in self.supported_tasks]
+        self._event_config = [item for item in events if self._schedulable(item['func_name'])]
         for event in self._event_config:
             validate_event_settings(self.event_config_path, event)
         self.event_map = {item['func_name']: item['event_name'] for item in self._event_config}
@@ -107,7 +110,7 @@ class Scheduler:
         def edit(events):
             changed = False
             for event in events:
-                if self.supported_tasks is not None and event['func_name'] not in self.supported_tasks:
+                if not self._schedulable(event['func_name']):
                     continue
                 if event['enabled'] and event['next_tick'] < retry_at:
                     event['next_tick'] = retry_at

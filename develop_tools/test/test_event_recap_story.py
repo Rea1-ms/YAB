@@ -334,6 +334,7 @@ class EventRecapStoryTests(unittest.TestCase):
             patch.object(event_recap_story, "ensure_archived_story_tab"),
             patch.object(event_recap_story, "_find_visible_story_buttons", side_effect=fake_find_buttons),
             patch.object(event_recap_story, "_has_locked_story_stage", return_value=False),
+            patch.object(event_recap_story, "_has_switch_event_button", return_value=False),
             patch.object(image, "wait_region_settle", side_effect=fake_wait_settle) as mock_settle,
             patch.object(event_recap_story, "_is_stage_row_three_star", return_value=True),
             patch.object(image, "compare_image", return_value=True),
@@ -433,6 +434,113 @@ class EventRecapStoryTests(unittest.TestCase):
             patch.object(event_recap_story, "ensure_unfinished_sort", side_effect=stop_on_sort),
         ):
             self.assertFalse(event_recap_story.implement(baas))
+
+
+class RecapEntryTests(unittest.TestCase):
+    def setUp(self):
+        from develop_tools.test.test_task_errors import TaskErrorTests
+        self.w = TaskErrorTests().worker()
+        self.w.server = 'CN'
+        self.w.to_main_page = MagicMock()
+        self.w.deal_with_func_call_timeout = MagicMock(return_value=True)
+        self.push = self.mock(Baas_thread, 'push')
+        er = event_recap_story
+        self.mock(er, 'to_event_recap_story')
+        self.mock(er, 'ensure_unfinished_sort')
+        self.enter = self.mock(er, 'enter_archived_event_card', return_value='activity_menu')
+        self.mock(er, 'ensure_archived_story_tab')
+        self.mock(er, '_find_visible_story_buttons', return_value=[(1100, 235)])
+        self.star = self.mock(er, '_is_stage_row_three_star', return_value=True)
+        self.mock(er, '_read_stage_id', return_value='01')
+        self.mock(er, 'open_story_stage_modal', return_value='activity_task-info')
+        self.mock(er, 'check_sweep_availability', return_value='no')
+        self.battle = self.mock(er.battle, 'set_acc_and_auto')
+        self.lobby = self.mock(er, 'to_archived_event_lobby', return_value='activity_menu')
+        self.locked = self.mock(er, '_has_locked_story_stage', return_value=False)
+        self.switch = self.mock(er, '_has_switch_event_button', return_value=False)
+        self.mock(er, '_switch_linked_event', return_value=True)
+        self.visible = self.mock(image, 'compare_image', return_value=True)
+        self.mock(image, 'wait_region_settle')
+        self.mock(image, 'swipe_and_check_changed', return_value=False)
+
+    def mock(self, obj, key, **kwargs):
+        guard = patch.object(obj, key, **kwargs)
+        self.addCleanup(guard.stop)
+        return guard.start()
+
+    def test_manual_single_run_confirms_only_complete_card(self):
+        self.assertTrue(self.w.send('solve', 'event_recap_story'))
+        self.push.assert_called_once()
+
+    def test_lost_lobby_with_one_three_star_row_is_not_complete(self):
+        self.visible.return_value = False
+        self.lobby.return_value = 'event_recap_menu'
+        self.assertFalse(self.w.send('solve', 'event_recap_story'))
+        self.push.assert_not_called()
+
+    def test_locked_then_other_side_exits_unconfirmed(self):
+        self.switch.return_value = True
+        self.locked.return_value = True
+        self.visible.side_effect = [True, False]
+        self.lobby.return_value = 'event_recap_menu'
+        self.assertFalse(self.w.send('solve', 'event_recap_story'))
+        self.push.assert_not_called()
+
+    def test_completed_side_still_checks_linked_side(self):
+        self.switch.return_value = True
+        self.visible.side_effect = [True, False]
+        self.lobby.return_value = 'event_recap_menu'
+        self.assertFalse(self.w.send('solve', 'event_recap_story'))
+        self.push.assert_not_called()
+
+    def test_battle_requires_settlement_and_no_repeat_on_timeout_or_stale_stage(self):
+        for end in ['activity_menu', 'event_recap_menu', 'normal_task_fail-confirm',
+                    event_recap_story.FunctionCallTimeout(), 'activity_story-fight-success-confirm']:
+            with self.subTest(end=end), patch.object(picture, 'co_detect', side_effect=['fighting_feature', end]*100):
+                self.battle.reset_mock()
+                self.star.return_value = False
+                self.assertFalse(self.w.send('solve', 'event_recap_story'))
+                self.battle.assert_called_once()
+                self.w.deal_with_func_call_timeout.assert_not_called()
+                self.push.assert_not_called()
+
+    def test_victory_then_starred_row_and_next_completed_card(self):
+        self.star.side_effect = lambda *_: self.battle.called
+        with patch.object(picture, 'co_detect', side_effect=['fighting_feature', 'activity_story-fight-success-confirm']):
+            self.assertTrue(self.w.send('solve', 'event_recap_story'))
+        self.battle.assert_called_once()
+        self.assertEqual(self.enter.call_count, 2)
+        self.push.assert_called_once()
+
+    def test_linked_return_to_stale_stage_does_not_open_another_battle(self):
+        # A and B both have a stage 01. After two valid settlements A still shows 01 as unfinished.
+        self.switch.return_value = True
+        self.star.side_effect = [False, True, False, True, False]
+        self.locked.side_effect = [True, False, False]
+        with patch.object(picture, 'co_detect', side_effect=['fighting_feature', 'reward_acquired']*3):
+            self.assertFalse(self.w.send('solve', 'event_recap_story'))
+        self.assertEqual(self.battle.call_count, 2)
+        self.push.assert_not_called()
+        self.w.deal_with_func_call_timeout.assert_not_called()
+
+    def test_old_scheduler_records_and_subtasks_cannot_start_manual_story(self):
+        import json
+        from copy import deepcopy
+        from core.config.default_config import EVENT_DEFAULT_CONFIG
+        from core.scheduler import Scheduler
+
+        name = 'event_recap_story'
+        defaults = json.loads(EVENT_DEFAULT_CONFIG)
+        self.assertNotIn(name, [row['func_name'] for row in defaults])
+        old = dict(defaults[0], func_name=name, enabled=True, next_tick=0, disabled_time_range=[])
+        events = [old, dict(old, func_name='mail', pre_task=[name], post_task=[name])]
+        original = deepcopy(events)
+        with patch('core.scheduler.read_events', return_value=(events, b'')):
+            for allowed in (None, Baas_thread.func_dict):
+                scheduler = Scheduler(None, pathlib.Path('synthetic'), supported_tasks=allowed)
+                self.assertNotIn(name, scheduler.funcs)
+                self.assertEqual(scheduler.heartbeat(), {'current_task': 'mail', 'pre_task': [], 'post_task': []})
+        self.assertEqual(events, original)
 
 
 if __name__ == "__main__":
