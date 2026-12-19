@@ -1015,38 +1015,10 @@ class Baas_thread:
         self.config_set.config.alreadyCreateTime = 0
 
     def refresh_common_tasks(self):
-        from module.explore_tasks.sweep_task import read_task
-        temp = self.config.mainlinePriority
-        self.config.unfinished_normal_tasks = []
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                self.config.unfinished_normal_tasks.append(read_task(task, True))
-            except Exception as e:
-                self.logger.error(e.__str__())
-        self.config_set.set("unfinished_normal_tasks", self.config.unfinished_normal_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, True)
 
     def refresh_hard_tasks(self):
-        from module.explore_tasks.sweep_task import read_task
-        self.config.unfinished_hard_tasks = []
-        temp = self.config.hardPriority
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                self.config.unfinished_hard_tasks.append(read_task(task, False))
-            except Exception as e:
-                self.logger.error(e.__str__())
-        self.config_set.set("unfinished_hard_tasks", self.config.unfinished_hard_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, False)
 
     def handle_then(self):
         action = self.config_set.config.then

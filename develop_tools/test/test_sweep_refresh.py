@@ -25,6 +25,8 @@ class SweepRefreshTests(unittest.TestCase):
             mainlinePriority=deepcopy(value), hardPriority=deepcopy(value),
             unfinished_normal_tasks=[(5, 1, 9)], unfinished_hard_tasks=[(5, 1, 3)],
         )
+        worker.server = 'CN'
+        worker.static_config = ConfigSet.static_config
         worker.config_set = Mock()
         worker.logger = Mock()
         return worker
@@ -73,6 +75,75 @@ class SweepRefreshTests(unittest.TestCase):
         worker.config_set.set.assert_any_call('unfinished_hard_tasks', [(2, 2, 3)])
         worker.logger.error.assert_not_called()
         worker.logger.info.assert_called_once_with('daily config refreshed')
+
+
+class SweepStorageTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        from develop_tools.test_output import new_test_directory
+
+        root = new_test_directory(self, 'sweep-')
+        self.path = root / 'profiles/test/config.json'
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({'server': '官服'}), encoding='utf8')
+        for guard in (patch.dict(os.environ, {'YAB_CONFIG_DIR': str(root)}),
+                      patch.object(ConfigSet, 'static_config', StaticConfig(**json.loads(STATIC_DEFAULT_CONFIG)))):
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def test_web_rejects_invalid_batch_without_partial_save(self):
+        from server.service import BaasService
+        svc = BaasService(Mock())
+        guard = patch.object(svc, '_usable_profile')
+        guard.start()
+        self.addCleanup(guard.stop)
+        for server, last in [('国际服', 28), ('官服', 29), ('日服', 30)]:
+            ConfigSet('test').set('server', server)
+            for key in ('mainlinePriority', 'hardPriority'):
+                svc.set_sweep('test', dict(key=key, value=f'{last}-1-max'))
+                before = self.path.read_bytes()
+                for bad in (f'{last+1}-1-1,1-1-0', '1-1-0', '1-1-2,1-1-0'):
+                    with self.assertRaises(ValueError):
+                        svc.set_sweep('test', dict(key=key, value=bad))
+                    with self.assertRaises(ValueError):
+                        svc.config_set('test', dict(key=key, value=bad))
+                    self.assertEqual(self.path.read_bytes(), before)
+
+    def test_persist_before_navigation_and_retry_only_the_failed_write(self):
+        from core.config import config_set
+        from core.config.config_io import ConfigFileError
+        from core.exception import FunctionCallTimeout
+        from module.explore_tasks import sweep_task as sw
+        from develop_tools.test.test_task_errors import TaskErrorTests
+
+        w = TaskErrorTests().worker()
+        w.config_set = ConfigSet('test')
+        w.config_set.set('mainlinePriority', '29-1-1,5-1-1')
+        w.config = deepcopy(w.config_set.config)
+        w.server, w.static_config = 'CN', ConfigSet.static_config
+        w.get_ap = Mock(return_value=300)
+        w.click = w.to_main_page = Mock()
+        w.deal_with_func_call_timeout = Mock(return_value=True)
+        original = config_set.replace_json
+        writes = []
+
+        def save(path, data, **kw):
+            writes.append(data['unfinished_normal_tasks'])
+            if len(writes) == 2:
+                raise ConfigFileError('busy')
+            return original(path, data, **kw)
+
+        with patch.object(sw, 'to_normal_event', side_effect=[None, None, FunctionCallTimeout(), None]), \
+                patch.object(sw, 'to_region', side_effect=[False, True, False]), \
+                patch.object(sw.image, 'swipe_search_target_str', return_value=(1, 300)), \
+                patch.object(sw, 'to_mission_info', return_value=True), \
+                patch.object(sw, 'start_sweep', return_value='sweep_complete') as start, \
+                patch.object(config_set, 'replace_json', side_effect=save):
+            self.assertTrue(w.solve('normal_task'))
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(writes[1], writes[2])
+            self.assertEqual(json.loads(self.path.read_bytes())['unfinished_normal_tasks'], [[29, 1, 1]])
+            self.assertEqual(list(map(list, w.config.unfinished_normal_tasks)), [[29, 1, 1]])
 
 
 if __name__ == '__main__':

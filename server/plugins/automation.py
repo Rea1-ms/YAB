@@ -168,21 +168,19 @@ def _read_ap(baas, *, clock=time.monotonic, sleep=time.sleep):
 
 
 def _sweep_rows(baas, normal):
+    from module.explore_tasks.sweep_task import read_task, validate_row
     priority = getattr(baas.config, 'mainlinePriority' if normal else 'hardPriority', None)
-    if priority is None:
-        # Compatibility for older host adapters; current Config always has the
-        # authoritative priority list. Never refresh or consume its disk queue.
-        return deepcopy(getattr(baas.config, 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks', []))
-    entries = priority.split(',') if isinstance(priority, str) else priority
-    require(isinstance(entries, list), 'CLEAR_ROUTE_REQUIRED', 'Configure a valid sweep priority list first.')
-    maximum = getattr(baas.static_config, 'explore_normal_task_region_range' if normal else 'explore_hard_task_region_range')[1]
-    rows = []
-    for entry in entries:
-        match = re.fullmatch(r'\s*([1-9]\d?)-([1-5])-([1-9]\d*|max)\s*', str(entry))
-        require(match is not None and int(match[1]) <= maximum and (normal or int(match[2]) <= 3),
-                'CLEAR_ROUTE_REQUIRED', 'The selected sweep priority contains an unsupported stage or count.')
-        rows.append([int(match[1]), int(match[2]), match[3]])
-    return rows
+    maximum = baas.static_config.max_region[baas.server]
+    try:
+        if priority is None:
+            # Older adapters expose only a pending list. Do not modify it.
+            key = 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks'
+            return [list(validate_row(row, normal, maximum)) for row in getattr(baas.config, key, [])]
+        entries = priority.split(',') if isinstance(priority, str) else priority
+        require(isinstance(entries, list), 'CLEAR_ROUTE_REQUIRED', 'Configure a valid sweep priority list first.')
+        return [list(read_task(entry, normal, maximum)) for entry in entries]
+    except (ValueError, TypeError):
+        raise PluginError('CLEAR_ROUTE_REQUIRED', 'The selected sweep priority contains an unsupported stage or count.') from None
 
 
 def _run_host_task_once(baas, task):

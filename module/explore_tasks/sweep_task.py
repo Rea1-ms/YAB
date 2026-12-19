@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from copy import deepcopy
+import re
 from typing import TYPE_CHECKING
 
 from core import picture, image
 from core.color import check_sweep_availability
-from core.config.config_set import ConfigSet
+from core.config.config_io import ConfigFileError
 from module.explore_tasks.task_utils import to_hard_event, to_mission_info, to_region, to_normal_event
 
 if TYPE_CHECKING:
@@ -29,10 +29,76 @@ def print_task_list(self: Baas_thread, tasklist: list[list], title: str, isNorma
     self.logger.info("},requiring " + str(ap_required) + " AP.")
 
 
+def validate_row(row, normal, maximum):
+    if not isinstance(row, (tuple, list)) or len(row) != 3:
+        raise ValueError(f"无效的扫荡记录：{row}")
+    region, mission, count = row
+    if (type(region) is not int or not 1 <= region <= maximum
+            or type(mission) is not int or not 1 <= mission <= (5 if normal else 3)
+            or (count != 'max' and (type(count) is not int or count <= 0))):
+        raise ValueError(f"扫荡区域、关卡或次数无效：{row}")
+    return row
+
+
+def read_task(task_string: str, is_normal: bool, maximum: int) -> tuple:
+    match = re.fullmatch(r'([1-9][0-9]?)-([1-5])-([1-9][0-9]*|max)', task_string.strip()) if isinstance(task_string, str) else None
+    if not match:
+        raise ValueError(f"无效的扫荡配置：{task_string}")
+    count = 'max' if match[3] == 'max' else int(match[3])
+    return validate_row((int(match[1]), int(match[2]), count), is_normal, maximum)
+
+
+def refresh_queue(self, normal, *, reset=True):
+    priority = self.config.mainlinePriority if normal else self.config.hardPriority
+    entries = priority.split(',') if isinstance(priority, str) else priority
+    key = 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks'
+    queue = []
+    if not isinstance(entries, (tuple, list)):
+        raise ValueError("无效的扫荡清单")
+    for entry in entries:
+        if isinstance(entry, str) and not entry.strip():
+            continue
+        try:
+            queue.append(read_task(entry, normal, self.static_config.max_region[self.server]))
+        except ValueError as error:
+            self.logger.error(str(error))
+    if queue or reset:
+        self.config_set.set(key, queue)
+        setattr(self.config, key, queue)
+
+
+def rebuild_normal_queue(self: Baas_thread):
+    refresh_queue(self, True, reset=False)
+
+
+def _pending(self, normal):
+    source = self.config.unfinished_normal_tasks if normal else self.config.unfinished_hard_tasks
+    tasks = []
+    for row in source:
+        try:
+            tasks.append(validate_row(row, normal, self.static_config.max_region[self.server]))
+        except ValueError as error:
+            self.logger.error(str(error))
+    return tasks
+
+
+def _record_completed(self, key, remaining):
+    # A sweep cannot be undone. Retry only persistence, before returning to the list.
+    try:
+        self.config_set.set(key, remaining)
+    except (ConfigFileError, OSError):
+        self.logger.warning("扫荡已完成，正在重试保存待办。若仍失败，请先核对剩余关卡。")
+        self.config_set.set(key, remaining)
+    setattr(self.config, key, remaining)
+
+
 def sweep_hard_task(self: Baas_thread):
+    tasklist = _pending(self, False)
+    if not tasklist:
+        return True
+    skipped = []
     self.to_main_page(skip_first_screenshot=True)
     current_ap = self.get_ap(True)
-    tasklist = deepcopy(self.config.unfinished_hard_tasks)
     base_ap = 20
     print_task_list(self, tasklist, "Sweeping HARD task list", False)
     for i in range(len(tasklist)):
@@ -46,7 +112,7 @@ def sweep_hard_task(self: Baas_thread):
 
         # Check if the AP is enough for sweeping
         # As for "max" task, it will always bypass check
-        if current_ap < base_ap or (required_counts is int and required_counts * base_ap > current_ap):
+        if current_ap < base_ap or (isinstance(required_counts, int) and required_counts * base_ap > current_ap):
             self.logger.warning(f"Exiting sweeping since AP is insufficient.")
             print_task_list(self, tasklist[i:], "Remain HARD tasks list", False)
             return True
@@ -57,6 +123,7 @@ def sweep_hard_task(self: Baas_thread):
         if not (to_region(self, region, False) and to_mission_info(self, mission_los[mission - 1])
                 and check_sweep_availability(self, True) == "sss"):
             self.logger.error(f"Skipping task {region}-{mission} since it's not available.")
+            skipped.append(task)
             continue
 
         button_y_coord = 328
@@ -73,36 +140,18 @@ def sweep_hard_task(self: Baas_thread):
             self.logger.warning("Current Task Challenge Counts Insufficient")
         else:
             current_ap -= base_ap * (required_counts if required_counts != "max" else 3)
-        self.config.unfinished_hard_tasks.pop(0)
-        self.config_set.set('unfinished_hard_tasks', self.config.unfinished_hard_tasks)
+        _record_completed(self, 'unfinished_hard_tasks', skipped + tasklist[i+1:])
         to_hard_event(self, True)
     return True
 
 
-def rebuild_normal_queue(self: Baas_thread):
-    """Replenish only once per scheduled run, never on recovery or plugin calls."""
-    priority = self.config.mainlinePriority
-    entries = priority.split(',') if isinstance(priority, str) else priority
-    queue = []
-    for entry in entries or ():
-        if not isinstance(entry, str) or not entry.strip():
-            continue
-        try:
-            region, mission, count = read_task(entry.strip(), True)
-            if region > self.static_config.max_region[self.server] or (count != 'max' and count <= 0):
-                raise ValueError(f"Invalid normal task: {entry}")
-            queue.append((region, mission, count))
-        except ValueError as error:
-            self.logger.warning(str(error))
-    if queue:
-        self.config_set.set('unfinished_normal_tasks', queue)
-        self.config.unfinished_normal_tasks = queue
-
-
 def sweep_normal_task(self: Baas_thread):
+    tasklist = _pending(self, True)
+    if not tasklist:
+        return True
+    skipped = []
     self.to_main_page(skip_first_screenshot=True)
     current_ap = self.get_ap(True)
-    tasklist = deepcopy(self.config.unfinished_normal_tasks)
     print_task_list(self, tasklist, "Sweeping NORMAL task list", True)
     for i in range(len(tasklist)):
         task = tasklist[i]
@@ -116,7 +165,7 @@ def sweep_normal_task(self: Baas_thread):
 
         # Check if the AP is enough for sweeping
         # As for "max" task, it will always bypass check
-        if current_ap < base_ap or (required_counts is int and required_counts * base_ap > current_ap):
+        if current_ap < base_ap or (isinstance(required_counts, int) and required_counts * base_ap > current_ap):
             self.logger.warning(f"Exiting sweeping since AP is insufficient.")
             print_task_list(self, tasklist[i:], "Remain NORMAL task list", False)
             return True
@@ -126,6 +175,7 @@ def sweep_normal_task(self: Baas_thread):
 
         if not to_region(self, region, True):
             self.logger.error(f"Skipping task {region}-{mission} since it's not available.")
+            skipped.append(task)
             continue
         fullMissionList = []
         for j in range(1, 6):
@@ -149,6 +199,7 @@ def sweep_normal_task(self: Baas_thread):
         )
         if not to_mission_info(self, missionButtonPos[1]):
             self.logger.error(f"Skipping task {region}-{mission} since it's not available.")
+            skipped.append(task)
             continue
 
         button_y_coord = 328
@@ -161,8 +212,10 @@ def sweep_normal_task(self: Baas_thread):
         if result == "inadequate_ap":
             self.logger.warning("Current AP Insufficient")
             return True
-        self.config.unfinished_normal_tasks.pop(0)
-        self.config_set.set('unfinished_normal_tasks', self.config.unfinished_normal_tasks)
+        if result != "sweep_complete":
+            skipped.append(task)
+            continue
+        _record_completed(self, 'unfinished_normal_tasks', skipped + tasklist[i+1:])
         if required_counts == "max":
             self.logger.info("Exit task sweep since \"max\" uses up all ap.")
             return True
@@ -196,30 +249,3 @@ def start_sweep(self: Baas_thread, skip_first_screenshot: bool = False) -> str:
     }
     picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot)
     return "sweep_complete"
-
-
-def read_task(task_string: str, is_normal: bool) -> tuple:
-    type_str = "normal task" if is_normal else "hard task"
-    if task_string.count('-') != 2:
-        raise ValueError(f"[\"{task_string}\"] -{type_str} format error,"
-                         f" expected format: region-mission-counts(int or \"max\")")
-    available_missions = list(range(1, 6)) if is_normal else list(range(1, 4))
-    maximum_region = ConfigSet.static_config.explore_normal_task_region_range[1] if is_normal else \
-        ConfigSet.static_config.explore_hard_task_region_range[1]
-    mainline_available_regions = list(range(1, maximum_region + 1))
-    temp = task_string.split('-')
-    try:
-        region, mission, counts = int(temp[0]), int(temp[1]), temp[2]
-        if counts != "max":
-            # if the counts is not "max", it must be an integer.
-            # so we parse it to an integer, otherwise it would raise a ValueError
-            counts = int(counts)
-    except ValueError:
-        raise ValueError(f"[\"{task_string}\"] - arguments are not integer or \"max\"")
-
-    if region not in mainline_available_regions:
-        raise ValueError(f"[\"{task_string}\"] - {type_str} region {region} is not support")
-    if mission not in available_missions:
-        raise ValueError(f"[\"{task_string}\"] - {type_str} mission {mission} is not support")
-
-    return region, mission, counts

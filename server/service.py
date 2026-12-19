@@ -405,6 +405,13 @@ class BaasService:
         values = params.get('values')
         if not isinstance(values, dict) or not values or 'name' in values:
             raise ValueError('无效的配置修改')
+        if {'unfinished_normal_tasks', 'unfinished_hard_tasks'} & values.keys():
+            raise ValueError('扫荡待办由任务维护，请修改扫荡配置。')
+        for key in ('mainlinePriority', 'hardPriority'):
+            if key in values:
+                if len(values) != 1:
+                    raise ValueError('请单独保存扫荡配置。')
+                return self.set_sweep(config, {'key': key, 'value': values[key]})
         self._usable_profile(config)
         ConfigSet(config).set_fields(values)
         self.hub.push_full(f'ConfigArg:{config}')
@@ -468,7 +475,7 @@ class BaasService:
         content = raw.replace(' ', '').replace('，', ',')
         cs = ConfigSet(config)
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
-        tasks = [list(read_task(item, is_normal)) for item in content.split(',')] if content else []
+        tasks = [list(read_task(item, is_normal, cs.static_config.max_region[cs.server_mode])) for item in content.split(',')] if content else []
         cs.set_fields({key: content, companion: tasks})
         self.hub.push_full(f'ConfigArg:{config}')
         return content
