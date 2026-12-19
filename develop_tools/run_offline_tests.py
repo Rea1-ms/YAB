@@ -32,7 +32,7 @@ SUITES = {
     'restriction': ('develop_tools.test.test_final_restriction_rls',),
     'shop': ('develop_tools.test.test_shop_selection',),
     'drill': ('develop_tools.test.test_joint_firing_drill',),
-    'version': ('develop_tools.test.test_version_info',),
+    'version': ('develop_tools.test.test_launcher_save', 'develop_tools.test.test_version_info',),
     'screenshot': ('develop_tools.test.test_screenshot_failures',),
     'infrastructure': ('develop_tools.test.test_offline_runner', 'develop_tools.test.test_task_errors'),
 }
