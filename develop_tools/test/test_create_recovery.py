@@ -61,10 +61,61 @@ class CreateTests(unittest.TestCase):
         with (patch.object(create, 'to_manufacture_store', return_value='create_crafting-list'),
               patch.object(create, 'check_crafting_list_status', side_effect=[['empty']*3, after]),
               patch.object(create, 'to_phase1', return_value='ok'), patch.object(create, 'create_phase', return_value=True),
-              patch.object(create, 'confirm_select_node'), patch.object(create, 'get_next_execute_time') as schedule):
+              patch.object(create, 'confirm_select_node', return_value='create_crafting-list'),
+              patch.object(create, 'get_next_execute_time') as schedule):
             self.assertTrue(create.implement(worker))
         schedule.assert_called_once_with(worker, after)
         worker.config_set.set.assert_called_once_with('alreadyCreateTime', 1)
+
+    def test_later_material_stall_or_stop_cannot_increment_count(self):
+        phase = create.create_phase
+        for number in (2, 3):
+            for mode in ('stall', 'stop', 'material', 'empty', 'started'):
+                with self.subTest(number=number, mode=mode):
+                    worker = MagicMock(flag_run=True)
+                    worker.config.createTime = '1'
+                    worker.config.alreadyCreateTime = '0'
+                    worker.config.create_phase = number
+                    worker.config.use_acceleration_ticket = False
+                    state = MagicMock(last_check_y=0, exist_item_list=[])
+                    state.try_choose_item.return_value = state.item_all_checked.return_value = False
+
+                    def choose(w, current):
+                        if current == number:
+                            if mode == 'stall':
+                                return phase(w, current)
+                            if mode == 'stop':
+                                w.flag_run = False
+                        return True
+
+                    def confirm(w, final):
+                        return 'create_crafting-list' if final and mode != 'material' else 'create_material-list'
+
+                    after = ['unfinished', 'empty', 'empty'] if mode == 'started' else ['empty']*3
+                    with (patch.object(create, 'get_display_setting', return_value=([], 'basic', 'up')),
+                          patch.object(create, 'set_display_setting'),
+                          patch.object(create, 'item_order_list_builder', return_value=['item']),
+                          patch.object(create, 'CreateItemCheckState', return_value=state),
+                          patch.object(create, 'item_recognize'),
+                          patch.object(create, 'to_manufacture_store', return_value='create_crafting-list'),
+                          patch.object(create, 'check_crafting_list_status', side_effect=[['empty']*3, after]),
+                          patch.object(create, 'to_phase1', return_value='create_material-list'),
+                          patch.object(create, 'create_phase', side_effect=choose),
+                          patch.object(create, 'confirm_select_node', side_effect=confirm) as submit,
+                          patch.object(create, 'get_next_execute_time')):
+                        result = create.implement(worker)
+                    if mode == 'started':
+                        self.assertTrue(result)
+                        worker.config_set.set.assert_called_once_with('alreadyCreateTime', 1)
+                        self.assertEqual(worker.config.alreadyCreateTime, 1)
+                    else:
+                        self.assertFalse(result)
+                        worker.config_set.set.assert_not_called()
+                        self.assertEqual(worker.config.alreadyCreateTime, '0')
+                    if mode in ('stall', 'stop'):
+                        self.assertNotIn(1, [c.args[1] for c in submit.call_args_list])
+                    if mode == 'stall':
+                        self.assertEqual(state.list_swipe.call_count, 12)
 
     def test_swipe_missed_and_unsigned_diff(self):
         worker = MagicMock(ratio=1)

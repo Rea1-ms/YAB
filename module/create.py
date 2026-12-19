@@ -28,32 +28,43 @@ def implement(self):
             break
         need_acc_collect = False
         for i in range(0, len(status)):
+            if not self.flag_run:
+                return False
             if status[i] == "empty":
                 ret = to_phase1(self, i, True)
                 if ret.startswith("create_phase") or ret == "create_start-crafting":
                     solve_unfinished_create(self, ret)
                     status = check_crafting_list_status(self)  # current position might be occupied by unfinished create
                     continue
-                material_adequate = create_phase(self, 1)
-                if not material_adequate:
+                if not self.flag_run:
+                    return False
+                if not create_phase(self, 1):
+                    if not self.flag_run:
+                        return False
                     create_flag = False
                     break
-                if create_max_phase >= 2:
-                    confirm_select_node(self, 0)
-                    create_phase(self, 2)
-                    if create_max_phase >= 3:
-                        confirm_select_node(self, 0)
-                        create_phase(self, 3)
-                confirm_select_node(self, 1)
+                for phase in range(2, min(create_max_phase, 3) + 1):
+                    if not self.flag_run or confirm_select_node(self, 0) != "create_material-list":
+                        return False
+                    if not self.flag_run or not create_phase(self, phase):
+                        return False
+                if not self.flag_run or confirm_select_node(self, 1) != "create_crafting-list":
+                    return False
+                if not self.flag_run or to_manufacture_store(self) != "create_crafting-list":
+                    return False
+                # A confirmation click alone does not prove this particular slot started.
+                status = check_crafting_list_status(self)
+                if not self.flag_run or status[i] not in ("unfinished", "finished"):
+                    self.logger.warning("未确认制造槽开始制作，停止本轮制造。")
+                    return False
                 need_acc_collect = True
-                self.config.alreadyCreateTime = int(self.config.alreadyCreateTime) + 1
-                self.config_set.set("alreadyCreateTime", self.config.alreadyCreateTime)
-                self.logger.info("Today Total Create Times : [ " + str(self.config.alreadyCreateTime) + " ].")
-                to_manufacture_store(self)
-                if int(self.config.alreadyCreateTime) >= int(self.config.createTime):
+                count = int(self.config.alreadyCreateTime) + 1
+                self.config_set.set("alreadyCreateTime", count)
+                self.config.alreadyCreateTime = count
+                self.logger.info(f"Today Total Create Times : [ {count} ].")
+                if count >= int(self.config.createTime):
                     create_flag = False
                     need_acc_collect = False
-                    status = check_crafting_list_status(self)
                     break
         if need_acc_collect:
             status, use_acceleration_ticket = receive_objects_and_check_crafting_list_status(
@@ -61,7 +72,7 @@ def implement(self):
             )
     if status and self.flag_run:
         get_next_execute_time(self, status)
-    return True
+    return bool(self.flag_run)
 
 
 def solve_unfinished_create(self, phase_text):
