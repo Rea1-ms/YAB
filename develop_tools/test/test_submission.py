@@ -89,7 +89,10 @@ def craft_attempt(stack, phase, mode, store=None):
     stack.enter_context(patch.object(create, 'check_crafting_list_status', side_effect=lambda _: slots.copy()))
     stack.enter_context(patch.object(create, 'get_next_execute_time'))
     if mode == 'denied':
-        stack.enter_context(patch.object(w.config_set, 'set', side_effect=ConfigFileError('busy')))
+        if store is None:
+            stack.enter_context(patch.object(w.config_set, 'set', side_effect=ConfigFileError('busy')))
+        else:
+            w.write = stack.enter_context(patch('core.config.config_set.replace_json', side_effect=ConfigFileError('busy')))
     return w, starts
 
 
@@ -135,7 +138,10 @@ def sweep_attempt(stack, mode, store=None):
     stack.enter_context(patch.object(sw.image, 'swipe_search_target_str', return_value=(1, 300)))
     stack.enter_context(patch.object(sw, 'to_mission_info', return_value=True))
     if mode == 'denied':
-        stack.enter_context(patch.object(w.config_set, 'set', side_effect=ConfigFileError('busy')))
+        if store is None:
+            stack.enter_context(patch.object(w.config_set, 'set', side_effect=ConfigFileError('busy')))
+        else:
+            w.write = stack.enter_context(patch('core.config.config_set.replace_json', side_effect=ConfigFileError('busy')))
     return w, confirms
 
 

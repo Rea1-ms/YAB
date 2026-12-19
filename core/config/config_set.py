@@ -146,7 +146,13 @@ class ConfigSet:
                 if key not in CONFIG_FIELDS:
                     raise ValueError(f'未知的配置字段：{key}')
                 self._set(key, value)
-            self.save()
+            try:
+                self.save()
+            except (ConfigFileError, OSError):
+                # The failed write must not expose uncommitted task progress to subsequent readers.
+                self.config = Config(**deepcopy(self._loaded))
+                self.server_mode = self.get_server_mode(self.config.server)
+                raise
 
     def _set(self, key, value):
         prices = self.static_config.tactical_challenge_shop_price_list

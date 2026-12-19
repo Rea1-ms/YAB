@@ -106,6 +106,9 @@ class SweepStorageTests(unittest.TestCase):
                     self.assertEqual(w.solve('create'), expected)
                     self.assertEqual(starts, [1])
                     self.assertEqual(int(w.config.alreadyCreateTime), int(expected))
+                    if mode == 'denied':
+                        self.assertEqual(w.write.call_count, 1)
+                    self.assertEqual(int(store.config.alreadyCreateTime), int(expected))
                     self.assertEqual(int(json.loads(self.path.read_bytes())['alreadyCreateTime']), int(expected))
 
     def test_real_confirmation_loop_keeps_pending_until_settlement_and_save(self):
@@ -123,6 +126,9 @@ class SweepStorageTests(unittest.TestCase):
                 self.assertEqual(confirms, [2])
                 expected = [] if success else original
                 self.assertEqual(w.config.unfinished_normal_tasks, expected)
+                if mode == 'denied':
+                    self.assertEqual(w.write.call_count, 2)
+                self.assertEqual(store.config.unfinished_normal_tasks, expected)
                 self.assertEqual(json.loads(self.path.read_bytes())['unfinished_normal_tasks'], expected)
 
     def test_web_rejects_invalid_batch_without_partial_save(self):
