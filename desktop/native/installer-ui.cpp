@@ -729,7 +729,42 @@ static BOOL CALLBACK RefreshControlDpi(HWND window, LPARAM) {
     return TRUE;
 }
 
+// nsDialogs may deliver BN_CLICKED to the page without entering the
+// registered script callback. Remember this independently, including a
+// missed click followed by another click restoring the original selection.
+struct ScopeWatch {
+    HWND page = nullptr, all = nullptr, personal = nullptr, pending = nullptr;
+    bool missed = false;
+
+    void Click(HWND sender) {
+        if (sender && (sender == all || sender == personal)) {
+            missed = missed || pending != nullptr;
+            pending = sender;
+        }
+    }
+    int Check(HWND sender) {
+        if (!sender) return pending ? 0 : 1;
+        if (sender != pending) return 0;
+        pending = nullptr;
+        return std::exchange(missed, false) ? 2 : 1;
+    }
+};
+static thread_local ScopeWatch scopeWatch;
+static constexpr UINT bindScope = WM_APP + 0x543, checkScope = WM_APP + 0x544;
+
 static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+    if (message == bindScope) {
+        const auto all = reinterpret_cast<HWND>(wparam), user = reinterpret_cast<HWND>(lparam);
+        if (all == user || GetParent(all) != window || GetParent(user) != window) return 0;
+        scopeWatch = {window, all, user};
+        return 1;
+    }
+    if (window == scopeWatch.page) {
+        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED)
+            scopeWatch.Click(reinterpret_cast<HWND>(lparam));
+        if (message == checkScope) return scopeWatch.Check(reinterpret_cast<HWND>(wparam));
+        if (message == WM_NCDESTROY) scopeWatch = {};
+    }
     if (message == WM_DPICHANGED || message == WM_DPICHANGED_AFTERPARENT) {
         // DefDlgProc handles the suggested rectangle and native child layout
         // in PMv2. FontProc restores runtime font overrides after that pass.

@@ -53,6 +53,12 @@ Var perMachineInstallationFolder
 Var perUserInstallationFolder
 Var report
 Var previewCase
+!macro yabReadThemePreference OUTPUT
+  StrCpy @{OUTPUT} 1
+!macroend
+!macro yabReadHighContrast OUTPUT
+  StrCpy @{OUTPUT} 0
+!macroend
 !macro UAC_AsUser_GetGlobalVar OUTPUT
   StrCpy @{OUTPUT} $seen
 !macroend
@@ -67,12 +73,15 @@ Var previewCase
   Quit
 !macroend
 !macro setInstallModePerUser
-  StrCpy $installMode "current"
+  StrCpy $installMode "CurrentUser"
   StrCpy $INSTDIR $perUserInstallationFolder
 !macroend
 !macro setInstallModePerAllUsers
   StrCpy $installMode "all"
   StrCpy $INSTDIR $perMachineInstallationFolder
+!macroend
+!macro yabReadScopeTarget HIVE DISPLAYED
+  StrCpy $0 @{DISPLAYED}
 !macroend
 !macro yabRemoveDataDirectory DIRECTORY
   FileWriteUTF16LE $report "remove=@{DIRECTORY}$\r$\n"
@@ -108,6 +117,7 @@ ${languages.flatMap(lang => messages.map(name => `LangString ${name} @{LANG_${la
   Call un.inspectData
 !macroend
 !insertmacro customHeader
+!include "${path.join(__dirname, 'uninstall-scope.nsh')}"
 Function un.onInit
   ReadEnvStr $scenario "YAB_PREVIEW_SCOPE"
   ReadEnvStr $forced "YAB_PREVIEW_FORCED_SCOPE"
@@ -118,7 +128,7 @@ Function un.onInit
   StrCpy $dataVisits 0
   StrCpy $hasPerUserInstallation 1
   StrCpy $hasPerMachineInstallation 1
-  StrCpy $installMode current
+  StrCpy $installMode CurrentUser
   StrCpy $perUserInstallationFolder "$INSTDIR\personal"
   StrCpy $perMachineInstallationFolder "$INSTDIR\machine"
   @{if} $scenario == "machine"
@@ -133,11 +143,22 @@ Function un.onInit
     StrCpy $perMachineInstallationFolder ""
   @{endif}
   ReadEnvStr $previewCase "YAB_PREVIEW_CASE"
+  ReadEnvStr $fault "YAB_PREVIEW_FAULT"
+  ReadEnvStr $originalMode "YAB_PREVIEW_INITIAL"
+  ReadEnvStr $oldChoice "YAB_PREVIEW_OLD"
+  @{if} $fault != ""
+    StrCpy $installMode $originalMode
+  @{endif}
   FileOpen $report "$EXEDIR\navigation$previewCase.txt" w
   !insertmacro yabRequireUninstallRegistration
   !insertmacro customUnInit
 FunctionEnd
 Function un.inspectWelcome
+  @{if} $phase == "stop"
+    FileWriteUTF16LE $report "stopped$\r$\n"
+    FileClose $report
+    Quit
+  @{endif}
   FileWriteUTF16LE $report "welcome$\r$\n"
   !insertmacro previewNavigate 1
 FunctionEnd
@@ -146,6 +167,10 @@ Function un.inspectScope
 FunctionEnd
 Function un.driveScope
   @{NSD_KillTimer} un.driveScope
+  @{if} $fault != ""
+    Call un.challengeScope
+    Return
+  @{endif}
   @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
   FileWriteUTF16LE $report "scope-all=$0$\r$\n"
   IntOp $scopeVisits $scopeVisits + 1
@@ -188,6 +213,10 @@ Function un.driveData
     Return
   @{endif}
   IntOp $dataVisits $dataVisits + 1
+  @{if} $fault != ""
+    Call un.challengeData
+    Return
+  @{endif}
   @{if} $dataVisits = 1
     ; BM_CLICK delivers the real notification synchronously. Check the
     ; resulting binding as well as the visible state before Back.
@@ -267,12 +296,67 @@ SectionEnd
       failures.push(id + '\n' + error.message);
     }
   }
+  // A failed delivery must not carry an old choice across an elevation,
+  // a direct Next, or Back followed by reconstruction of the controls.
+  for (const initial of ['CurrentUser', 'all']) {
+    for (const fault of ['next', 'back', 'return', 'recover', 'disabled', 'ambiguous', 'invalid', 'directory']) {
+      for (const prior of ['0', '1']) {
+        const id = '-' + [initial, fault, prior].join('-');
+        try {
+          execute(uninstaller, [`_?=${scratch}`], {
+            ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_SCOPE: 'both', YAB_PREVIEW_FORCED_SCOPE: '',
+            YAB_PREVIEW_INNER: '0', YAB_PREVIEW_LANGUAGE: '1033', YAB_PREVIEW_ADMIN: '1',
+            YAB_PREVIEW_FAULT: fault, YAB_PREVIEW_INITIAL: initial, YAB_PREVIEW_OLD: prior,
+          });
+          const events = (await fs.readFile(path.join(scratch, 'navigation' + id + '.txt'), 'utf16le')).trim().split(/\r?\n/);
+          const lines = key => events.filter(line => line.startsWith(key + '=')).map(line => line.slice(key.length + 1));
+          const folder = mode => path.join(scratch, mode === 'all' ? 'machine' : 'personal');
+          const trace = [id, ...events].join('\n');
+          assert.deepEqual(lines('observer'), ['1'], trace);
+          assert.deepEqual(lines('start'), [initial + (prior === '1' ? ',0,' + folder(initial) : ',1,')], trace);
+          assert.deepEqual(lines('launching-user'), []);
+          assert.ok(!events.includes('elevation-requested'), trace);
+          const recovery = fault === 'recover';
+          const switchedBack = fault === 'return';
+          const selected = recovery ? (initial === 'all' ? 'CurrentUser' : 'all') : initial;
+          if (['next', 'back', 'return', 'recover'].includes(fault)) {
+            assert.match(lines('request')[0], /^[1-9]\d*$/);
+            assert.deepEqual(lines('suppressed'), lines('request'), trace);
+            assert.equal(lines('notify')[0], lines('request')[0] + ',' + initial);
+            assert.deepEqual(lines('pending'), ['0,' + initial], trace);
+            assert.deepEqual(lines('radios'), ['1,0'], trace);
+          }
+          assert.deepEqual(lines('callback-return'), recovery || switchedBack ? [selected + ',1,'] : [], trace);
+          assert.deepEqual(lines('reopened'), fault === 'back' ? ['1,1,'] : [], trace);
+          assert.deepEqual(lines('blocked'), switchedBack ? [] :
+            ['1,1,,,,Select the installation again. The scope could not be verified. Application data will be kept by default.'], trace);
+          assert.deepEqual(lines('visit'), [
+            ...(prior === '1' ? ['bind,' + initial + ',' + folder(initial) + ',1'] : []),
+            ...(switchedBack || recovery ? ['final,' + selected + ',' + folder(selected) + ',1'] : []),
+          ], trace);
+          assert.deepEqual(lines('choice'), [
+            ...(prior === '1' ? [initial + ',' + folder(initial) + ',0'] : []),
+            ...(recovery ? [selected + ',' + folder(selected) + ',0'] : []),
+          ], trace);
+          assert.deepEqual(lines('confirmed'), recovery ? ['page,keep=0'] : switchedBack ? [',keep=1'] : [], trace);
+          assert.deepEqual(lines('remove'), recovery ? [
+            path.join(folder(selected), 'config'), path.join(folder(selected), 'data'),
+            path.join(process.env.LOCALAPPDATA, 'YAB', selected === 'all' ? 'all-users' : 'current-user'),
+            path.join(process.env.APPDATA, 'yab-desktop'),
+          ] : [], trace);
+          assert.equal(events.at(-1), recovery || switchedBack ? 'finish' : 'stopped', trace);
+        } catch (error) {
+          failures.push(id + '\n' + error.message);
+        }
+      }
+    }
+  }
   assert.equal(failures.length, 0, failures.join('\n'));
 
   function verifyNavigation(events, scope, inner, language, scopePage, welcome, recheck) {
     const contents = events.filter(line => line.startsWith('data='));
     assert.equal(contents.length, 2, events.join('\n'));
-    const selected = scope === 'user' ? 'current' : 'all';
+    const selected = scope === 'user' ? 'CurrentUser' : 'all';
     const trace = [scope, language, ...events].join('\n');
     if (scopePage) assert.ok(events.includes('click-all=1,all'), trace);
     assert.ok(events.includes('click-keep=0,0'), trace);

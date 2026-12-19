@@ -6,6 +6,32 @@
   !endif
 !endif
 
+!macro yabReadRadio CONTROL ENABLED OUTPUT
+  System::Call 'user32::GetParent(p ${CONTROL}) p.r0'
+  ${if} $0 P<> $MultiUser.InstallModePage
+    Return
+  ${endif}
+  System::Call 'user32::IsWindowEnabled(p ${CONTROL}) i.r0'
+  ${if} $0 != ${ENABLED}
+    Return
+  ${endif}
+  System::Call 'user32::SendMessageTimeoutW(p ${CONTROL}, i ${BM_GETCHECK}, p 0, p 0, i 0x22, i 500, *p .r${OUTPUT}) p.r0'
+  ${if} $0 P= 0
+    Return
+  ${endif}
+!macroend
+
+!ifmacrondef yabReadScopeTarget
+  !macro yabReadScopeTarget HIVE DISPLAYED
+    ClearErrors
+    ReadRegStr $0 ${HIVE} "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} ${Errors}
+    ${orIf} $0 S!= ${DISPLAYED}
+      StrCpy $0 ""
+    ${endif}
+  !macroend
+!endif
+
 !ifmacrondef yabReadKeepCheckbox
   !macro yabReadKeepCheckbox
     ; A zero BM_GETCHECK result alone cannot distinguish unchecked from failure.
@@ -140,6 +166,148 @@
         Call un.yabResetDataChoice
       ${endif}
     FunctionEnd
+
+    !ifdef YAB_UNINSTALL_SCOPE_PAGE
+      Var yabScopeActive
+      Var yabScopeRetry
+      Var yabScopeMode
+      Var yabScopeSender
+      Var yabScopeDirectory
+
+      ; The template selects its initial radio before SHOW. The native page
+      ; tracks subsequent notifications even if nsDialogs misses a callback.
+      Function un.yabScopeShow
+        GetFunctionAddress $0 un.yabScopeBack
+        nsDialogs::OnBack $0
+        SendMessage $MultiUser.InstallModePage 0x8543 $MultiUser.InstallModePage.AllUsers $MultiUser.InstallModePage.CurrentUser $0
+        ${if} $0 != 1
+        ${orIf} $yabScopeActive == 1
+        ${orIf} $yabScopeRetry == 1
+          Call un.yabRejectScope
+        ${endif}
+        StrCpy $yabScopeActive 1
+      FunctionEnd
+
+      Function un.yabRejectScope
+        Call un.yabResetDataChoice
+        StrCpy $yabScopeRetry 1
+        SendMessage $RadioButtonLabel1 ${WM_SETTEXT} 0 "STR:$(yabReselectScope)"
+      FunctionEnd
+
+      ; An unchecked radio and a failed read both return zero from SendMessage.
+      ; Check the current page, both controls and the success of each read.
+      Function un.yabReadScope
+        StrCpy $yabScopeMode ""
+        System::Call 'user32::GetParent(p $MultiUser.InstallModePage) p.r0'
+        ${if} $0 P<> $HWNDPARENT
+        ${orIf} $MultiUser.InstallModePage.AllUsers P= $MultiUser.InstallModePage.CurrentUser
+          Return
+        ${endif}
+        !insertmacro yabReadRadio $MultiUser.InstallModePage.AllUsers $HasTwoAvailableOptions 1
+        !insertmacro yabReadRadio $MultiUser.InstallModePage.CurrentUser 1 2
+        ${if} $1 == 1
+        ${andIf} $2 == 0
+        ${andIf} $HasTwoAvailableOptions == 1
+          StrCpy $yabScopeMode "all"
+        ${elseIf} $1 == 0
+        ${andIf} $2 == 1
+          StrCpy $yabScopeMode "CurrentUser"
+        ${endif}
+      FunctionEnd
+
+      Function un.yabScopeChanged
+        Pop $yabScopeSender
+        SendMessage $MultiUser.InstallModePage 0x8544 $yabScopeSender 0 $0
+        ${if} $0 == 2
+          ; Another click had no callback. Even a change back to the old
+          ; target cannot restore its previous permission to delete data.
+          Call un.yabResetDataChoice
+        ${elseIf} $0 != 1
+          Call un.yabRejectScope
+          Return
+        ${endif}
+        Call un.yabReadScope
+        ${if} $yabScopeMode == "all"
+        ${andIf} $yabScopeSender P= $MultiUser.InstallModePage.AllUsers
+        ${elseIf} $yabScopeMode == "CurrentUser"
+        ${andIf} $yabScopeSender P= $MultiUser.InstallModePage.CurrentUser
+        ${else}
+          Call un.yabRejectScope
+          Return
+        ${endif}
+        Push $yabScopeSender
+        Call un.InstModeChange
+        Call un.yabRecordScope
+      FunctionEnd
+
+      Function un.yabRecordScope
+        ${if} $installMode S!= $yabScopeMode
+          Call un.yabResetDataChoice
+        ${endif}
+        StrCpy $installMode $yabScopeMode
+        StrCpy $yabScopeRetry ""
+      FunctionEnd
+
+      Function un.yabCheckScope
+        SendMessage $MultiUser.InstallModePage 0x8544 0 0 $0
+        ${if} $0 != 1
+        ${orIf} $yabScopeRetry == 1
+        ${orIf} $yabScopeActive != 1
+          Goto invalid_scope
+        ${endif}
+        Call un.yabReadScope
+        ${if} $yabScopeMode == ""
+        ${orIf} $yabScopeMode S!= $installMode
+        ${orIf} $yabRegisteredUser == $yabRegisteredMachine
+          Goto invalid_scope
+        ${endif}
+        ${if} $yabScopeMode == "all"
+          StrCpy $MultiUser.InstallModePage.ReturnValue 1
+          StrCpy $yabScopeDirectory $yabRegisteredMachine
+          !insertmacro yabReadScopeTarget HKLM $perMachineInstallationFolder
+        ${else}
+          StrCpy $MultiUser.InstallModePage.ReturnValue 0
+          StrCpy $yabScopeDirectory $yabRegisteredUser
+          !insertmacro yabReadScopeTarget HKCU $perUserInstallationFolder
+        ${endif}
+        ${if} $yabScopeDirectory == ""
+        ${orIf} $0 S!= $yabScopeDirectory
+          Goto invalid_scope
+        ${endif}
+        !ifmacrodef GetDParameter
+          !insertmacro GetDParameter $0
+          ${if} $0 != ""
+          ${andIf} $0 S!= $yabScopeDirectory
+            Goto invalid_scope
+          ${endif}
+        !endif
+        Return
+        invalid_scope:
+        Call un.yabRejectScope
+      FunctionEnd
+
+      Function un.yabScopeBack
+        Call un.yabCheckScope
+        StrCpy $yabScopeActive ""
+      FunctionEnd
+
+      Function un.yabScopeLeave
+        Call un.yabCheckScope
+        ${if} $yabScopeRetry == 1
+          Abort
+        ${endif}
+      FunctionEnd
+
+      Function un.yabScopeApplied
+        ; The builder rereads the registration when setting shell context.
+        ${if} $INSTDIR S!= $yabScopeDirectory
+        ${orIf} $installMode S!= $yabScopeMode
+          Call un.yabRejectScope
+          Abort
+        ${endif}
+        StrCpy $yabScopeActive ""
+      FunctionEnd
+    !endif
 
     Function un.yabDataPageCreate
       Call un.yabPrepareDataChoice

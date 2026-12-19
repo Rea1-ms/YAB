@@ -77,6 +77,21 @@ function prepareInstallerProgress(release) {
   if (multiUser.split(elevate).length !== 2) throw new Error('卸载器模板已变化，需要检查提权位置');
   fs.writeFileSync(path.join(includeDir, 'multiUser.nsh'), multiUser.replace(readDirectory, trimQuotes)
     .replace(elevate, '        Call un.yabSilentDataChoice\n' + elevate));
+  // Validate while the controls still exist, before the builder can elevate
+  // or adopt a directory. Consume the checked value from that same read.
+  const modePage = fs.readFileSync(path.join(templateRoot, 'multiUserUi.nsh'), 'utf8');
+  const readScope = 'SendMessage $MultiUser.InstallModePage.AllUsers ${BM_GETCHECK} 0 0 $MultiUser.InstallModePage.ReturnValue';
+  if (modePage.split(readScope).length !== 2) throw new Error('卸载范围页模板已变化，需要复核提权前的范围检查');
+  const applyScope = '!insertmacro MUI_PAGE_FUNCTION_CUSTOM LEAVE';
+  if (modePage.split(applyScope).length !== 2) throw new Error('卸载范围页模板已变化，需要复核目录生效位置');
+  fs.writeFileSync(path.join(includeDir, 'multiUserUi.nsh'), modePage.replace(applyScope,
+    '!ifdef BUILD_UNINSTALLER\n  Call un.yabScopeApplied\n!endif\n' + applyScope).replace(readScope, [
+    '!ifdef BUILD_UNINSTALLER',
+    '  Call un.yabScopeLeave',
+    '!else',
+    '  ' + readScope,
+    '!endif',
+  ].join('\n')));
   const section = fs.readFileSync(path.join(templateRoot, 'installSection.nsh'), 'utf8');
   const eol = section.includes('\r\n') ? '\r\n' : '\n';
   const removePrevious = '!insertmacro uninstallOldVersion SHELL_CONTEXT';

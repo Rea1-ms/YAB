@@ -165,6 +165,11 @@ Var yabSidebarBitmap
     ; uninstaller. Select the callback from the actual function instead.
     !ifdef __UNINSTALL__
       Call un.yabApplyTheme
+      !searchreplace YAB_SHOW_SCOPE "${__FUNCTION__}" "MultiUser.InstallModePre_" ""
+      !if "${YAB_SHOW_SCOPE}" != "${__FUNCTION__}"
+        Call un.yabScopeShow
+      !endif
+      !undef YAB_SHOW_SCOPE
     !else
       Call yabApplyTheme
     !endif
@@ -293,24 +298,6 @@ Var yabSidebarBitmap
   !ifdef BUILD_UNINSTALLER
     !insertmacro yabThemeFunctions "un."
     !insertmacro yabCheckboxFunctions "un."
-    !ifdef YAB_UNINSTALL_SCOPE_PAGE
-      Function un.yabScopeChanged
-        Call un.InstModeChange
-        ${NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
-        ${if} $0 == ${BST_CHECKED}
-          ${if} $installMode != "all"
-            Call un.yabResetDataChoice
-          ${endif}
-          StrCpy $installMode "all"
-        ${else}
-          ${if} $installMode != "CurrentUser"
-          ${orIf} $0 != ${BST_UNCHECKED}
-            Call un.yabResetDataChoice
-          ${endif}
-          StrCpy $installMode "CurrentUser"
-        ${endif}
-      FunctionEnd
-    !endif
   !else
     Var yabDirectoryDialog
     Var yabDirectoryInput

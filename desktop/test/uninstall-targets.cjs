@@ -42,18 +42,19 @@ module.exports = function checkTargets(desktop, compiler, scratch) {
   assert.match(ui, /NSD_OnClick.*CurrentUser un.yabScopeChanged[^]*?NSD_OnClick.*AllUsers un.yabScopeChanged/);
   // The template's default BM_CLICK precedes SHOW. Only subsequent
   // notifications enter our replacement callback. Leave reads the final radio.
-  const callback = between(ui, 'Function un.yabScopeChanged', 'FunctionEnd')
-    .replace('${NSD_GetState} $MultiUser.InstallModePage.AllUsers $0', 'StrCpy $0 $radio');
+  assert.match(page, /Call un\.yabScopeLeave[^]*?UAC_RunElevated[^]*?Call un\.yabScopeApplied/);
+  const callback = between(product, 'Function un.yabRecordScope', 'FunctionEnd');
   const leave = between(page, 'SendMessage $MultiUser.InstallModePage.AllUsers ${BM_GETCHECK}', '!insertmacro MUI_PAGE_FUNCTION_CUSTOM LEAVE')
-    .replace(/SendMessage .*\.ReturnValue/, 'StrCpy $radioState $radio')
+    .replace(/SendMessage .*\.ReturnValue\s+!endif/, 'StrCpy $radioState $radio')
     .replace('$MultiUser.InstallModePage.ReturnValue', '$radioState')
-    .replace(/\$\{IfNot\} \$\{UAC_IsAdmin\}[^]*?\$\{else\}\s+(!insertmacro setInstallModePerAllUsers)\s+\$\{endif\}/, '$1');
+    .replace(/\$\{IfNot\} \$\{UAC_IsAdmin\}[^]*?\$\{else\}\s+(!insertmacro setInstallModePerAllUsers)\s+\$\{endif\}/, '$1')
+    .replace(/!ifdef BUILD_UNINSTALLER\s+Call un\.yabScopeApplied\s+!endif/, '');
   const script = path.join(scratch, 'targets.nsi');
   const generator = path.join(scratch, 'make-fixture.exe');
   const fixture = path.join(scratch, 'targets.exe');
   const report = path.join(scratch, 'targets.txt');
   const macro = name => between(product, '!macro ' + name + '\n', '!macroend') + '!macroend';
-  const header = between(product, '    Var yabKeepAppData\n', '    Function un.yabDataPageCreate')
+  const header = between(product, '    Var yabKeepAppData\n', '    !ifdef YAB_UNINSTALL_SCOPE_PAGE')
     .replace('    Var yabUninstallLocation\n', '').replace('    Var yabDataDialog\n', '');
   const functions = between(product, '    Function un.yabDataChoiceChanged', '    !ifdef YAB_SAFE_DATA_REMOVAL')
     .replace(/System::Call 'user32::RemovePropW.*'/, '')
@@ -140,8 +141,15 @@ ${macro('customUnInstall')}
 !macro initMultiUser
 ${init}
 !macroend
-Function un.InstModeChange
+Var yabScopeMode
+Var yabScopeRetry
+Function un.yabScopeChanged
   Pop $1
+  StrCpy $yabScopeMode CurrentUser
+  @{if} $radio == 1
+    StrCpy $yabScopeMode all
+  @{endif}
+  Call un.yabRecordScope
 FunctionEnd
 ${callback}
 FunctionEnd
