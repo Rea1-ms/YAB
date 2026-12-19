@@ -1,6 +1,7 @@
 <script lang="ts">
   import Sidebar from './lib/components/Sidebar.svelte';
-  import { configScan, setActiveDir } from './lib/stores';
+  import ConfigConflict from './lib/components/ConfigConflict.svelte';
+  import { editor, configScan, setActiveDir } from './lib/stores';
   import { navigate, pendingNavDir, route } from './lib/router';
   import { t } from './lib/i18n';
   import ToastHost from './lib/components/ToastHost.svelte';
@@ -38,6 +39,19 @@
   const currentName = $derived(selected?.name ?? dir);
   const configError = $derived(selected?.error);
 
+  const active = $derived(routeDir && !configError ? editor(dir) : null);
+  const generation = $derived(active?.generation);
+  function editing(event: Event) {
+    if (!active || !['advanced', 'settings', 'config', 'schedule'].includes(page)) return;
+    const el = event.target;
+    if (
+      el instanceof HTMLTextAreaElement ||
+      (el instanceof HTMLInputElement &&
+        ['text', 'number', 'password', 'email'].includes(el.type) &&
+        !el.closest('.adv-tools'))
+    )
+      active.mark(el.closest<HTMLElement>('[data-config-key]')?.dataset.configKey);
+  }
   $effect(() => {
     if (!routeDir || scan.length === 0 || routeDir === lastDir) return;
     lastDir = routeDir;
@@ -70,35 +84,36 @@
 <div class="shell">
   <Sidebar {scan} {dir} {page} {globalPage} {currentName} {configError} />
 
-  <main class="main">
+  <main class="main" oninputcapture={editing}>
     {#if globalPage === 'update'}
       <UpdatePage />
     {:else if !routeDir}
       <div class="placeholder">{scan.length === 0 ? $t('等待后端连接…') : $t('暂无配置')}</div>
     {:else if page === 'settings'}
-      {#key dir}
-        <Settings {dir} {configError} />
-      {/key}
+      {#each [dir] as profileDir (profileDir + ':' + $generation)}
+        <Settings dir={profileDir} {configError} />
+      {/each}
     {:else if configError}
       <div class="placeholder config-error" role="alert">{configError}</div>
     {:else}
-      {#key dir}
+      {#each [dir] as profileDir (profileDir + ':' + $generation)}
         {#if page === 'home'}
-          <Home {dir} />
+          <Home dir={profileDir} />
         {:else if page === 'schedule'}
-          <Schedule {dir} />
+          <Schedule dir={profileDir} />
         {:else if page === 'config'}
-          <ConfigPage {dir} />
+          <ConfigPage dir={profileDir} />
         {:else if page === 'plugins'}
-          <Plugins {dir} />
+          <Plugins dir={profileDir} />
         {:else}
-          <Advanced {dir} />
+          <Advanced dir={profileDir} />
         {/if}
-      {/key}
+      {/each}
     {/if}
   </main>
 </div>
 
+{#if active}<ConfigConflict {dir} profile={active} />{/if}
 <ToastHost />
 
 <style>

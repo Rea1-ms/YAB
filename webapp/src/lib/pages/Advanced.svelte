@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getDirStores, setConfigValue } from '../stores';
+  import { editor, getDirStores, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import PageLayout from '../components/PageLayout.svelte';
@@ -88,7 +88,7 @@
 
     <div class="card adv-list">
       {#each entries as [k, v] (k)}
-        <div class="adv-row">
+        <div class="adv-row" data-config-key={k}>
           <div class="k mono">
             {k}
             <span class="type">{kindOf(v)}</span>
@@ -104,7 +104,11 @@
                 onchange={(e) => saveNum(k, e.currentTarget.value)}
               />
             {:else if kindOf(v) === 'str'}
-              <TextField value={v} onSave={(raw) => setConfigValue(dir, k, raw)} />
+              <TextField
+                value={v}
+                onEdit={(raw) => editor(dir).trackText(k, raw)}
+                onSave={(raw) => setConfigValue(dir, k, raw)}
+              />
             {:else}
               <div class="v-with-btn">
                 <textarea

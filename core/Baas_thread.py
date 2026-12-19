@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 from dataclasses import fields
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
@@ -485,6 +485,7 @@ class Baas_thread:
                     if self.flag_run:
                         retry_at = self.defer_for_maintenance()
         except Exception:
+            self.exit_baas(1)
             self.logger.error(traceback.format_exc())
 
     def defer_for_maintenance(self):
@@ -493,6 +494,16 @@ class Baas_thread:
         self.task_finish_to_main_page = False
         self._game_closed = self.close_game()
         return retry_at
+
+    def _solve_scheduled(self, task):
+        if self.solve(task):
+            return self.flag_run
+        # Exceptions already reported by solve and user stops both clear flag_run.
+        if self.flag_run:
+            self.exit_baas(1)
+            self.logger.error(f"Scheduled task failed: {task}")
+            self.signal_stop()
+        return False
 
     def _run_schedule(self, retry_at):
         while self.flag_run:
@@ -504,11 +515,11 @@ class Baas_thread:
                 self.task_finish_to_main_page = True
                 self.daily_config_refresh()
                 if time.time() - self.last_refresh_u2_time > 10800:
-                    self.solve('refresh_uiautomator2')
+                    if not self._solve_scheduled('refresh_uiautomator2'):
+                        return
                 if self._game_closed:
                     self.logger.info("Game was closed during wait, relaunch it for the due task")
-                    if not self.solve('restart'):
-                        self.signal_stop()
+                    if not self._solve_scheduled('restart'):
                         return
                     self._game_closed = False
                 self.genScheduleLog(nextTask)
@@ -529,8 +540,7 @@ class Baas_thread:
                     if task_type == 'current_task':
                         flg = True
                         self.next_time = 0
-                    if not self.solve(task):
-                        self.signal_stop()
+                    if not self._solve_scheduled(task):
                         return
                     if flg:
                         currentTaskNextTime = self.next_time
@@ -615,6 +625,13 @@ class Baas_thread:
                     self.push_and_log_error_msg("Script Error Occurred", traceback.format_exc())
                     return False
                 return True  # Human take over
+        # A successful recovery on the last attempt does not complete the failed task.
+        if not self.flag_run:
+            return True
+        self.exit_baas(1)
+        self.logger.error(f"Task retries exhausted: {activity}")
+        self.signal_stop()
+        return False
 
     def deal_with_package_incorrect(self, curr_pkg):
         """
@@ -673,6 +690,8 @@ class Baas_thread:
         return False
 
     def push_and_log_error_msg(self, title, message):
+        # Record the failure before notification and LogTraceback can trigger cleanup.
+        self.exit_baas(1)
         push(self.logger, self.config, title)
         LogTraceback(title, message, self)
 
@@ -984,59 +1003,44 @@ class Baas_thread:
 
     def daily_config_refresh(self):
         now = datetime.now()
-        hour = now.hour
         last_refresh = datetime.fromtimestamp(self.config.last_refresh_config_time)
-        last_refresh_hour = last_refresh.hour
-        daily_reset = 4 - (self.server == 'JP' or self.server == 'Global')
-        if now.day == last_refresh.day and now.year == last_refresh.year and now.month == last_refresh.month and \
-                ((hour < daily_reset and last_refresh_hour < daily_reset) or (
-                        hour >= daily_reset and last_refresh_hour >= daily_reset)):
+        offset = timedelta(hours=3 if self.server in ('JP', 'Global') else 4)
+        if (now - offset).date() == (last_refresh - offset).date():
             return
-        else:
-            self.config.last_refresh_config_time = time.time()
-            self.config_set.set("last_refresh_config_time", time.time())
-            self.refresh_create_time()
-            self.refresh_common_tasks()
-            self.refresh_hard_tasks()
-            self.logger.info("daily config refreshed")
 
-    def refresh_create_time(self):
-        self.config.alreadyCreateTime = 0
-        self.config_set.set("alreadyCreateTime", 0)
-        self.config_set.config.alreadyCreateTime = 0
+        # Save the marker and progress together so a failed write can be retried.
+        daily = {
+            "last_refresh_config_time": now.timestamp(),
+            "alreadyCreateTime": 0,
+            "unfinished_normal_tasks": self._sweep_tasks(self.config.mainlinePriority, True),
+            "unfinished_hard_tasks": self._sweep_tasks(self.config.hardPriority, False),
+        }
+        self.config_set.set_fields(daily)
+        for key, value in daily.items():
+            setattr(self.config, key, value)
+        self.logger.info("daily config refreshed")
 
-    def refresh_common_tasks(self):
+    def _sweep_tasks(self, priority, normal):
         from module.explore_tasks.sweep_task import read_task
-        temp = self.config.mainlinePriority
-        self.config.unfinished_normal_tasks = []
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
+
+        tasks = []
+        for task in priority.split(',') if isinstance(priority, str) else priority:
             if isinstance(task, str):
                 task = task.strip()
                 if not task:
                     continue
             try:
-                self.config.unfinished_normal_tasks.append(read_task(task, True))
+                tasks.append(read_task(task, normal))
             except Exception as e:
-                self.logger.error(e.__str__())
+                self.logger.error(str(e))
+        return tasks
+
+    def refresh_common_tasks(self):
+        self.config.unfinished_normal_tasks = self._sweep_tasks(self.config.mainlinePriority, True)
         self.config_set.set("unfinished_normal_tasks", self.config.unfinished_normal_tasks)
 
     def refresh_hard_tasks(self):
-        from module.explore_tasks.sweep_task import read_task
-        self.config.unfinished_hard_tasks = []
-        temp = self.config.hardPriority
-        if type(temp) is str:
-            temp = temp.split(',')
-        for task in temp:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                self.config.unfinished_hard_tasks.append(read_task(task, False))
-            except Exception as e:
-                self.logger.error(e.__str__())
+        self.config.unfinished_hard_tasks = self._sweep_tasks(self.config.hardPriority, False)
         self.config_set.set("unfinished_hard_tasks", self.config.unfinished_hard_tasks)
 
     def handle_then(self):
@@ -1045,11 +1049,8 @@ class Baas_thread:
             return
         elif action == '退出 Baas':  # Exit Baas
             self.exit_baas()
-        elif action == '退出 模拟器':  # Exit Emulator
-            self.exit_emulator()
-        elif action == '退出 Baas 和 模拟器':  # Exit Baas and Emulator
-            self.exit_emulator()
-            self.exit_baas()
+        elif action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+            self.exit_baas(0 if self.exit_emulator() else 1)
         elif action == '关闭游戏':  # Close Game during wait, keep the scheduler alive
             # close the game once to save resources; the scheduler keeps
             # waiting and relaunches the game right before the next due task
@@ -1077,9 +1078,9 @@ class Baas_thread:
                 return False
         return True
 
-    def exit_baas(self):
-        if self.exit_signal is not None:
-            self.exit_signal.emit(0)
+    def exit_baas(self, code=0):
+        if getattr(self, 'exit_signal', None) is not None:
+            self.exit_signal.emit(code)
 
     def close_game(self):
         self.logger.info("-- YAB Close Game --")

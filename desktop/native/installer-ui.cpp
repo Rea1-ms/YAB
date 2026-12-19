@@ -10,6 +10,8 @@
 #include <richedit.h>
 #include <gdiplus.h>
 #include <shlwapi.h>
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <new>
 #include <cwchar>
@@ -19,13 +21,63 @@
 using namespace Gdiplus;
 
 struct StackEntry { StackEntry* next; wchar_t text[1]; };
-static bool dark = false, highContrast = false;
-static ULONG_PTR graphicsToken = 0;
-static HWND statusLabel = nullptr, progressBar = nullptr, totalProgressBar = nullptr;
-static std::wstring progressText;
-static int progressStart = 0, progressEnd = 99, progressPercent = 0;
-static HBRUSH statusBrush = nullptr;
-static HWND wizardWindow = nullptr;
+static std::atomic<bool> dark{false}, highContrast{false};
+static std::atomic<ULONG_PTR> graphicsToken{0};
+static std::atomic<HBRUSH> statusBrush{nullptr};
+static std::atomic<HWND> wizardWindow{nullptr};
+static std::mutex themeMutex;
+
+// Section callbacks run on a worker. Keep all actual control access on
+// the creating thread and copy only the model under the lock. Never hold
+// the lock across a synchronous window message or a paint callback.
+static thread_local HWND statusLabel = nullptr, progressBar = nullptr, totalProgressBar = nullptr;
+static constexpr UINT refreshProgressMessage = WM_APP + 0x542;
+struct ProgressState {
+    std::wstring text;
+    int start = 0, end = 99, percent = 0;
+    HWND target = nullptr;
+    UINT_PTR generation = 0;
+};
+static ProgressState progress;
+static std::mutex progressMutex;
+
+static void BindProgress(HWND target, std::wstring text) {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    progress = {std::move(text), 0, 99, 0, target, progress.generation + 1};
+}
+
+static void SetProgress(std::wstring text, int start = -1, int end = -1, bool complete = false) {
+    HWND target;
+    UINT_PTR generation;
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        target = progress.target;
+        if (!target) return;
+        generation = progress.generation;
+        progress.text = std::move(text);
+        // A copy retry must not roll progress backwards.
+        if (start >= progress.start && start <= end && end < 100) {
+            progress.start = start;
+            progress.end = end;
+            if (start > progress.percent) progress.percent = start;
+        }
+        if (complete) progress.percent = 100;
+    }
+    DWORD process = 0;
+    if (GetWindowThreadProcessId(target, &process) && process == GetCurrentProcessId())
+        SendMessage(target, refreshProgressMessage, generation, 0);
+}
+
+static bool ProgressSnapshot(HWND target, UINT_PTR generation, int local, ProgressState& snapshot) {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    if (!target || progress.target != target || (generation && generation != progress.generation)) return false;
+    if (local >= 0) {
+        const int mapped = progress.start + local * (progress.end - progress.start) / 100;
+        if (mapped > progress.percent) progress.percent = mapped;
+    }
+    snapshot = progress;
+    return true;
+}
 // NSIS executes installation and removal sections on a separate thread.
 // Windows removes that thread's hook when it exits; the GUI hook is removed
 // with the wizard. /NOUNLOAD keeps the callback code alive in both cases.
@@ -288,42 +340,122 @@ static void PreserveControlFont(HWND window) {
     if (!SetWindowSubclass(window, FontProc, subclassId, reinterpret_cast<DWORD_PTR>(font))) delete font;
 }
 
+// Subclass data belongs to this button until WM_NCDESTROY. No string
+// property or shared atom is needed for painting or restoring the row.
+struct ButtonState {
+    bool shield = false;
+    bool moving = false;
+    int width = 0;
+    int backOffset = 0;
+    // Preserve the unexpanded row if a failed rollback cannot be measured.
+    bool pending = false;
+    int baseWidth = 0, backLeft = 0;
+};
+
+static LRESULT CALLBACK ControlProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
+static ButtonState* ButtonData(HWND window) {
+    DWORD_PTR data = 0;
+    return GetWindowSubclass(window, ControlProc, subclassId, &data)
+        ? reinterpret_cast<ButtonState*>(data) : nullptr;
+}
+
+static bool CustomButton(HWND window) {
+    const auto state = ButtonData(window);
+    return state != nullptr;
+}
+
+static bool Shield(HWND window) {
+    const auto state = ButtonData(window);
+    return state && state->shield;
+}
+
+static bool AttachButton(HWND window) {
+    if (ButtonData(window)) return true;
+    auto state = new (std::nothrow) ButtonState;
+    if (!state) return false;
+    if (SetWindowSubclass(window, ControlProc, subclassId, reinterpret_cast<DWORD_PTR>(state))) return true;
+    delete state;
+    return false;
+}
+
 static void LayoutShieldButton(HWND window, bool includeShield = true) {
     if (GetDlgCtrlID(window) != IDOK) return;
+    auto state = ButtonData(window);
+    if (!state || state->moving) return;
     const HWND parent = GetParent(window);
-    RECT rect;
-    GetWindowRect(window, &rect);
+    const HWND back = GetDlgItem(parent, 3);
+    RECT rect = {}, other = {};
+    if (!GetWindowRect(window, &rect) || (back && !GetWindowRect(back, &other))) return;
     MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&rect), 2);
-    const int previous = static_cast<int>(reinterpret_cast<INT_PTR>(GetProp(window, L"YAB.ShieldExpansion")));
+    if (back) MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&other), 2);
+    if (state->pending) {
+        state->width = rect.right - rect.left - state->baseWidth;
+        state->backOffset = back ? state->backLeft - other.left : 0;
+        state->pending = false;
+    }
+    const int previous = state->width;
     const int baseWidth = rect.right - rect.left - previous;
     int expansion = 0;
-    if (includeShield && GetProp(window, L"YAB.Shield")) {
+    if (includeShield && state->shield) {
         wchar_t title[1024] = {};
         GetWindowText(window, title, 1024);
         const HDC dc = GetDC(window);
+        if (!dc) return;
         const auto font = reinterpret_cast<HFONT>(SendMessage(window, WM_GETFONT, 0, 0));
         const auto original = SelectObject(dc, font);
         RECT extent = {};
-        DrawText(dc, title, -1, &extent, DT_SINGLELINE | DT_CALCRECT);
+        const int measured = DrawText(dc, title, -1, &extent, DT_SINGLELINE | DT_CALCRECT);
         SelectObject(dc, original);
         ReleaseDC(window, dc);
+        if (!measured) return;
         const int required = extent.right + Scale(window, 16) + Scale(window, 5) + 2 * Scale(window, 6);
         if (required > baseWidth) expansion = required - baseWidth;
     }
     const int change = expansion - previous;
-    if (!change) return;
-    if (expansion) SetProp(window, L"YAB.ShieldExpansion", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(expansion)));
-    else RemoveProp(window, L"YAB.ShieldExpansion");
-    // Keep the right edge and Cancel fixed, moving Back by the same amount.
-    // Restore both controls as soon as the next action no longer elevates.
-    SetWindowPos(window, nullptr, rect.left - change, rect.top, baseWidth + expansion,
-        rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    const HWND back = GetDlgItem(parent, 3);
-    if (back) {
-        GetWindowRect(back, &rect);
-        MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&rect), 2);
-        SetWindowPos(back, nullptr, rect.left - change, rect.top, 0, 0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const int previousBack = state->backOffset;
+    const int backChange = expansion - previousBack;
+    if (!change && (!back || !backChange)) return;
+    // Queue the whole row before moving either button. A failed defer
+    // discards the batch. Never call EndDeferWindowPos on a failed batch.
+    const auto moveRow = [&](int nextDelta, int backDelta) {
+        auto batch = BeginDeferWindowPos(back ? 2 : 1);
+        if (batch) batch = DeferWindowPos(batch, window, nullptr, rect.left - nextDelta, rect.top,
+            rect.right - rect.left + nextDelta, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (batch && back) batch = DeferWindowPos(batch, back, nullptr, other.left - backDelta, other.top,
+            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return batch && EndDeferWindowPos(batch);
+    };
+    state->moving = true;
+    const bool moved = moveRow(change, backChange);
+    if (ButtonData(window) != state) return;
+    state->moving = false;
+    if (moved) {
+        state->width = expansion;
+        state->backOffset = back ? expansion : 0;
+    } else {
+        // Either EndDeferWindowPos can fail after moving just one button.
+        // Measure both controls again even when the rollback reports failure.
+        state->baseWidth = baseWidth;
+        state->backLeft = other.left + previousBack;
+        const auto measure = [&]() {
+            RECT next = {}, prior = {};
+            if (!GetWindowRect(window, &next) || (back && !GetWindowRect(back, &prior))) return false;
+            if (back) MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&prior), 2);
+            state->width = next.right - next.left - baseWidth;
+            state->backOffset = back ? state->backLeft - prior.left : 0;
+            return true;
+        };
+        if (!measure() || state->width != previous || (back && state->backOffset != previousBack)) {
+            state->moving = true;
+            moveRow(0, 0);
+            if (ButtonData(window) != state) return;
+            state->moving = false;
+            if (!measure()) {
+                state->pending = true;
+                return;
+            }
+        }
     }
 }
 
@@ -431,7 +563,7 @@ static bool DrawButton(HWND window, NMCUSTOMDRAW* draw) {
     RECT textRect = rect;
     UINT flags = DT_SINGLELINE | DT_VCENTER | (choice ? DT_LEFT : DT_CENTER);
     if (SendMessage(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
-    if (!choice && GetProp(window, L"YAB.Shield")) {
+    if (!choice && Shield(window)) {
         SHSTOCKICONINFO icon = {sizeof(icon)};
         if (SUCCEEDED(SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICON | SHGSI_SMALLICON, &icon))) {
             const int size = Scale(window, 16);
@@ -459,66 +591,127 @@ static bool DrawButton(HWND window, NMCUSTOMDRAW* draw) {
     return true;
 }
 
-static void UpdateProgress(bool sample = true) {
-    if (!IsWindow(statusLabel) || !IsWindow(progressBar)) return;
+static thread_local HWND progressPage = nullptr, originalStatus = nullptr;
+static thread_local UINT_PTR pageGeneration = 0;
+static void UpdateProgress(bool sample = true, UINT_PTR generation = 0);
+
+// A recycled HWND can have the same parent and control ID. Give each member
+// of this page a generation, independent of the button and dialog subclasses.
+static LRESULT CALLBACK ProgressMember(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
+    UINT_PTR, DWORD_PTR token) {
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(window, ProgressMember, subclassId);
+        if (token == pageGeneration) {
+            ++pageGeneration;
+            BindProgress(nullptr, {});
+            progressPage = originalStatus = progressBar = statusLabel = totalProgressBar = nullptr;
+        }
+    }
+    if (token == pageGeneration && window == progressBar && message == refreshProgressMessage) {
+        UpdateProgress(false, wparam);
+        return 0;
+    }
+    const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+    // A new range may temporarily contain the previous writer's position.
+    if (token == pageGeneration && window == progressBar
+        && (message == PBM_SETPOS || message == PBM_DELTAPOS || message == PBM_STEPIT)) UpdateProgress();
+    return result;
+}
+
+static bool CurrentProgress(UINT_PTR token) {
+    if (!progressPage || token != pageGeneration) return false;
+    for (auto window : {progressPage, originalStatus, progressBar, statusLabel, totalProgressBar}) {
+        DWORD_PTR id = 0;
+        if (!window || !GetWindowSubclass(window, ProgressMember, subclassId, &id) || id != token
+            || (window != progressPage && GetParent(window) != progressPage)) return false;
+    }
+    return GetDlgItem(progressPage, 1006) == originalStatus && GetDlgItem(progressPage, 1004) == progressBar
+        && GetDlgItem(progressPage, 0x7F10) == statusLabel && GetDlgItem(progressPage, 0x7F11) == totalProgressBar;
+}
+
+static bool TrackProgress(HWND page, HWND original) {
+    ++pageGeneration;
+    progressPage = page;
+    originalStatus = original;
+    for (auto window : {page, original, progressBar, statusLabel, totalProgressBar}) {
+        if (!SetWindowSubclass(window, ProgressMember, subclassId, pageGeneration)) break;
+    }
+    if (CurrentProgress(pageGeneration)) return true;
+    for (auto window : {page, original, progressBar, statusLabel, totalProgressBar}) {
+        DWORD_PTR id = 0;
+        if (GetWindowSubclass(window, ProgressMember, subclassId, &id) && id == pageGeneration)
+            RemoveWindowSubclass(window, ProgressMember, subclassId);
+    }
+    progressPage = originalStatus = nullptr;
+    return false;
+}
+
+static void UpdateProgress(bool sample, UINT_PTR generation) {
+    int bounded = -1;
+    const auto token = pageGeneration;
+    if (!CurrentProgress(token)) return;
     if (sample) {
         PBRANGE range = {};
         SendMessage(progressBar, PBM_GETRANGE, FALSE, reinterpret_cast<LPARAM>(&range));
+        if (!CurrentProgress(token)) return;
         const int position = static_cast<int>(SendMessage(progressBar, PBM_GETPOS, 0, 0));
+        if (!CurrentProgress(token)) return;
         const int local = range.iHigh > range.iLow
             ? MulDiv(position - range.iLow, 100, range.iHigh - range.iLow) : 0;
-        const int bounded = local < 0 ? 0 : local > 100 ? 100 : local;
-        const int mapped = progressStart + bounded * (progressEnd - progressStart) / 100;
-        if (mapped > progressPercent) progressPercent = mapped;
+        bounded = local < 0 ? 0 : local > 100 ? 100 : local;
     }
+    ProgressState snapshot;
+    if (!ProgressSnapshot(progressBar, generation, bounded, snapshot)) return;
     // Keep NSIS and Nsis7z's original range/position intact. They share a raw
     // progress control and may restore older values when extraction finishes.
     ShowWindow(progressBar, SW_HIDE);
-    SendMessage(totalProgressBar, PBM_SETPOS, progressPercent, 0);
-    const auto text = progressText + L"  " + std::to_wstring(progressPercent) + L"%";
+    if (!CurrentProgress(token)) return;
+    SendMessage(totalProgressBar, PBM_SETPOS, snapshot.percent, 0);
+    if (!CurrentProgress(token)) return;
+    const auto text = snapshot.text + L"  " + std::to_wstring(snapshot.percent) + L"%";
     SetWindowText(statusLabel, text.c_str());
+    if (!CurrentProgress(token)) return;
     ShowWindow(statusLabel, SW_SHOWNA);
+    if (!CurrentProgress(token)) return;
     InvalidateRect(statusLabel, nullptr, TRUE);
     UpdateWindow(statusLabel);
 }
 
-static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+static LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR data) {
     // Restore the baseline before Windows scales the dialog. Otherwise the
     // old pixel expansion is scaled and then subtracted as an unscaled value.
     if (message == WM_DPICHANGED_BEFOREPARENT) LayoutShieldButton(window, false);
-    if (message == BCM_SETSHIELD) {
-        if (lparam) SetProp(window, L"YAB.Shield", reinterpret_cast<HANDLE>(1));
-        else RemoveProp(window, L"YAB.Shield");
+    if (auto state = ButtonData(window)) {
+        if (message == WM_APP + 0x547) return state->shield;
+        if (message == WM_APP + 0x548) return state->pending ? -1 : state->width;
+        if (message == BCM_SETSHIELD) state->shield = lparam != 0;
     }
     const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
     if (message == BCM_SETSHIELD || message == WM_DPICHANGED_AFTERPARENT
-        || (message == WM_SETTEXT && GetProp(window, L"YAB.Shield"))) {
+        || (message == WM_SETTEXT && Shield(window))) {
         LayoutShieldButton(window);
     }
-    if (window == progressBar && (message == PBM_SETPOS || message == PBM_DELTAPOS || message == PBM_STEPIT)) UpdateProgress();
-    // A new range may temporarily contain the previous writer's position.
-    // Wait for its first position update before mapping the next stage.
     if (message == WM_NCDESTROY) {
-        RemoveProp(window, L"YAB.Shield");
-        RemoveProp(window, L"YAB.ShieldExpansion");
         RemoveWindowSubclass(window, ControlProc, subclassId);
-        if (window == progressBar) { progressBar = nullptr; totalProgressBar = nullptr; statusLabel = nullptr; }
+        delete reinterpret_cast<ButtonState*>(data);
     }
     return result;
 }
 
 static void RefreshProgressLayout() {
-    if (!IsWindow(statusLabel) || !IsWindow(progressBar) || !IsWindow(totalProgressBar)) return;
-    const HWND page = GetParent(progressBar);
-    const HWND original = GetDlgItem(page, 1006);
+    const auto token = pageGeneration;
+    if (!CurrentProgress(token)) return;
+    const HWND page = progressPage, original = originalStatus;
     for (const auto& pair : {std::pair<HWND, HWND>{original, statusLabel}, {progressBar, totalProgressBar}}) {
-        if (!IsWindow(pair.first)) continue;
-        RECT rect;
-        GetWindowRect(pair.first, &rect);
+        RECT rect = {};
+        if (!CurrentProgress(token) || !GetWindowRect(pair.first, &rect)) return;
         MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
         SetWindowPos(pair.second, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
             SWP_NOZORDER | SWP_NOACTIVATE);
-        SendMessage(pair.second, WM_SETFONT, SendMessage(pair.first, WM_GETFONT, 0, 0), TRUE);
+        if (!CurrentProgress(token)) return;
+        const auto font = SendMessage(pair.first, WM_GETFONT, 0, 0);
+        if (!CurrentProgress(token)) return;
+        SendMessage(pair.second, WM_SETFONT, font, TRUE);
     }
 }
 
@@ -529,28 +722,172 @@ static BOOL CALLBACK RefreshControlDpi(HWND window, LPARAM) {
     }
     wchar_t type[32] = {};
     GetClassName(window, type, 32);
-    if (lstrcmp(type, L"Button") == 0 && GetProp(window, L"YAB.Shield")) LayoutShieldButton(window);
+    if (lstrcmp(type, L"Button") == 0 && Shield(window)) LayoutShieldButton(window);
     return TRUE;
 }
 
-static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+// The NSIS plugin API supplies the callback entry point and the shared
+// script stack. Copy the function pointer, never the transient parameter block.
+using ExecuteSegment = int (WINAPI *)(int, HWND);
+struct PluginApi { void* flags; ExecuteSegment execute; };
+
+// One live choice page per wizard thread. The two subclasses carry the same
+// generation, so neither a reused HWND nor a delayed confirmation can match.
+struct ScopeWatch {
+    HWND page = nullptr, all = nullptr, personal = nullptr, sender = nullptr;
+    UINT ticket = 0;
+    bool dirty = false, missed = false, claimed = false, invalid = false;
+
+    DWORD_PTR generation = 0;
+    StackEntry** stack = nullptr;
+    ExecuteSegment execute = nullptr;
+    int callback = 0, stringSize = 0;
+
+    bool Radio(HWND control) const { return control && (control == all || control == personal); }
+    int Reject() {
+        dirty = invalid = true;
+        return 0;
+    }
+    UINT Claim(HWND control) {
+        if (!ticket || claimed || invalid || sender != control) return Reject();
+        claimed = true;
+        return ticket;
+    }
+    int Check(HWND control, UINT sequence) {
+        if (!control && !sequence) return !dirty && !ticket;
+        if (!claimed || !ticket || ticket != sequence || sender != control || invalid || !dirty)
+            return Reject();
+        dirty = false;
+        return missed ? 2 : 1;
+    }
+};
+static thread_local ScopeWatch scopeWatch;
+static thread_local UINT scopeSequence = 0;
+static constexpr UINT checkScope = WM_APP + 0x544, claimScope = WM_APP + 0x545;
+static thread_local DWORD_PTR choiceGeneration = 0;
+
+static LRESULT CALLBACK ChoiceProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
+static bool Bound(HWND window) {
+    DWORD_PTR tag = 0;
+    return window && GetWindowSubclass(window, ChoiceProc, subclassId, &tag)
+        && tag && tag == scopeWatch.generation;
+}
+
+static bool CurrentChoices(HWND page) {
+    const auto& watch = scopeWatch;
+    return page == watch.page && Bound(page) && Bound(watch.all) && GetParent(watch.all) == page
+        && (!watch.personal || (Bound(watch.personal) && GetParent(watch.personal) == page));
+}
+
+static LRESULT CALLBACK ChoiceProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR tag) {
+    auto& watch = scopeWatch;
+    if (message == WM_NCDESTROY) {
+        if (tag == watch.generation) watch = {};
+        RemoveWindowSubclass(window, ChoiceProc, subclassId);
+    } else if (window == watch.page && tag == watch.generation && CurrentChoices(window)) {
+        const auto sender = reinterpret_cast<HWND>(lparam);
+        if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && watch.Radio(sender)) {
+            if (watch.ticket || !IsWindowEnabled(sender) || LOWORD(wparam) != LOWORD(GetDlgCtrlID(sender)))
+                return watch.Reject();
+            if (++scopeSequence == 0) ++scopeSequence;
+            const UINT ticket = scopeSequence;
+            watch.ticket = ticket;
+            watch.sender = sender;
+            watch.missed = watch.dirty;
+            watch.dirty = true;
+            watch.claimed = watch.invalid = false;
+
+            // Consume exactly this notification, even on failure. Forwarding
+            // it as well would also run the builder's nsDialogs handler.
+            auto* item = static_cast<StackEntry*>(GlobalAlloc(GPTR,
+                sizeof(StackEntry) + static_cast<size_t>(watch.stringSize) * sizeof(wchar_t)));
+            if (item) {
+                swprintf_s(item->text, watch.stringSize, L"%u", static_cast<UINT>(reinterpret_cast<UINT_PTR>(sender)));
+                item->next = *watch.stack;
+                *watch.stack = item;
+                const int error = watch.execute(watch.callback - 1, nullptr);
+                if (error && watch.generation == tag) watch.Reject();
+            }
+            if (watch.generation == tag && watch.ticket == ticket) watch.ticket = 0;
+            return 0;
+        }
+        if (message == claimScope) return watch.Claim(reinterpret_cast<HWND>(wparam));
+        if (message == checkScope)
+            return watch.Check(reinterpret_cast<HWND>(wparam), static_cast<UINT>(lparam));
+        if (message == WM_APP + 0x549 && !watch.personal && watch.all == reinterpret_cast<HWND>(wparam)
+            && IsWindowEnabled(watch.all) && !watch.dirty && !watch.invalid)
+            return reinterpret_cast<LRESULT>(window);
+    }
+    return DefSubclassProc(window, message, wparam, lparam);
+}
+
+// The final stack argument is reused for the success flag even when allocation
+// fails. NSIS addresses returned by GetFunctionAddress are one-based.
+extern "C" __declspec(dllexport) void BindChoices(HWND parent, int size, wchar_t*, StackEntry** stack, PluginApi* api) {
+    const auto page = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    const auto first = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    const auto second = reinterpret_cast<HWND>(wcstoul(Pop(stack).c_str(), nullptr, 10));
+    if (!*stack) return;
+    const int callback = _wtoi((*stack)->text);
+    (*stack)->text[0] = L'0';
+    (*stack)->text[1] = 0;
+    if (!api || !api->execute || callback <= 0 || size < 16 || scopeWatch.page
+        || !page || !parent || GetParent(page) != parent || first == second
+        || GetWindowThreadProcessId(page, nullptr) != GetCurrentThreadId()) return;
+    const auto valid = [page, second](HWND control) {
+        wchar_t type[32] = {};
+        const auto style = GetWindowLongPtr(control, GWL_STYLE) & BS_TYPEMASK;
+        return control && GetParent(control) == page && GetWindowThreadProcessId(control, nullptr) == GetCurrentThreadId()
+            && GetClassName(control, type, 32) && !lstrcmpi(type, L"Button")
+            && (second ? style == BS_AUTORADIOBUTTON : style == BS_AUTOCHECKBOX);
+    };
+    if (!valid(first) || (second && !valid(second))) return;
+    if (++choiceGeneration == 0) ++choiceGeneration;
+    if (!SetWindowSubclass(first, ChoiceProc, subclassId, choiceGeneration)) return;
+    if (second && !SetWindowSubclass(second, ChoiceProc, subclassId, choiceGeneration)) {
+        RemoveWindowSubclass(first, ChoiceProc, subclassId);
+        return;
+    }
+    if (!SetWindowSubclass(page, ChoiceProc, subclassId, choiceGeneration)) {
+        if (second) RemoveWindowSubclass(second, ChoiceProc, subclassId);
+        RemoveWindowSubclass(first, ChoiceProc, subclassId);
+        return;
+    }
+    scopeWatch = {page, first, second};
+    scopeWatch.generation = choiceGeneration;
+    scopeWatch.execute = api->execute;
+    scopeWatch.stack = stack;
+    scopeWatch.stringSize = size;
+    scopeWatch.callback = callback;
+    (*stack)->text[0] = L'1';
+}
+
+static constexpr DWORD_PTR messageSurface = 1;
+static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR binding) {
+    if (message == WM_APP + 0x546) return binding == messageSurface;
     if (message == WM_DPICHANGED || message == WM_DPICHANGED_AFTERPARENT) {
         // DefDlgProc handles the suggested rectangle and native child layout
         // in PMv2. FontProc restores runtime font overrides after that pass.
         const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
-        PostMessage(window, refreshDpiMessage, 0, 0);
+        DWORD_PTR data = 0;
+        if (GetWindowSubclass(window, DialogProc, subclassId, &data)
+            && !PostMessage(window, refreshDpiMessage, 0, 0)) {
+            // The default procedure has already applied the suggested rectangle.
+            SendMessage(window, refreshDpiMessage, 0, 0);
+        }
         return result;
     }
     if (message == refreshDpiMessage) {
         if (window == wizardWindow) ApplyWizardIcons(window);
         EnumChildWindows(window, RefreshControlDpi, 0);
-        RefreshProgressLayout();
+        if (window == wizardWindow || window == progressPage) RefreshProgressLayout();
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         return 0;
     }
     // Keep the real MessageBox layout, text, buttons and return values. Only
     // paint its surface; system message boxes do not inherit the wizard theme.
-    if (GetProp(window, L"YAB.MessageBox") && dark && !highContrast) {
+    if (binding == messageSurface && dark && !highContrast) {
         if (message == WM_ERASEBKGND) {
             RECT rect;
             GetClientRect(window, &rect);
@@ -568,7 +905,7 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
             const HDC dc = reinterpret_cast<HDC>(wparam);
             SetTextColor(dc, RGB(240, 240, 240));
             SetBkColor(dc, RGB(32, 32, 32));
-            return reinterpret_cast<LRESULT>(statusBrush);
+            return reinterpret_cast<LRESULT>(statusBrush.load());
         }
     }
     if (message == WM_NOTIFY && !highContrast && graphicsToken) {
@@ -577,7 +914,8 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
         GetClassName(draw->hdr.hwndFrom, type, 32);
         if (draw->hdr.code == NM_CUSTOMDRAW && draw->dwDrawStage == CDDS_PREPAINT && lstrcmp(type, L"Button") == 0) {
             const auto style = GetWindowLongPtr(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK;
-            if (style != BS_GROUPBOX && style != BS_OWNERDRAW) {
+            if (style != BS_GROUPBOX && style != BS_OWNERDRAW
+                && CustomButton(draw->hdr.hwndFrom)) {
                 if (DrawButton(draw->hdr.hwndFrom, draw)) return CDRF_SKIPDEFAULT;
             }
         }
@@ -585,7 +923,7 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
     if (message == WM_CTLCOLORSTATIC && reinterpret_cast<HWND>(lparam) == statusLabel && !highContrast) {
         SetTextColor(reinterpret_cast<HDC>(wparam), dark ? RGB(240, 240, 240) : RGB(32, 32, 32));
         SetBkColor(reinterpret_cast<HDC>(wparam), dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
-        return reinterpret_cast<LRESULT>(statusBrush);
+        return reinterpret_cast<LRESULT>(statusBrush.load());
     }
     if (message == WM_CTLCOLORSTATIC && window == wizardWindow) {
         const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lparam));
@@ -597,11 +935,10 @@ static LRESULT CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPA
             const bool customDark = dark && !highContrast;
             SetTextColor(dc, customDark ? RGB(240, 240, 240) : GetSysColor(COLOR_BTNTEXT));
             SetBkColor(dc, customDark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
-            return reinterpret_cast<LRESULT>(customDark ? statusBrush : GetSysColorBrush(COLOR_BTNFACE));
+            return reinterpret_cast<LRESULT>(customDark ? statusBrush.load() : GetSysColorBrush(COLOR_BTNFACE));
         }
     }
     if (message == WM_NCDESTROY) {
-        RemoveProp(window, L"YAB.MessageBox");
         RemoveWindowSubclass(window, DialogProc, subclassId);
         if (window == wizardWindow) {
             if (messageBoxHook) UnhookWindowsHookEx(messageBoxHook);
@@ -619,7 +956,7 @@ static BOOL CALLBACK AttachControl(HWND window, LPARAM) {
     if (lstrcmp(type, L"Button") == 0 && !highContrast && graphicsToken) {
         const auto style = GetWindowLongPtr(window, GWL_STYLE) & BS_TYPEMASK;
         if (style != BS_GROUPBOX && style != BS_OWNERDRAW) {
-            SetWindowSubclass(window, ControlProc, subclassId, 0);
+            if (!AttachButton(window)) return TRUE;
             // Keep group boxes' disabled theme and existing owner-draw controls.
             // Custom drawing retains native button input and accessibility.
             SetWindowTheme(window, L"Explorer", nullptr);
@@ -661,11 +998,13 @@ static LRESULT CALLBACK ThemeMessageBox(int code, WPARAM wparam, LPARAM lparam) 
             || GetAncestor(owner, GA_ROOTOWNER) == wizardWindow;
         DWORD process = 0;
         GetWindowThreadProcessId(window, &process);
+        DWORD_PTR binding = 0;
         if (lstrcmp(type, L"#32770") == 0 && process == GetCurrentProcessId() && owned
             && !(GetWindowLongPtr(window, GWL_STYLE) & WS_CHILD) && GetDlgItem(window, 0xFFFF)
-            && standardButtons && standardChildren) {
-            SetProp(window, L"YAB.MessageBox", reinterpret_cast<HANDLE>(1));
-            SetWindowSubclass(window, DialogProc, subclassId, 0);
+            && standardButtons && standardChildren && statusBrush
+            && !GetWindowSubclass(window, DialogProc, subclassId, &binding)) {
+            if (!SetWindowSubclass(window, DialogProc, subclassId, messageSurface))
+                return CallNextHookEx(messageBoxHook, code, wparam, lparam);
             EnumChildWindows(window, AttachControl, 0);
             const BOOL enabled = TRUE;
             if (FAILED(DwmSetWindowAttribute(window, 20, &enabled, sizeof(enabled)))) {
@@ -712,12 +1051,16 @@ static void InitializeTheme(HWND parent, StackEntry** stack) {
             reinterpret_cast<BOOL(WINAPI*)(BOOL)>(preferred)(dark && !highContrast);
         }
     }
-    if (!graphicsToken && !highContrast) {
-        GdiplusStartupInput input;
-        GdiplusStartup(&graphicsToken, &input, nullptr);
+    {
+        std::lock_guard<std::mutex> lock(themeMutex);
+        if (!graphicsToken && !highContrast) {
+            GdiplusStartupInput input;
+            ULONG_PTR token = 0;
+            if (GdiplusStartup(&token, &input, nullptr) == Ok) graphicsToken = token;
+        }
+        if (!statusBrush) statusBrush = CreateSolidBrush(dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
     }
-    if (!statusBrush) statusBrush = CreateSolidBrush(dark ? RGB(32, 32, 32) : GetSysColor(COLOR_BTNFACE));
-    if (parent && IsWindow(parent)) {
+    if (parent && GetWindowThreadProcessId(parent, nullptr) == GetCurrentThreadId()) {
         wizardWindow = parent;
         ApplyWizardIcons(parent);
     }
@@ -807,9 +1150,10 @@ extern "C" __declspec(dllexport) void Apply(HWND parent, int, wchar_t*, StackEnt
 
 extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, StackEntry** stack, void*) {
     ObserveMessageBoxes();
-    progressText = Pop(stack);
-    progressStart = progressPercent = 0;
-    progressEnd = 99;
+    auto text = Pop(stack);
+    BindProgress(nullptr, {});
+    ++pageGeneration;
+    progressPage = originalStatus = statusLabel = totalProgressBar = nullptr;
     const HWND page = FindWindowEx(parent, nullptr, L"#32770", nullptr);
     progressBar = GetDlgItem(page, 1004);
     const HWND original = GetDlgItem(page, 1006);
@@ -824,54 +1168,63 @@ extern "C" __declspec(dllexport) void Progress(HWND parent, int, wchar_t*, Stack
         }
     }
     RECT rect;
-    GetWindowRect(original, &rect);
+    if (!GetWindowRect(original, &rect)) return;
     MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
     // A separate label cannot be blanked by SetDetailsPrint none, which the
     // builder runs again after page callbacks and skips restoring after UAC.
-    ShowWindow(original, SW_HIDE);
     statusLabel = CreateWindowEx(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS,
         rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
         page, reinterpret_cast<HMENU>(0x7F10), nullptr, nullptr);
+    if (!statusLabel) return;
     SendMessage(statusLabel, WM_SETFONT, SendMessage(original, WM_GETFONT, 0, 0), TRUE);
-    GetWindowRect(progressBar, &rect);
+    if (!GetWindowRect(progressBar, &rect)) {
+        DestroyWindow(statusLabel);
+        statusLabel = nullptr;
+        return;
+    }
     MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&rect), 2);
     totalProgressBar = CreateWindowEx(0, PROGRESS_CLASS, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
         rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
         page, reinterpret_cast<HMENU>(0x7F11), nullptr, nullptr);
+    if (!totalProgressBar || !SetWindowSubclass(page, DialogProc, subclassId, 0) || !TrackProgress(page, original)) {
+        // Only release the overlays just created here. The original NSIS
+        // controls have not been hidden or modified yet.
+        if (totalProgressBar) DestroyWindow(totalProgressBar);
+        DestroyWindow(statusLabel);
+        progressBar = totalProgressBar = statusLabel = nullptr;
+        return;
+    }
+    const auto token = pageGeneration;
+    ShowWindow(original, SW_HIDE);
+    if (!CurrentProgress(token)) return;
     SendMessage(totalProgressBar, PBM_SETRANGE32, 0, 100);
+    if (!CurrentProgress(token)) return;
     if (dark && !highContrast) {
         SetWindowTheme(totalProgressBar, L" ", L" ");
+        if (!CurrentProgress(token)) return;
         SendMessage(totalProgressBar, PBM_SETBKCOLOR, 0, RGB(48, 48, 48));
+        if (!CurrentProgress(token)) return;
         SendMessage(totalProgressBar, PBM_SETBARCOLOR, 0, RGB(80, 160, 224));
+        if (!CurrentProgress(token)) return;
     }
-    SetWindowSubclass(progressBar, ControlProc, subclassId, 0);
-    SetWindowSubclass(page, DialogProc, subclassId, 0);
+    BindProgress(progressBar, std::move(text));
     UpdateProgress(false);
 }
 
 extern "C" __declspec(dllexport) void Stage(HWND, int, wchar_t*, StackEntry** stack, void*) {
     ObserveMessageBoxes();
-    progressText = Pop(stack);
-    UpdateProgress(false);
+    SetProgress(Pop(stack));
 }
 
 extern "C" __declspec(dllexport) void Phase(HWND, int, wchar_t*, StackEntry** stack, void*) {
     ObserveMessageBoxes();
-    progressText = Pop(stack);
+    auto text = Pop(stack);
     const int start = _wtoi(Pop(stack).c_str());
     const int end = _wtoi(Pop(stack).c_str());
-    // Retrying a copy must not restart its interval or move progress backwards.
-    if (start >= progressStart && start <= end && end < 100) {
-        progressStart = start;
-        progressEnd = end;
-        if (start > progressPercent) progressPercent = start;
-    }
-    UpdateProgress(false);
+    SetProgress(std::move(text), start, end);
 }
 
 extern "C" __declspec(dllexport) void Complete(HWND, int, wchar_t*, StackEntry** stack, void*) {
     ObserveMessageBoxes();
-    progressText = Pop(stack);
-    progressPercent = 100;
-    UpdateProgress(false);
+    SetProgress(Pop(stack), -1, -1, true);
 }

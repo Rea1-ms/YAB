@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -64,8 +65,9 @@ class WebsocketServer:
                 await self.hub.handle(websocket, msg)
         except WebSocketDisconnect:
             pass
-        except Exception:
-            pass
+        except Exception as error:
+            if self.hub.journal:
+                self.hub.journal.failure(error)
         finally:
             self.hub.disconnect(websocket)
 
@@ -107,14 +109,14 @@ def register_topics(hub: Hub, service: BaasService):
     hub.register_provider('EventConfig', service.provide_event_config)
     hub.register_provider('Panels', service.provide_panels)
 
-    hub.register_rpc('State', 'start', lambda config, _params: service.start(config))
-    hub.register_rpc('State', 'stop', lambda config, _params: service.stop(config))
+    hub.register_rpc('State', 'start', lambda config, params: service.control(config, 'start', params))
+    hub.register_rpc('State', 'stop', lambda config, params: service.control(config, 'stop', params))
     hub.register_rpc('State', 'run_task', lambda config, params: service.run_task(config, params['task']))
 
     register_write('ConfigScan', 'add', lambda _config, params: service.config_add(params['name']))
     register_write('ConfigScan', 'delete', lambda _config, params: service.config_delete(params['name']))
     register_write('ConfigScan', 'rename',
-                     lambda _config, params: service.config_rename(params['config'], params['name']))
+                     lambda _config, params: service.config_rename(params['config'], params['name'], params.get('revision')))
 
     register_write('ConfigArg', 'set', service.config_set)
     register_write('ConfigArg', 'set_fields', service.config_set_fields)
@@ -167,16 +169,58 @@ class SPAStaticFiles(StaticFiles):
 
 def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette:
     hub = Hub()
+    from server.diagnostics import Journal
+    hub.journal = Journal()
     service = BaasService(hub)
+    hub.run_id = lambda config: service.states.get(config, {}).get('run_id')
     service.listener = listener
     register_topics(hub, service)
     ws_server = WebsocketServer(hub)
+
+    async def diagnostics(request):
+        if request.scope.get('query_string'):
+            return JSONResponse([], status_code=400)
+        return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': get_version(),
                              'ocr_ready': service.ocr_ready, 'ocr_error': service.ocr_error})
 
     desktop_token = os.environ.get('YAB_DESKTOP_UPDATE_TOKEN', '')
+
+    async def desktop_shortcuts(request):
+        supplied = request.headers.get('x-yab-desktop-token', '')
+        if not desktop_token or not hmac.compare_digest(supplied.encode(), desktop_token.encode()):
+            return JSONResponse({}, status_code=403)
+        try:
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > 4096:
+                    return JSONResponse({}, status_code=413)
+            params = json.loads(body)
+            if params == {'action': 'list'}:
+                return JSONResponse(await asyncio.to_thread(service.shortcut_profiles))
+            if not isinstance(params, dict) or not isinstance(params.get('dir'), str):
+                return JSONResponse({}, status_code=400)
+            directory, sequence = params['dir'], params.get('sequence')
+            if 'sequence' in params and (type(sequence) is not int or not 0 < sequence < 2**53):
+                return JSONResponse({}, status_code=400)
+            if set(params) == {'action', 'dir', 'sequence'} and params['action'] == 'settle':
+                await asyncio.to_thread(service.settle_shortcut, directory, sequence)
+                return JSONResponse({'settled': sequence})
+            if params.get('action') == 'toggle' and set(params) in (
+                    {'action', 'dir', 'id'}, {'action', 'dir', 'id', 'sequence'},
+                    {'action', 'dir', 'id', 'sequence', 'key'}):
+                key = params.get('key')
+                if 'key' in params and (not isinstance(key, str) or not re.fullmatch(
+                        r'(?:Ctrl\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9]|F[1-9]|F1[0-2])', key)):
+                    return JSONResponse({}, status_code=400)
+                accepted = await asyncio.to_thread(service.toggle_shortcut, directory, params['id'], sequence, key)
+                return JSONResponse({'stopping': True} if accepted is False else {})
+        except (ValueError, RuntimeError, OSError, RecursionError):
+            return JSONResponse({}, status_code=409)
+        return JSONResponse({}, status_code=400)
 
     async def desktop_update(request):
         supplied = request.headers.get('x-yab-desktop-token', '')
@@ -198,7 +242,9 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
     routes = [
         Route('/api/plugins/{command}', plugin_endpoint(service), methods=['POST']),
         WebSocketRoute('/api/ws', ws_server.endpoint),
+        Route('/api/diagnostics', diagnostics),
         Route('/api/health', health),
+        Route('/api/desktop-shortcuts', desktop_shortcuts, methods=['POST']),
         Route('/api/desktop-update', desktop_update, methods=['POST']),
     ]
 
@@ -209,15 +255,36 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         routes.append(Mount('/', SPAStaticFiles(directory=dist, html=True), name='webapp'))
 
     async def lifespan(_app):
-        hub.set_loop(asyncio.get_running_loop())
-        bootstrap_configs(service)
-        service.hub.push_full('ConfigScan')
-        service.init_ocr(derive_ocr_needed())
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        previous = loop.get_exception_handler()
+
+        def failed(_, context):
+            error = context.get('exception')
+            if error:
+                hub.journal.failure(error)
+            else:
+                hub.journal.event(3, 'Async task failed')
+
+        loop.set_exception_handler(failed)
+        hub.journal.event(1, 'YAB 服务启动')
         try:
+            bootstrap_configs(service)
+            service.hub.push_full('ConfigScan')
+            service.init_ocr(derive_ocr_needed())
             yield
+        except Exception as error:
+            hub.journal.failure(error)
+            raise
         finally:
+            loop.set_exception_handler(previous)
+            hub.journal.event(1, 'YAB 服务关闭')
             await service.plugins.stop_all()
 
     token = os.environ.get('BAAS_WEBUI_TOKEN', '') if access_token is None else access_token
-    return Starlette(routes=routes, lifespan=lifespan,
+    async def internal_error(request, error):
+        hub.journal.failure(error)
+        return JSONResponse({'error': '服务内部错误'}, status_code=500)
+
+    return Starlette(routes=routes, lifespan=lifespan, exception_handlers={500: internal_error},
                      middleware=[Middleware(WebAccess, token=token)])

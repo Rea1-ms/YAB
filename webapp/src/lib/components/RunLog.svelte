@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from '../api';
   import { t, tNow } from '../i18n';
   import { toast } from '../toast';
   import type { LogEntry } from '../types';
@@ -9,8 +10,53 @@
   let logHeight = $state(0);
   let followEnabled = $state(true);
   let nearBottom = $state(true);
-  let clearedThrough = $state(-Infinity);
-  const visible = $derived(entries.filter(({ t }) => t > clearedThrough));
+  let cleared = $state.raw(new Set<string | LogEntry>());
+  let query = $state('');
+  let level = $state(0);
+  let system = $state<LogEntry[] | null>(null);
+  let loading = $state(false);
+  let systemClear = $state.raw(new Set<string>());
+  const systemId = (row: LogEntry) => row.id ?? JSON.stringify([row.t, row.l, row.m]);
+  const levels = ['全部等级', '普通信息', '警告', '错误', '严重错误'];
+  const keyword = $derived(query.trim().toLowerCase());
+  const visible = $derived(
+    (system ?? entries)
+      .filter(
+        (row) =>
+          !(system ? systemClear.has(systemId(row)) : cleared.has(row.id ?? row)) &&
+          (!level || level === row.l),
+      )
+      .map((row) => ({
+        ...row,
+        m: row.m.replace(
+          /(?:password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|(?:\b(?:key|auth|config|headers|params)\b|配置)["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8})[\s\S]*/i,
+          '[***]',
+        ),
+      }))
+      .filter(({ m }) => m.toLowerCase().includes(keyword)),
+  );
+  const content = $derived(visible.map(({ t, m }) => `${formatTime(t)}  ${m}`).join('\n'));
+
+  async function showSystem() {
+    loading = true;
+    try {
+      system = await api.diagnostics();
+      nearBottom = true;
+    } catch {
+      system = null;
+      toast('error', tNow()('无法读取系统日志'));
+    } finally {
+      loading = false;
+    }
+  }
+
+  function exportLog() {
+    const anchor = document.createElement('a');
+    anchor.href = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+    anchor.download = system ? 'yab-system.txt' : 'yab-run.txt';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+  }
   const following = $derived(followEnabled && nearBottom);
 
   const timeFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -44,12 +90,12 @@
   });
 
   function clearLog(): void {
-    clearedThrough = visible.at(-1)?.t ?? clearedThrough;
+    if (system) systemClear = new Set(system.map(systemId));
+    else cleared = new Set(entries.map((row) => row.id ?? row));
     nearBottom = true;
   }
 
   async function copyLog(): Promise<void> {
-    const content = visible.map(({ t, m }) => `${formatTime(t)}  ${m}`).join('\n');
     try {
       await navigator.clipboard.writeText(content);
     } catch {
@@ -75,7 +121,9 @@
 
 <section class="card log-card" aria-label={$t('运行日志')}>
   <header class="log-head">
-    <h2>{$t('运行日志')} <span class="dim">{visible.length} {$t('条')}</span></h2>
+    <h2>
+      {$t(system ? '系统日志' : '运行日志')} <span class="dim">{visible.length} {$t('条')}</span>
+    </h2>
     <div class="log-actions">
       <button
         class="mini"
@@ -110,6 +158,35 @@
       </button>
     </div>
   </header>
+  <div class="filters">
+    <input
+      class="log-search"
+      type="search"
+      aria-label={$t('搜索日志')}
+      placeholder={$t('搜索日志')}
+      bind:value={query}
+    />
+    <select class="log-level" aria-label={$t('全部等级')} bind:value={level}>
+      {#each levels as label, i (i)}<option value={i}>{$t(label)}</option>{/each}
+    </select>
+    <button
+      type="button"
+      class="mini system-log"
+      disabled={loading}
+      onclick={() => {
+        if (system) system = null;
+        else void showSystem();
+      }}
+    >
+      {$t(system ? '运行日志' : '系统日志')}
+    </button>
+    {#if system}<button class="mini" type="button" disabled={loading} onclick={showSystem}>
+        {$t('刷新')}
+      </button>{/if}
+    <button class="mini export-log" type="button" disabled={!visible.length} onclick={exportLog}>
+      {$t('导出文本')}
+    </button>
+  </div>
   <div class="log-body" bind:this={logEl} bind:clientHeight={logHeight} onscroll={onScroll}>
     {#if !visible.length}
       <p class="log-empty dim">{$t('暂无日志')}</p>
@@ -124,9 +201,31 @@
 </section>
 
 <style>
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+  }
+  .filters input {
+    min-width: 0;
+    flex: 1 1 100px;
+  }
+  .filters select,
+  .filters input {
+    width: auto;
+    max-width: 100%;
+    font-size: 12px;
+    padding: 4px 6px;
+    color: var(--text);
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
   .log-card {
     flex: 1;
-    min-block-size: 210px;
+    min-block-size: 260px;
     display: flex;
     flex-direction: column;
     overflow: hidden;

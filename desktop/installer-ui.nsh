@@ -123,8 +123,6 @@ Var yabSidebarBitmap
     !if "${YAB_SCOPE_CALLBACK}" != "${__FUNCTION__}"
       !ifdef __UNINSTALL__
         !define YAB_UNINSTALL_SCOPE_PAGE
-        ${NSD_OnClick} $MultiUser.InstallModePage.CurrentUser un.yabScopeChanged
-        ${NSD_OnClick} $MultiUser.InstallModePage.AllUsers un.yabScopeChanged
       !else
         Call yabBindScopeAction
       !endif
@@ -165,6 +163,11 @@ Var yabSidebarBitmap
     ; uninstaller. Select the callback from the actual function instead.
     !ifdef __UNINSTALL__
       Call un.yabApplyTheme
+      !searchreplace YAB_SHOW_SCOPE "${__FUNCTION__}" "MultiUser.InstallModePre_" ""
+      !if "${YAB_SHOW_SCOPE}" != "${__FUNCTION__}"
+        Call un.yabScopeShow
+      !endif
+      !undef YAB_SHOW_SCOPE
     !else
       Call yabApplyTheme
     !endif
@@ -293,20 +296,10 @@ Var yabSidebarBitmap
   !ifdef BUILD_UNINSTALLER
     !insertmacro yabThemeFunctions "un."
     !insertmacro yabCheckboxFunctions "un."
-    !ifdef YAB_UNINSTALL_SCOPE_PAGE
-      Function un.yabScopeChanged
-        Call un.InstModeChange
-        ${NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
-        ${if} $0 == ${BST_CHECKED}
-          StrCpy $installMode "all"
-        ${else}
-          StrCpy $installMode "CurrentUser"
-        ${endif}
-      FunctionEnd
-    !endif
   !else
     Var yabDirectoryDialog
     Var yabDirectoryInput
+    Var yabDirectoryInitial
     Var yabUserDirectory
     Var yabUserDirectoryEdited
     !ifdef MULTIUSER_INSTALLMODEPAGE
@@ -355,16 +348,25 @@ Var yabSidebarBitmap
     Pop $0
   FunctionEnd
 
-  Function yabDirectoryChanged
-    Pop $0
+  ; Back bypasses Leave. Snapshot the actual field here, including empty
+  ; or unfinished edits, even when no EN_CHANGE callback was registered.
+  Function yabDirectoryBack
+    System::Call 'user32::GetParent(p $yabDirectoryInput) p.r0'
+    ${if} $0 P<> $yabDirectoryDialog
+      Return
+    ${endif}
+    ${NSD_GetText} $yabDirectoryInput $0
+    ${if} $0 S== $yabDirectoryInitial
+      Return
+    ${endif}
     !ifdef MULTIUSER_INSTALLMODEPAGE
       ${if} $installMode == "all"
-        ${NSD_GetText} $yabDirectoryInput $yabMachineDirectory
+        StrCpy $yabMachineDirectory $0
         StrCpy $yabMachineDirectoryEdited 1
         Return
       ${endif}
     !endif
-    ${NSD_GetText} $yabDirectoryInput $yabUserDirectory
+    StrCpy $yabUserDirectory $0
     StrCpy $yabUserDirectoryEdited 1
   FunctionEnd
 
@@ -438,9 +440,11 @@ Var yabSidebarBitmap
       StrCpy $1 $INSTDIR
       Pop $INSTDIR
     ${endif}
+    StrCpy $yabDirectoryInitial $1
     ${NSD_CreateDirRequest} 3% 92u 72% 14u "$1"
     Pop $yabDirectoryInput
-    ${NSD_OnChange} $yabDirectoryInput yabDirectoryChanged
+    GetFunctionAddress $0 yabDirectoryBack
+    nsDialogs::OnBack $0
     ${NSD_CreateBrowseButton} 77% 91u 20% 16u "$(^BrowseBtn)"
     Pop $0
     ${NSD_OnClick} $0 yabBrowseDirectory

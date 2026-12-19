@@ -658,10 +658,20 @@ async function checkNavigation() {
     await run(`document.querySelector('${dateTrigger}').scrollIntoView({ block: 'center', inline: 'center' })`);
     await click(dateTrigger);
     await until(`document.querySelector('${datePanel}')?.getBoundingClientRect().width > 0`);
-    assert.equal(await run(`(() => {
+    const calendarFrame = `(() => {
       const rect = document.querySelector('${datePanel}').getBoundingClientRect();
-      return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
-    })()`), true, 'the calendar stays within a narrow viewport');
+      const style = getComputedStyle(document.querySelector('${datePanel}'));
+      return { width: innerWidth, height: innerHeight, rect: rect.toJSON(), area: style.positionArea,
+        fits: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth };
+    })()`;
+    const firstFrame = await run(calendarFrame);
+    const frames = [firstFrame];
+    for (let i = 0; i < 6; i++) {
+      frames.push(await run(`new Promise(resolve => requestAnimationFrame(() => resolve(${calendarFrame})))`));
+    }
+    console.log('CALENDAR_FRAMES', JSON.stringify(frames));
+    assert.equal(firstFrame.fits, true, 'the calendar stays within a narrow viewport');
+    assert.ok(frames.every(frame => frame.fits), 'the calendar remains inside after opening');
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     await click('.nav a[href="#/account/settings"]');
@@ -719,6 +729,213 @@ async function checkNavigation() {
           });
       })()`), true, `browser update form layout at ${width}px`);
     }
+    const upstream = (await fs.readFile(path.join(root, 'pyproject.toml'), 'utf8'))
+      .match(/commit = "([0-9a-f]{40})"/)[1];
+    await until('!!document.querySelector(".upstream a")');
+    assert.deepEqual(await run(`(() => {
+      const a = document.querySelector('.upstream a');
+      return [a.textContent.trim().split(' · ').pop(), a.href, a.getClientRects().length];
+    })()`), [upstream.slice(0, 8), 'https://github.com/pur1fying/blue_archive_auto_script/commit/' + upstream, 1]);
+
+    await open('#/account/settings');
+    await until('!!document.querySelector("#adbIP:enabled")?.value');
+    const peer = new BrowserWindow({ show: false, webPreferences: {backgroundThrottling: false} });
+    const input = value => `(() => {
+      const el = document.querySelector('#adbIP');
+      el.focus();
+      el.value = '${value}';
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+    })()`;
+    try {
+      await peer.loadURL(url + '/#/account/settings');
+      await peer.webContents.executeJavaScript(`new Promise(resolve => {
+        const timer = setInterval(() => {
+          if (document.querySelector('#adbIP:enabled')?.value) {clearInterval(timer); resolve(true);}
+        }, 30);
+      })`);
+      const read = async dir => JSON.parse(await fs.readFile(path.join(scratch, 'config', dir, 'config.json'), 'utf8'));
+      window.webContents.debugger.attach('1.3');
+      peer.webContents.debugger.attach('1.3');
+      const peerWrite = await watchConfigWrites(peer.webContents.debugger);
+      const localWrite = await watchConfigWrites(window.webContents.debugger);
+      const nameBefore = (await read('account')).name;
+      const secondBefore = (await read('second')).name;
+      async function rename(value) {
+        await click('.cfg-toggle');
+        await click('.cfg-btns button:nth-child(2)');
+        await until('document.activeElement?.matches("dialog[open] input")');
+        if (value) await run(`(() => {
+          const field = document.querySelector('dialog[open] input');
+          field.value = ${JSON.stringify(value)};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+      }
+      async function cancelRename(keyboard) {
+        if (keyboard) await key('Escape', 27);
+        else await click('dialog[open] button[type=button]');
+        await until('!document.querySelector("dialog[open]")');
+      }
+      async function changeAddress(address) {
+        await peer.webContents.executeJavaScript(input(address));
+        const reply = await peerWrite('set', params => params.key === 'adbIP' && params.value === address);
+        assert.equal((await read('account')).adbIP, address);
+        assert.equal(reply.result.type, 'ack');
+        return reply;
+      }
+      async function expectAddress(address) {
+        await until(`document.querySelector('#adbIP')?.value === '${address}'
+          && !document.querySelector('aside[role=alert]')`);
+        assert.equal((await read('account')).name, nameBefore);
+      }
+      await rename();
+      await cancelRename(false);
+      await changeAddress('192.0.2.47');
+      await expectAddress('192.0.2.47');
+
+      await rename('discard');
+      await changeAddress('192.0.2.48');
+      await cancelRename(true);
+      await expectAddress('192.0.2.48');
+
+      await rename('discard again');
+      await cancelRename(false);
+      await changeAddress('192.0.2.49');
+      await expectAddress('192.0.2.49');
+
+      await rename('stale');
+      await changeAddress('192.0.2.50');
+      await click('dialog[open] button[type=submit]');
+      await until('!document.querySelector("dialog[open]") && !!document.querySelector("aside[role=alert] .primary")');
+      assert.equal((await read('account')).name, nameBefore);
+      await click('aside[role=alert] button:not(.primary)');
+      await expectAddress('192.0.2.50');
+
+      await rename('updated');
+      await click('dialog[open] button[type=submit]');
+      await localWrite('set', params => params.key === 'name' && params.value === 'updated');
+      await until('!document.querySelector("dialog[open]") && !document.querySelector("aside[role=alert]")');
+      assert.equal((await read('account')).name, 'updated');
+
+      await rename('wrong profile');
+      await run("location.hash = '#/second/settings'");
+      await until('document.querySelector(".cfg-block select").value === "second" && !document.querySelector("dialog[open]")');
+      assert.equal((await read('second')).name, secondBefore);
+      await selectProfile('account');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.50"');
+      await run(input('192.0.2.51'));
+      await rename('cancel with draft');
+      await cancelRename(true);
+      await localWrite('set', params => params.key === 'adbIP' && params.value === '192.0.2.51');
+      assert.equal((await read('account')).adbIP, '192.0.2.51');
+      assert.equal((await read('account')).name, 'updated');
+      console.log('RENAME_LIFECYCLE_OK');
+      await peer.webContents.executeJavaScript(input('192.0.2.31'));
+      await sleep(160);
+      await run(input('192.0.2.32'));
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      await sleep(600);
+      await rename('cancel during conflict');
+      await cancelRename(false);
+      assert.equal((await read('account')).name, 'updated');
+      await click('aside[role=alert] summary');
+      assert.match(await run('document.querySelector("aside[role=alert]").innerText'), /192\.0\.2\.31/);
+      assert.equal(await run('document.querySelector("#adbIP").value'), '192.0.2.32');
+      assert.equal((await read('account')).adbIP, '192.0.2.31');
+      await click('aside[role=alert] .primary');
+      await until('!document.querySelector("aside[role=alert]")');
+      await sleep(300);
+      assert.equal((await read('account')).adbIP, '192.0.2.32');
+
+      const file = path.join(scratch, 'config/account/config.json');
+      const external = await read('account');
+      external.adbIP = '192.0.2.34';
+      await fs.writeFile(file, JSON.stringify(external));
+      await run(input('192.0.2.35'));
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      assert.equal((await read('account')).adbIP, '192.0.2.34');
+      await click('aside[role=alert] button:not(.primary)');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.34"');
+      const other = (await read('second')).adbIP;
+      await run(input('192.0.2.33'));
+      await run("document.querySelector('#adbIP').blur(); location.hash = '#/second/settings'");
+      await until('!!document.querySelector("#adbIP:enabled") && location.hash === "#/second/settings"');
+      await sleep(900);
+      assert.equal(await run('document.querySelector("#adbIP").value'), other);
+      assert.equal((await read('account')).adbIP, '192.0.2.33');
+      assert.equal((await read('second')).adbIP, other);
+
+      async function advancedName(name) {
+        await run("location.hash = '#/account/advanced'");
+        await until('!!document.querySelector(".adv-row")');
+        await run(`(() => {
+          const row = [...document.querySelectorAll('.adv-row')].find(r =>
+            r.querySelector('.k').firstChild.textContent.trim() === 'name');
+          const el = row.querySelector('input');
+          el.focus();
+          el.value = ${JSON.stringify(name)};
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.blur();
+        })()`);
+        const reply = await localWrite('set', p => p.key === 'name' && p.value === name);
+        assert.equal(reply.result.type, 'ack');
+        assert.equal((await read('account')).name, name);
+        return reply;
+      }
+
+      async function syncedAfterRename(name, address, revision) {
+        await run("location.hash = '#/account/settings'");
+        await until('!!document.querySelector("#adbIP:enabled")?.value');
+        const reply = await changeAddress(address);
+        assert.equal(reply.params.revision, revision);
+        assert.equal(reply.result.snapshot.name, name);
+        assert.equal(reply.result.snapshot.adbIP, address);
+        const displayed = `document.querySelector('#adbIP')?.value === '${address}'
+          && document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${name}（account）'
+          && !document.querySelector('aside[role=alert]')`;
+        await until(displayed);
+        assert.equal(await peer.webContents.executeJavaScript(displayed), true);
+        assert.equal((await read('account')).name, name);
+        return reply.result.snapshot._revision;
+      }
+
+      await selectProfile('account');
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.33"');
+      const advanced = await advancedName('accepted');
+      const latest = await syncedAfterRename('accepted', '192.0.2.67', advanced.result.snapshot._revision);
+      await rename('confirmed');
+      await click('dialog[open] button[type=submit]');
+      const dialog = await localWrite('set', p => p.key === 'name' && p.value === 'confirmed');
+      assert.equal(dialog.params.revision, latest);
+      assert.equal(dialog.result.type, 'ack');
+      await until('!document.querySelector("dialog[open]")');
+      const afterDialog = await syncedAfterRename('confirmed', '192.0.2.68', dialog.result.snapshot._revision);
+
+      // An unrelated advanced draft must outlive either source of a name change.
+      await run("location.hash = '#/account/advanced'");
+      await until('!!document.querySelector(".adv-row textarea")');
+      await run(`(() => {
+        const el = document.querySelector('.adv-row textarea');
+        el.value = '["pending"]';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      const withDraft = await advancedName('with draft');
+      assert.equal(withDraft.params.revision, afterDialog);
+      await rename('dialog with draft');
+      await click('dialog[open] button[type=submit]');
+      await localWrite('set', p => p.key === 'name' && p.value === 'dialog with draft');
+      await until('!document.querySelector("dialog[open]")');
+      await changeAddress('192.0.2.69');
+      await until('!!document.querySelector("aside[role=alert]")');
+      assert.equal(await run('document.querySelector(".adv-row textarea").value'), '["pending"]');
+      await click('aside[role=alert] button:not(.primary)');
+      await run("location.hash = '#/account/settings'");
+      await until('document.querySelector("#adbIP")?.value === "192.0.2.69"');
+      console.log('RENAME_SOURCES_OK');
+      const { checkRenameReplies } = require('./rename-replies.cjs');
+      await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite });
+    } finally {
+      peer.destroy();
+    }
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;
@@ -728,6 +945,7 @@ async function checkNavigation() {
   } finally {
     backend?.kill();
     window?.destroy();
+    console.log('NAV_CLOSED');
   }
 }
 
@@ -749,6 +967,8 @@ if (process.versions.electron) {
       child.once('error', error => { clearTimeout(watchdog); reject(error); });
       child.once('exit', code => { clearTimeout(watchdog); resolve({ code, logs }); });
     });
+    console.log('NAV_EXIT', result.code, 'closed', result.logs.includes('NAV_CLOSED'),
+      result.logs.match(/CALENDAR_FRAMES .*/)?.[0]);
     assert.equal(result.code, 0, result.logs);
     assert.match(result.logs, /CONFIG_NAVIGATION_OK/);
   });

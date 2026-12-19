@@ -15,6 +15,7 @@ ${LangFileString} yabDirectoryNotWritable "无法写入安装目录：$INSTDIR$\
 ${LangFileString} yabDataTitle "应用数据"
 ${LangFileString} yabUninstallLocationLabel "卸载位置"
 ${LangFileString} yabUnregisteredUninstall "在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。"
+${LangFileString} yabReselectScope "无法确认卸载范围。请重新选择，应用数据将默认保留。"
 ${LangFileString} yabUnregisteredUpdate "无法确认当前 YAB 的安装位置。请直接打开安装包进行更新。"
 ${LangFileString} yabDataSubtitle "选择卸载后是否保留配置和运行数据。"
 ${LangFileString} yabKeepData "保留应用数据（推荐）"

@@ -1,6 +1,6 @@
 [project]
 name = "yab"
-version = "0.0.4"
+version = "0.0.5"
 description = "用于实现蔚蓝档案自动化"
 authors = [{ name = "pur1fying", email = "2274916027@qq.com" }]
 dependencies = [
@@ -40,4 +40,4 @@ legacy-build = ["pyinstaller"]
 [tool.yab.upstream]
 repository = "https://github.com/pur1fying/blue_archive_auto_script"
 version = "1.4.3"
-commit = "223000d10f3dff73f980cba04ec73fe9755fc75a"
+commit = "93b62813e2aeea0ee5107fee769f47be921ba38f"

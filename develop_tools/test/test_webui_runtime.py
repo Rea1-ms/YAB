@@ -1,5 +1,6 @@
 """Offline regressions for worker ownership, startup, paths, and gestures."""
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,430 @@ class FakeTask:
             self.release.wait(5)
 
 
+class StateSubscriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def race(self, repeat, stop):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        frames = []
+
+        class Socket:
+            async def send_text(self, text):
+                frames.append(json.loads(text)['v'])
+
+        ws = Socket()
+        hub.connect(ws)
+        topic = 'State:account'
+        captured = asyncio.Event()
+        release = threading.Event()
+        with patch('server.service.config_path'), patch('server.plugins.manager.PluginManager'):
+            service = BaasService(hub)
+            service.ocr_ready = True
+            task = FakeTask(service, 'account')
+            service._create_thread = Mock(return_value=task)
+            service.start('account')
+            try:
+                self.assertTrue(await asyncio.to_thread(task.executing.wait, 2))
+                task.device_signal.emit('192.0.2.1:5555')
+                await asyncio.sleep(0)
+                if repeat:
+                    hub.register_provider('State', service.get_state)
+                    await hub.subscribe(ws, topic)
+
+                def paused(config):
+                    snapshot = service.get_state(config)
+                    loop.call_soon_threadsafe(captured.set)
+                    if not release.wait(5):
+                        raise TimeoutError('state provider blocked')
+                    return snapshot
+
+                hub.register_provider('State', paused)
+                subscription = asyncio.create_task(hub.subscribe(ws, topic))
+                await asyncio.wait_for(captured.wait(), 2)
+                if stop:
+                    service.stop('account')
+                    task.release.set()
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                    self.assertFalse(service.workers['account'].is_alive())
+                else:
+                    task.device_signal.emit(None)
+                    task.device_signal.emit('192.0.2.2:5555')
+                # FIFO marker after push callbacks, then after their scheduled sends.
+                drained = asyncio.Event()
+                loop.call_soon(loop.call_soon, drained.set)
+                await asyncio.wait_for(drained.wait(), 2)
+                release.set()
+                await asyncio.wait_for(subscription, 2)
+                actual = service.get_state('account')
+                trace = [(v['running'], v['runtime_device']) for v in frames]
+                self.assertEqual(frames[-1], actual, trace)
+                expected = [(True, '192.0.2.1:5555')] if repeat else []
+                expected.append((True, None))
+                if stop:
+                    expected.extend([(True, None), (False, None)])
+                else:
+                    expected.append((True, '192.0.2.2:5555'))
+                self.assertEqual(trace, expected)
+            finally:
+                release.set()
+                task.release.set()
+                await asyncio.to_thread(service.workers['account'].join, 2)
+                hub.disconnect(ws)
+
+    async def resubscribe(self, *, state, unsubscribe=True, disconnect=False):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        blocked, release, queued = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        frames = []
+        topic = 'State:account' if state else 'ConfigArg:account'
+        first, third = '192.0.2.1:5555', '192.0.2.3:5555'
+        cfg = {'address': first}
+
+        class Socket:
+            async def send_text(self, text):
+                value = json.loads(text)['v']
+                if len(frames) == 1 and not blocked.is_set():
+                    blocked.set()
+                    await release.wait()
+                frames.append(value)
+
+        ws = Socket()
+        hub.connect(ws)
+        with patch('server.service.config_path'), patch('server.plugins.manager.PluginManager'):
+            service = BaasService(hub)
+            service.ocr_ready = True
+            task = FakeTask(service, 'account')
+            service._create_thread = Mock(return_value=task)
+            hub.register_provider('State', service.get_state)
+            hub.register_provider('ConfigArg', lambda _: cfg.copy())
+            try:
+                if state:
+                    service.start('account')
+                    self.assertTrue(await asyncio.to_thread(task.executing.wait, 2))
+                    task.device_signal.emit(first)
+                    flushed = asyncio.Event()
+                    loop.call_soon(flushed.set)
+                    await flushed.wait()
+                await hub.subscribe(ws, topic)
+                for value in (None, third):
+                    if state:
+                        task.device_signal.emit(value)
+                    else:
+                        cfg['address'] = value
+                        hub.push_full(topic)
+                await asyncio.wait_for(blocked.wait(), 2)
+                old_tail = hub._full_sends[ws, topic]
+                if unsubscribe:
+                    await hub.unsubscribe(ws, topic)
+                if disconnect:
+                    hub.disconnect(ws)
+                    self.assertNotIn((ws, topic), hub._full_sends)
+                    done, _ = await asyncio.wait({old_tail}, timeout=1)
+                    self.assertIn(old_tail, done)
+                    self.assertEqual(len(frames), 1)
+                    return
+
+                if state:
+                    service.stop('account')
+                    task.release.set()
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                    self.assertFalse(service.workers['account'].is_alive())
+                    final = service.get_state('account')
+                else:
+                    cfg['address'] = first
+                    hub.push_full(topic)
+                    final = cfg.copy()
+                flushed = asyncio.Event()
+                loop.call_soon(flushed.set)
+                await flushed.wait()
+
+                original = hub._queue_full
+
+                def observe(key, text):
+                    tail = original(key, text)
+                    loop.call_soon(queued.set)
+                    return tail
+
+                hub._queue_full = observe
+                pending = asyncio.create_task(hub.subscribe(ws, topic))
+                await asyncio.wait_for(queued.wait(), 2)
+                release.set()
+                await asyncio.wait_for(asyncio.gather(old_tail, pending), 2)
+                self.assertEqual(frames[-1], final, frames)
+                field = 'runtime_device' if state else 'address'
+                self.assertEqual([v[field] for v in frames[:3]], [first, None, third])
+                for _ in range(2):
+                    await hub.unsubscribe(ws, topic)
+                    await asyncio.wait_for(hub.subscribe(ws, topic), 2)
+                    self.assertEqual(frames[-1], final)
+            finally:
+                release.set()
+                task.release.set()
+                if state:
+                    await asyncio.to_thread(service.workers['account'].join, 2)
+                hub.disconnect(ws)
+
+    async def test_resubscribe_state_after_exit(self):
+        await self.resubscribe(state=True)
+
+    async def test_resubscribe_config_after_change(self):
+        await self.resubscribe(state=False)
+
+    async def test_continuous_state_and_config_subscriptions(self):
+        for state in (True, False):
+            await self.resubscribe(state=state, unsubscribe=False)
+
+    async def test_unsubscribe_invalidates_pending_provider(self):
+        from server.hub import Hub
+
+        hub = Hub()
+        loop = asyncio.get_running_loop()
+        hub.set_loop(loop)
+        topic = 'ConfigArg:account'
+        captured = asyncio.Event()
+        release = threading.Event()
+        frames = []
+
+        class Socket:
+            async def send_text(self, text):
+                frames.append(json.loads(text)['v'])
+
+        def paused(_):
+            loop.call_soon_threadsafe(captured.set)
+            if not release.wait(5):
+                raise TimeoutError('snapshot provider blocked')
+            return 'old'
+
+        ws = Socket()
+        hub.connect(ws)
+        hub.register_provider('ConfigArg', paused)
+        old = asyncio.create_task(hub.subscribe(ws, topic))
+        try:
+            await asyncio.wait_for(captured.wait(), 2)
+            await hub.unsubscribe(ws, topic)
+            hub.register_provider('ConfigArg', lambda _: 'current')
+            await asyncio.wait_for(hub.subscribe(ws, topic), 2)
+        finally:
+            release.set()
+            await asyncio.wait_for(old, 2)
+            hub.disconnect(ws)
+        self.assertEqual(frames, ['current'])
+
+    async def test_disconnect_during_unsubscribed_send(self):
+        await self.resubscribe(state=False, disconnect=True)
+
+    async def test_slow_snapshot_preserves_push_order_without_blocking_other_topics(self):
+        from server.hub import Hub
+
+        hub = Hub()
+        hub.set_loop(asyncio.get_running_loop())
+        topic = 'State:account'
+        hub.register_provider('State', lambda _: 'initial')
+        blocked, release, other = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        sent = []
+
+        class Socket:
+            async def send_text(self, text):
+                frame = json.loads(text)
+                if frame['t'] == topic:
+                    if frame['v'] == 'initial':
+                        blocked.set()
+                        await release.wait()
+                    sent.append(frame['v'])
+                elif frame['o'] == 'add':
+                    other.set()
+
+        ws = Socket()
+        hub.connect(ws)
+        await hub.subscribe(ws, 'Log:account')
+        pending = asyncio.create_task(hub.subscribe(ws, topic))
+        try:
+            await asyncio.wait_for(blocked.wait(), 2)
+            hub.push(topic, 'full', None)
+            hub.push(topic, 'full', 'new')
+            hub.log('account', 1, 'progress')
+            await asyncio.wait_for(other.wait(), 2)
+            self.assertEqual(sent, [])
+        finally:
+            release.set()
+            await asyncio.wait_for(pending, 2)
+        hub.register_provider('State', lambda _: 'new')
+        await hub.subscribe(ws, topic)
+        self.assertEqual(sent, ['initial', None, 'new', 'new'])
+        await hub.unsubscribe(ws, topic)
+        self.assertNotIn(ws, hub.topics[topic])
+        hub.disconnect(ws)
+
+    async def test_first_subscription_stop(self):
+        await self.race(False, True)
+
+    async def test_first_subscription_switch(self):
+        await self.race(False, False)
+
+    async def test_repeat_subscription_stop(self):
+        await self.race(True, True)
+
+    async def test_repeat_subscription_switch(self):
+        await self.race(True, False)
+
+
+class SchedulerExitTests(ScratchTest):
+    """Use the real scheduler and solve loop, with only device/task dependencies stubbed."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.scratch / 'config/account'
+        path.mkdir(parents=True)
+        (path / 'config.json').write_text('{}', encoding='utf-8')
+        self.service = BaasService(FakeHub())
+        self.service.ocr_ready = True
+        self.service.main = Mock()
+
+    def run_schedule(self, action, code, *, wake=False, refresh=False, cleanup=None, phase='current_task', then='退出 Baas', on_error=None,
+                     retries=False, single=False):
+        from core.Baas_thread import Baas_thread, func_dict
+
+        service = self.service
+        previous = service.get_state('account')['run_id']
+        task = object.__new__(Baas_thread)
+        task.flag_run = True
+        task.init_all_data = Mock(return_value=True)
+        task.last_refresh_u2_time = 0 if refresh else time.time()
+        task.logger = Mock()
+        task.daily_config_refresh = Mock()
+        task.config = SimpleNamespace(then=then)
+        task.exit_emulator = Mock(return_value=False)
+        task.deal_with_func_call_timeout = Mock(return_value=True)
+        task.config_set = SimpleNamespace(config=task.config)
+        task.scheduler = Mock()
+        due = dict(pre_task=[], current_task='pass', post_task=[])
+        due[phase] = 'demo' if phase == 'current_task' else ['demo']
+
+        # The scheduler resets the closed flag at startup, so supply it on the first heartbeat.
+        def next_task():
+            if task.scheduler.heartbeat.call_count == 1:
+                task._game_closed = wake
+                return due
+            task.task_finish_to_main_page = False
+            return None
+
+        task.scheduler.heartbeat.side_effect = next_task
+        task.scheduler.is_wait_long.return_value = True
+
+        def create(config, **signals):
+            task.exit_signal = signals['exit_signal']
+            task.button_signal = signals['button_signal']
+            return task
+
+        service.main.get_thread.side_effect = create
+        original = task.thread_starter
+
+        def loop():
+            original()
+            if cleanup:
+                cleanup(task)
+
+        task.thread_starter = loop
+        execute = Mock(side_effect=action)
+        commands = {'pass': lambda _: True, 'demo': execute, 'restart': execute, 'refresh_uiautomator2': execute}
+        service.hub.messages.clear()
+        with patch('core.config.config_set.ConfigSet'), patch.dict(func_dict, commands), \
+                patch('core.Baas_thread.push', side_effect=on_error), patch('core.exception.traceback.print_exc'), \
+                patch('core.Baas_thread.time.sleep'):
+            if single:
+                service.run_task('account', 'demo')
+            else:
+                service.start('account')
+            service.workers['account'].join(3)
+        self.assertFalse(service.workers['account'].is_alive())
+        self.assertEqual(execute.call_count, 3 if retries else 1)
+        execute.assert_called_with(task)
+        state = service.get_state('account')
+        self.assertNotEqual(state['run_id'], previous)
+        frames = [v for topic, op, v in service.hub.messages if topic == 'State:account' and op == 'full']
+        self.assertTrue(all(f['run_id'] == state['run_id'] for f in frames))
+        self.assertTrue(all(f['running'] and f['exit_code'] is None for f in frames[:-1]))
+        self.assertEqual(frames[-1], state)
+        self.assertFalse(state['running'])
+        self.assertIsNotNone(state['ended_at'])
+        self.assertEqual(state['exit_code'], code)
+        return task
+
+    def test_internal_exception_and_new_run(self):
+        first = self.run_schedule(ZeroDivisionError('task fault'), 1)
+        first.logger.error.assert_any_call('Script Error Occurred')
+
+        def success(task):
+            first.exit_signal.emit(7)
+            return True
+
+        self.run_schedule(success, 0)
+
+    def test_false_in_each_phase_and_wake(self):
+        for phase in ('pre_task', 'current_task', 'post_task'):
+            with self.subTest(phase=phase):
+                self.run_schedule(lambda _: False, 1, phase=phase)
+        self.run_schedule(lambda _: False, 1, wake=True)
+
+    def test_wake_failure(self):
+        self.run_schedule(RuntimeError('restart failed'), 1, wake=True)
+
+    def test_refresh_failure_prevents_task(self):
+        self.run_schedule(lambda _: False, 1, refresh=True)
+
+    def test_retries_exhausted(self):
+        from core.exception import FunctionCallTimeout
+
+        for single in (False, True):
+            with self.subTest(single=single):
+                self.run_schedule(FunctionCallTimeout(), 1, retries=True, single=single)
+
+    def test_human_intervention_requested_without_user_stop(self):
+        from core.exception import RequestHumanTakeOver
+
+        self.run_schedule(RequestHumanTakeOver('device error'), 1)
+
+    def test_user_stop_during_task(self):
+        def cancel(task):
+            self.service.stop('account')
+            raise RuntimeError('cancelled')
+
+        self.run_schedule(cancel, 130)
+        self.run_schedule(lambda _: self.service.stop('account') or False, 130)
+
+    def test_failure_survives_cleanup_and_late_stop(self):
+        def cleanup(task):
+            task.exit_baas()
+            self.service.stop('account')
+
+        self.run_schedule(lambda _: False, 1, cleanup=cleanup)
+
+    def test_stop_while_reporting_error(self):
+        self.run_schedule(RuntimeError('task fault'), 1, on_error=lambda *_: self.service.stop('account'))
+
+    def test_emulator_exit_failure(self):
+        for action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+            with self.subTest(action=action):
+                task = self.run_schedule(lambda _: True, 1, then=action)
+                task.exit_emulator.assert_called_once_with()
+
+    def test_invalid_exit_does_not_hide_failure(self):
+        def fail(task):
+            task.exit_signal.emit(None)
+            task.exit_signal.emit(False)
+            return False
+
+        self.run_schedule(fail, 1)
+
+    def test_normal_exit_survives_late_failure(self):
+        self.run_schedule(lambda _: True, 0, cleanup=lambda task: task.exit_signal.emit(9))
+
+
 class WorkerTests(ScratchTest):
     def setUp(self):
         super().setUp()
@@ -85,6 +510,384 @@ class WorkerTests(ScratchTest):
                 worker.join(2)
         self.addCleanup(finish)
         return task
+
+    def test_shortcut_races_panel_single_task_and_timeout_fence(self):
+        from concurrent.futures import ThreadPoolExecutor
+        s = self.service
+        identity = s.shortcut_id('account')
+        original_run = s._run
+        for sequence, owner in enumerate(('shortcut', 'single', 'panel'), 1):
+            with self.subTest(owner=owner):
+                entered = threading.Event()
+                release = threading.Event()
+                task = FakeTask(s, 'account')
+                launches = []
+
+                def create(config):
+                    launches.append(s.get_state(config))
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError('launch gate')
+                    return task
+
+                # Keep the worker alive until all contenders have observed it,
+                # even if stop wins before initialization on a busy machine.
+                finish = threading.Event()
+
+                def run(*args):
+                    finish.wait(5)
+                    original_run(*args)
+
+                s._run = run
+                s._create_thread = create
+
+                def toggle():
+                    s.toggle_shortcut('account', identity, sequence)
+
+                def single():
+                    s.run_task('account', 'mail')
+
+                def panel():
+                    s.start('account')
+
+                def fence():
+                    s.settle_shortcut('account', sequence)
+
+                calls = {'shortcut': toggle, 'panel': panel, 'single': single}
+                first = calls.pop(owner)
+                # The first request is inside _launch. Every other entry must
+                # observe this same run before deciding whether to proceed.
+                waiting = threading.Barrier(4)
+
+                def contend(call):
+                    waiting.wait(5)
+                    try:
+                        call()
+                    except ValueError:
+                        return 'rejected'
+                    return 'accepted'
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    try:
+                        initial = pool.submit(first)
+                        self.assertTrue(entered.wait(3))
+                        others = [pool.submit(contend, fn) for fn in (*calls.values(), fence)]
+                        waiting.wait(5)
+                        release.set()
+                        initial.result(timeout=5)
+                        results = [job.result(timeout=5) for job in others]
+                        self.assertEqual(results[-1], 'accepted')
+                        self.assertEqual(len(launches), 1)
+                        state = s.get_state('account')
+                        self.assertEqual(state['run_id'], launches[0]['run_id'])
+                        self.assertEqual(state['mode'], 'single' if owner == 'single' else 'scheduler')
+                        self.assertTrue(state['running'])
+                        if owner == 'single':
+                            self.assertNotIn('stop', task.commands)
+                        with self.assertRaises(ValueError):
+                            toggle()
+                    finally:
+                        release.set()
+                        finish.set()
+                        task.release.set()
+                        if worker := s.workers.get('account'):
+                            worker.join(3)
+                            self.assertFalse(worker.is_alive())
+                self.assertFalse(s.get_state('account')['running'])
+
+    def test_shortcut_owner_survives_other_stop_entries(self):
+        s = self.service
+        a, b = 'account', 'default_config'
+        aid, bid = s.shortcut_id(a), s.shortcut_id(b)
+        key = 'Ctrl+F9'
+        for entry in ('panel', 'numbered', 'other-key', 'failure', 'unknown', 'same-key'):
+            with self.subTest(entry=entry):
+                first, other = self.task(), FakeTask(s, b)
+                s._create_thread = Mock(side_effect=[first, other])
+                try:
+                    s.toggle_shortcut(a, aid, key=key)
+                    self.assertTrue(first.executing.wait(3))
+                    worker = s.workers[a]
+                    original = s.get_state(a)['run_id']
+                    if entry == 'failure':
+                        with patch.object(first, 'send', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                            s.control(a, 'stop', {})
+                    elif entry in ('other-key', 'same-key'):
+                        s.toggle_shortcut(a, aid, key='Alt+F6' if entry == 'other-key' else key)
+                    else:
+                        if entry == 'unknown':
+                            s._set_state(a, run_id=None)
+                        s.control(a, 'stop', {'run_id': original} if entry == 'numbered' else {})
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(s.get_state(a)['current'], '正在停止')
+                    s.toggle_shortcut(b, bid, key=key)
+                    self.assertEqual(s._create_thread.call_count, 1, (original, s.get_state(b)['run_id']))
+                    if entry == 'other-key':
+                        self.assertIs(s.toggle_shortcut(b, bid, key='Alt+F6'), False)
+                    s._set_state(a, run_id=original)
+                    # An unrelated accelerator remains available while A exits.
+                    s.toggle_shortcut(b, bid, key='Alt+B')
+                    self.assertTrue(other.executing.wait(3))
+                    self.assertTrue(worker.is_alive())
+                    second = s.get_state(b)['run_id']
+                    self.assertNotEqual(second, original)
+                    other.release.set()
+                    s.workers[b].join(3)
+                    self.assertFalse(s.workers[b].is_alive())
+                    first.release.set()
+                    worker.join(3)
+                    self.assertFalse(worker.is_alive())
+                    self.assertEqual(s.get_state(a)['run_id'], original)
+                    self.assertEqual(s.get_state(a)['exit_code'], 130)
+                    fresh = FakeTask(s, b)
+                    try:
+                        s._create_thread = Mock(return_value=fresh)
+                        s.toggle_shortcut(b, bid, key=key)
+                        self.assertTrue(fresh.executing.wait(3))
+                        self.assertNotIn(s.get_state(b)['run_id'], (original, second))
+                    finally:
+                        fresh.release.set()
+                finally:
+                    first.release.set()
+                    other.release.set()
+                    for thread in s.workers.values():
+                        thread.join(3)
+
+    def test_handoff_tracks_original_worker_across_failed_stop_and_replacement(self):
+        s = self.service
+        a, b = 'account', 'default_config'
+        aid, bid = s.shortcut_id(a), s.shortcut_id(b)
+        key = 'Ctrl+F9'
+        task = self.task()
+        finishing, returned = threading.Event(), threading.Event()
+        original_run = s._run
+
+        def hold_return(*args):
+            original_run(*args)
+            finishing.set()
+            returned.wait(5)
+
+        s._run = hold_return
+        self.addCleanup(returned.set)
+        s.toggle_shortcut(a, aid, 1, key)
+        self.assertTrue(task.executing.wait(3))
+        worker = s.workers[a]
+        first = s.get_state(a)['run_id']
+        with patch.object(task, 'send', side_effect=RuntimeError('stop failed')), self.assertRaises(RuntimeError):
+            s.toggle_shortcut(a, aid, 2, key)
+        # Neither a missing status nor a different status is an exit proof.
+        for status in (None, 'replacement'):
+            s._set_state(a, run_id=status)
+            self.assertIs(s.toggle_shortcut(b, bid, key=key), False)
+        s._set_state(a, run_id=first)
+        task.release.set()
+        self.assertTrue(finishing.wait(3))
+        self.assertFalse(s.get_state(a)['running'])
+        self.assertTrue(worker.is_alive())
+        self.assertIs(s.toggle_shortcut(b, bid, key=key), False)
+        self.assertIsNone(s.get_state(b)['run_id'])
+        returned.set()
+        worker.join(3)
+        self.assertFalse(worker.is_alive())
+        s._run = original_run
+        replacement = self.task()
+        s.start(a)
+        self.assertTrue(replacement.executing.wait(3))
+        self.assertNotEqual(s.get_state(a)['run_id'], first)
+        other = FakeTask(s, b)
+        self.addCleanup(other.release.set)
+        s._create_thread = Mock(return_value=other)
+        s.toggle_shortcut(b, bid, key=key)
+        self.assertTrue(other.executing.wait(3))
+        self.assertTrue(s.get_state(a)['running'])
+
+    def test_stop_pending_rejects_new_modes_and_allows_next_run(self):
+        s = self.service
+        task = self.task()
+        identity = s.shortcut_id('account')
+        s.toggle_shortcut('account', identity, 1)
+        self.assertTrue(task.executing.wait(3))
+        current = s.get_state('account')
+        s.toggle_shortcut('account', identity, 2)
+        with self.assertRaises(ValueError):
+            s.toggle_shortcut('account', identity, 3)
+        with self.assertRaises(ValueError):
+            s.run_task('account', 'mail')
+        s.start('account')
+        self.assertEqual(s.get_state('account')['run_id'], current['run_id'])
+        self.assertEqual(task.commands.count('stop'), 1)
+        task.release.set()
+        s.workers['account'].join(3)
+        self.assertEqual(s.get_state('account')['exit_code'], 130)
+        next_task = self.task()
+        s.toggle_shortcut('account', identity, 4)
+        self.assertTrue(next_task.executing.wait(3))
+        self.assertNotEqual(s.get_state('account')['run_id'], current['run_id'])
+
+    def test_run_identity_and_conditional_control(self):
+        s = self.service
+        self.assertIsNone(s.get_state('account')['run_id'])
+        t = self.task()
+        s.start('account')
+        self.assertTrue(t.executing.wait(2))
+        first = s.get_state('account')
+        self.assertEqual(first['mode'], 'scheduler')
+        self.assertIsNone(first['ended_at'])
+        s.start('account')
+        self.assertEqual(first, s.get_state('account'))
+        with self.assertRaises(ValueError):
+            s.control('account', 'stop', {'run_id': 'old'})
+        self.assertEqual(s.control('account', 'stop', {'run_id': first['run_id']}), first['run_id'])
+        t.release.set()
+        s.workers['account'].join(2)
+        last = s.get_state('account')
+        self.assertEqual(last['exit_code'], 130)
+        self.assertGreaterEqual(last['ended_at'], first['started_at'])
+        t = self.task()
+        s.run_task('account', 'test')
+        second = s.get_state('account')
+        self.assertNotEqual(first['run_id'], second['run_id'])
+        self.assertEqual(second['mode'], 'single')
+        self.assertIsNone(second['exit_code'])
+        t.release.set()
+        s.workers['account'].join(2)
+        self.assertEqual(s.get_state('account')['exit_code'], 0)
+
+    def test_exit_signal_and_run_reset(self):
+        ids = set()
+        for code in (7, 0, 2):
+            task = self.task()
+            self.service.start('account')
+            self.assertTrue(task.executing.wait(2))
+            current = self.service.get_state('account')
+            self.assertNotIn(current['run_id'], ids)
+            ids.add(current['run_id'])
+            self.assertIsNone(current['exit_code'])
+            self.service._on_exit('account', code)
+            task.release.set()
+            self.service.workers['account'].join(2)
+            self.assertEqual(self.service.get_state('account')['exit_code'], code)
+            self.assertNotIn('account', self.service.threads)
+        with self.assertRaises(ValueError):
+            self.service.run_task('account', None)
+
+    def test_create_failure_is_terminal(self):
+        self.service._create_thread = Mock(side_effect=RuntimeError)
+        with self.assertRaises(RuntimeError):
+            self.service.start('account')
+        state = self.service.get_state('account')
+        self.assertTrue(state['run_id'])
+        self.assertEqual(state['exit_code'], 1)
+        self.assertFalse(state['running'])
+
+    def test_stop_during_failure_logging(self):
+        service = self.service
+
+        def on_log(config, level, message):
+            if level == 3:
+                service.stop(config)
+
+        service.hub.log = on_log
+        for init in (True, False):
+            with self.subTest(init=init):
+                task = self.task()
+                if init:
+                    task.init_all_data = Mock(return_value=False)
+                else:
+                    task.send = Mock(side_effect=lambda cmd: None if cmd == 'stop' else 1 / 0)
+                service.start('account')
+                service.workers['account'].join(2)
+                self.assertEqual(service.get_state('account')['exit_code'], 1)
+
+    def test_runtime_device_push_reconnect_and_stop(self):
+        task = self.task(block_init=True)
+        self.service.start('account')
+        self.assertTrue(task.initializing.wait(2))
+        initial = self.service.get_state('account')
+        self.assertIsNone(initial['runtime_device'])
+        task.device_signal.emit('192.0.2.1:5555')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        task.release.set()
+        self.service.workers['account'].join(2)
+        pushes = [v['runtime_device'] for t, op, v in self.service.hub.messages
+                  if t == 'State:account' and op == 'full']
+        self.assertIn('192.0.2.1:5555', pushes)
+        self.assertIsNone(pushes[-1])
+        self.assertIsNone(initial['runtime_device'])
+
+        current = self.task()
+        self.service.start('account')
+        self.assertTrue(current.executing.wait(2))
+        current.device_signal.emit('USB123')
+        task.device_signal.emit('stale')
+        self.assertEqual(self.service.get_state('account')['runtime_device'], 'USB123')
+        self.assertIsNone(self.service.get_state('default_config')['runtime_device'])
+        current.device_signal.emit(None)
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        current.device_signal.emit('USB456')
+        self.assertEqual(self.service.get_state('account')['runtime_device'], 'USB456')
+        self.service.stop('account')
+        current.device_signal.emit('late')
+        self.assertEqual(self.service.get_state('account')['current'], '正在停止')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+
+    def test_failed_init_and_script_exception_discard_device(self):
+        for success in (False, True):
+            task = self.task()
+
+            def initialize():
+                task.device_signal.emit('USB123')
+                return success
+
+            task.init_all_data = initialize
+            task.send = Mock(side_effect=RuntimeError('failure'))
+            self.service.start('account')
+            self.service.workers['account'].join(2)
+            task.device_signal.emit('stale')
+            self.assertIsNone(self.service.get_state('account')['runtime_device'])
+            self.assertFalse(self.service.get_state('account')['running'])
+            self.assertEqual(self.service.get_state('account')['exit_code'], 1)
+            if not success:
+                self.assertFalse(any(v['runtime_device'] for _, _, v in self.service.hub.messages))
+
+    def test_concurrent_workers_publish_independent_device_snapshots(self):
+        tasks = {name: FakeTask(self.service, name) for name in ('account', 'default_config')}
+        self.service._create_thread = tasks.__getitem__
+        for name, task in tasks.items():
+            self.service.run_task(name, 'mail')
+            self.addCleanup(self.service.workers[name].join, 2)
+            self.addCleanup(task.release.set)
+            self.assertTrue(task.executing.wait(2))
+            task.device_signal.emit('USB-' + name)
+        self.assertNotEqual(self.service.get_state('account')['run_id'],
+                            self.service.get_state('default_config')['run_id'])
+        self.service.stop('account')
+        self.service._on_update('account', ['late'])
+        self.assertEqual(self.service.get_state('account')['current'], '正在停止')
+        self.assertIsNone(self.service.get_state('account')['runtime_device'])
+        self.assertEqual(self.service.get_state('default_config')['runtime_device'], 'USB-default_config')
+
+    def test_old_worker_signals_cannot_change_new_run(self):
+        self.service.main = Mock()
+        self.service.main.get_thread.side_effect = lambda *args, **kw: FakeTask(self.service, 'account')
+        with patch('core.config.config_set.ConfigSet'):
+            self.service.start('account')
+            old = self.service.threads['account']
+            old.release.set()
+            self.service.workers['account'].join(2)
+            signals = self.service.main.get_thread.call_args.kwargs
+            self.service.start('account')
+            current = self.service.threads['account']
+            self.addCleanup(self.service.workers['account'].join, 2)
+            self.addCleanup(current.release.set)
+            self.assertTrue(current.executing.wait(2))
+            current.device_signal.emit('USB123')
+            before = dict(self.service.get_state('account'))
+            signals['update_signal'].emit(['stale'])
+            signals['button_signal'].emit('启动')
+            signals['exit_signal'].emit(0)
+            old.device_signal.emit(None)
+            self.assertEqual(self.service.get_state('account'), before)
 
     def test_single_task_cannot_replace_active_scheduler(self):
         task = self.task()
@@ -115,9 +918,12 @@ class WorkerTests(ScratchTest):
         task = self.task(block_init=True)
         self.service.start('account')
         self.assertTrue(task.initializing.wait(2))
+        task.device_signal.emit('USB123')
         self.service.stop('account')
+        task.device_signal.emit('late')
         task.release.set()
         self.service.workers['account'].join(2)
+        self.assertFalse(any(v['runtime_device'] for _, _, v in self.service.hub.messages))
         self.assertNotIn('start', task.commands)
         self.assertNotIn('solve', task.commands)
         self.assertFalse(self.service.get_state('account')['running'])
@@ -309,6 +1115,96 @@ class ConfigNameTests(ScratchTest):
         self.hub.push_full = Mock()
         self.service = BaasService(self.hub)
 
+    def test_revision_race_and_external_edit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        s = self.service
+        s.config_add('a')
+        s.config_add('b')
+        initial = s.provide_config_arg('a')
+        def write(name, revision=initial['_revision']):
+            return s.config_set('a', {'key': 'name', 'value': name, 'revision': revision})
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(write, ['one', 'two']))
+        self.assertCountEqual([r['type'] for r in results], ['ack', 'conflict'])
+        self.assertEqual(results[0]['snapshot'], results[1]['snapshot'])
+        latest = s.provide_config_arg('a')
+        self.assertEqual(write('bad', s.provide_config_arg('b')['_revision'])['type'], 'conflict')
+        path = config_path('a') / 'config.json'
+        ts = path.stat().st_mtime_ns
+        path.write_bytes(path.read_bytes().replace(latest['name'].encode(), b'xyz'))
+        os.utime(path, ns=(ts, ts))
+        result = write('bad', latest['_revision'])
+        self.assertEqual(result['type'], 'conflict')
+        self.assertEqual(result['snapshot']['name'], 'xyz')
+        self.assertEqual(s.config_set_fields('a', {'values': {'adbPort': '1'}})['type'], 'conflict')
+        self.assertEqual(s.set_sweep('a', {'key': 'mainlinePriority', 'value': ''})['type'], 'conflict')
+
+    def test_external_write_inside_final_replace(self):
+        self._race_replace(False)
+
+    def test_external_swap_inside_final_replace(self):
+        self._race_replace(True)
+
+    def _race_replace(self, swap):
+        self.service.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = self.service.provide_config_arg('a')['_revision']
+        external = json.loads(path.read_text(encoding='utf-8'))
+        external['name'] = 'external'
+        from core.config.config_io import _exchange
+        injected = False
+
+        def race(source, dest, previous):
+            nonlocal injected
+            if not injected and dest == path:
+                injected = True
+                other = path.with_suffix('.external') if swap else path
+                other.write_text(json.dumps(external), encoding='utf-8')
+                if swap:
+                    other.replace(path)
+            return _exchange(source, dest, previous)
+
+        with patch('core.config.config_io._exchange', race):
+            result = self.service.config_rename('a', 'mine', rev)
+        self.assertTrue(injected)
+        self.assertEqual((result['type'], result['snapshot']['name']), ('conflict', 'external'))
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), external)
+
+    def test_external_edit_during_recovery_is_retained(self):
+        from core.config.config_io import ConfigFileError, _exchange
+        self.service.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = self.service.provide_config_arg('a')['_revision']
+        external = json.loads(path.read_text(encoding='utf-8'))
+        names = iter(('first', 'second'))
+
+        def race(source, dest, previous):
+            external['name'] = next(names)
+            path.write_text(json.dumps(external), encoding='utf-8')
+            return _exchange(source, dest, previous)
+
+        with patch('core.config.config_io._exchange', race), self.assertRaises(ConfigFileError) as failure:
+            self.service.config_rename('a', 'mine', rev)
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['name'], 'first')
+        retained = [f for f in path.parent.glob('.config.json.*') if str(f) in str(failure.exception)]
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(json.loads(retained[0].read_text(encoding='utf-8'))['name'], 'second')
+
+    def test_edit_during_flush_and_failed_replace(self):
+        s = self.service
+        s.config_add('a')
+        path = config_path('a') / 'config.json'
+        rev = s.provide_config_arg('a')['_revision']
+        raw = path.read_bytes()
+        with patch('core.config.config_io.os.fsync', side_effect=lambda _: path.write_bytes(raw+b' ')):
+            result = s.config_rename('a', 'bad', rev)
+        self.assertEqual(result['type'], 'conflict')
+        self.assertEqual(path.read_bytes(), raw+b' ')
+        rev = result['snapshot']['_revision']
+        with patch('core.config.config_io._exchange', side_effect=OSError), self.assertRaises(ValueError):
+            s.config_rename('a', 'bad', rev)
+        self.assertEqual(s.provide_config_arg('a')['_revision'], rev)
+
     def test_new_config_uses_requested_display_name(self):
         self.service.config_add('设备一')
         self.assertEqual(scan_configs(), [{'dir': '设备一', 'name': '设备一'}])
@@ -318,10 +1214,11 @@ class ConfigNameTests(ScratchTest):
         self.service.config_add('account')
         before = self.service.provide_config_arg('account')
         self.hub.push_full.reset_mock()
-        self.service.config_rename('account', '  主账号  ')
+        self.service.config_rename('account', '  主账号  ', before['_revision'])
         self.assertEqual(scan_configs(), [{'dir': 'account', 'name': '主账号'}])
-        self.assertEqual(self.service.provide_config_arg('account'),
-                         {**before, 'name': '主账号'})
+        after = self.service.provide_config_arg('account')
+        self.assertNotEqual(after.pop('_revision'), before.pop('_revision'))
+        self.assertEqual(after, {**before, 'name': '主账号'})
         self.assertEqual([call.args[0] for call in self.hub.push_full.call_args_list],
                          ['ConfigScan', 'ConfigArg:account'])
         self.assertTrue((self.scratch / 'config/account/config.json').is_file())
@@ -330,7 +1227,8 @@ class ConfigNameTests(ScratchTest):
     def test_name_edit_in_advanced_config_also_refreshes_list(self):
         self.service.config_add('account')
         self.hub.push_full.reset_mock()
-        self.service.config_set('account', {'key': 'name', 'value': '  备用账号  '})
+        self.service.config_set('account', {'key': 'name', 'value': '  备用账号  ',
+                                            'revision': self.service.provide_config_arg('account')['_revision']})
         self.assertEqual(scan_configs(), [{'dir': 'account', 'name': '备用账号'}])
         self.assertEqual(self.service.provide_config_arg('account')['name'], '备用账号')
         self.assertEqual([call.args[0] for call in self.hub.push_full.call_args_list],
@@ -539,7 +1437,13 @@ class DistributionTests(ScratchTest):
             with self.subTest(platform=platform):
                 directory = self.scratch / platform
                 directory.mkdir()
-                (directory / executable).write_bytes(b'packaged executable')
+                from develop_tools.test.ocr_fixture import populate, miniature_catalog
+                from core.ocr.baas_ocr_client.bundle_files import write_manifest
+                populate(directory, executable)
+                trusted = patch('core.ocr.baas_ocr_client.bundle_files.trusted_models', miniature_catalog)
+                trusted.start()
+                self.addCleanup(trusted.stop)
+                write_manifest(directory, executable)
                 with patch.object(server_installer, 'SERVER_BIN_DIR', str(directory)), \
                         patch.object(server_installer, 'is_distribution', return_value=True), \
                         patch.object(server_installer.sys, 'platform', platform), \

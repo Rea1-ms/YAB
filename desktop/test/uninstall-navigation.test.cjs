@@ -6,7 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { prepareInstallerProgress } = require('../installer-progress.cjs');
-const newTestDirectory = require('./output.cjs').testDirectories(['navigation.txt']);
+const { instrument, evidence, verifyFault } = require('./scope-evidence.cjs');
+const newTestDirectory = require('./output.cjs').testDirectories(['navigation-*.txt', 'navigation-*.json']);
 
 test('uninstall confirms the data choice after scope selection and preserves it across Back', {
   skip: process.platform !== 'win32',
@@ -15,6 +16,15 @@ test('uninstall confirms the data choice after scope selection and preserves it 
   const [compiler] = await Array.fromAsync(fs.glob('nsis-*/*/makensis.exe', { cwd: cache }));
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('uninstall-navigation-');
+  const observed = path.join(scratch, 'observed.nsh');
+  const desktop = path.resolve(__dirname, '..');
+  await fs.writeFile(observed, instrument(await fs.readFile(path.join(desktop, 'installer.nsh'), 'utf8'), desktop));
+  async function readCase(id) {
+    const file = path.join(scratch, 'navigation' + id);
+    const events = (await fs.readFile(file + '.txt', 'utf16le')).trim().split(/\r?\n/);
+    await fs.writeFile(file + '.json', JSON.stringify({ id, ...evidence(events) }, null, 2), { flag: 'wx' });
+    return events;
+  }
   const includes = prepareInstallerProgress(scratch);
   const assisted = await fs.readFile(path.join(includes, 'assistedInstaller.nsh'), 'utf8');
   assert.match(assisted, /ReadRegStr \$perUserInstallationFolder HKCU[^]*?!insertmacro yabRequireUninstallRegistration[^]*?\$\{GetOptions\} \$R0 "\/allusers"/);
@@ -26,6 +36,7 @@ test('uninstall confirms the data choice after scope selection and preserves it 
   const languages = ['English', 'SimpChinese', 'TradChinese'];
   await fs.writeFile(source, String.raw`
 Unicode true
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 !include MUI2.nsh
 !include LogicLib.nsh
 !define BUILD_UNINSTALLER
@@ -51,6 +62,15 @@ Var hasPerUserInstallation
 Var perMachineInstallationFolder
 Var perUserInstallationFolder
 Var report
+Var previewCase
+Var fault
+Var phase
+!macro yabReadThemePreference OUTPUT
+  StrCpy @{OUTPUT} 1
+!macroend
+!macro yabReadHighContrast OUTPUT
+  StrCpy @{OUTPUT} 0
+!macroend
 !macro UAC_AsUser_GetGlobalVar OUTPUT
   StrCpy @{OUTPUT} $seen
 !macroend
@@ -65,15 +85,20 @@ Var report
   Quit
 !macroend
 !macro setInstallModePerUser
-  StrCpy $installMode "current"
+  StrCpy $installMode "CurrentUser"
   StrCpy $INSTDIR $perUserInstallationFolder
 !macroend
 !macro setInstallModePerAllUsers
   StrCpy $installMode "all"
   StrCpy $INSTDIR $perMachineInstallationFolder
 !macroend
+!macro yabReadScopeTarget HIVE DISPLAYED
+  StrCpy $0 @{DISPLAYED}
+!macroend
 !macro yabRemoveDataDirectory DIRECTORY
   FileWriteUTF16LE $report "remove=@{DIRECTORY}$\r$\n"
+!macroend
+!macro yabRemoveDataMarkers
 !macroend
 !macro yabRemoveEmptyInstallDirectory
   ClearErrors
@@ -82,7 +107,7 @@ Var report
   FileWriteUTF16LE $report "$(yabUnregisteredUninstall)$\r$\n"
   FileClose $report
 !macroend
-!include "${path.resolve(__dirname, '../installer.nsh')}"
+!include "${observed}"
 !include "${mode}"
 Name "YAB isolated uninstall navigation"
 OutFile "${generator}"
@@ -104,6 +129,7 @@ ${languages.flatMap(lang => messages.map(name => `LangString ${name} @{LANG_${la
   Call un.inspectData
 !macroend
 !insertmacro customHeader
+!include "${path.join(__dirname, 'uninstall-scope.nsh')}"
 Function un.onInit
   ReadEnvStr $scenario "YAB_PREVIEW_SCOPE"
   ReadEnvStr $forced "YAB_PREVIEW_FORCED_SCOPE"
@@ -114,7 +140,7 @@ Function un.onInit
   StrCpy $dataVisits 0
   StrCpy $hasPerUserInstallation 1
   StrCpy $hasPerMachineInstallation 1
-  StrCpy $installMode current
+  StrCpy $installMode CurrentUser
   StrCpy $perUserInstallationFolder "$INSTDIR\personal"
   StrCpy $perMachineInstallationFolder "$INSTDIR\machine"
   @{if} $scenario == "machine"
@@ -128,26 +154,52 @@ Function un.onInit
     StrCpy $perUserInstallationFolder ""
     StrCpy $perMachineInstallationFolder ""
   @{endif}
-  FileOpen $report "$EXEDIR\navigation.txt" w
+  ReadEnvStr $previewCase "YAB_PREVIEW_CASE"
+  ReadEnvStr $fault "YAB_PREVIEW_FAULT"
+  ReadEnvStr $originalMode "YAB_PREVIEW_INITIAL"
+  ReadEnvStr $oldChoice "YAB_PREVIEW_OLD"
+  @{if} $fault != ""
+    StrCpy $installMode $originalMode
+  @{endif}
+  FileOpen $report "$EXEDIR\navigation$previewCase.txt" w
   !insertmacro yabRequireUninstallRegistration
   !insertmacro customUnInit
 FunctionEnd
 Function un.inspectWelcome
+  @{if} $phase == "stop"
+    FileWriteUTF16LE $report "stopped$\r$\n"
+    FileClose $report
+    Quit
+  @{endif}
   FileWriteUTF16LE $report "welcome$\r$\n"
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function un.inspectScope
+  @{NSD_CreateTimer} un.driveScope 50
+FunctionEnd
+Function un.driveScope
+  @{NSD_KillTimer} un.driveScope
+  @{if} $fault != ""
+    Call un.challengeScope
+    Return
+  @{endif}
   @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
   FileWriteUTF16LE $report "scope-all=$0$\r$\n"
   IntOp $scopeVisits $scopeVisits + 1
   @{if} $scopeVisits = 1
     SendMessage $MultiUser.InstallModePage.AllUsers @{BM_CLICK} 0 0
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    @{NSD_GetState} $MultiUser.InstallModePage.AllUsers $0
+    FileWriteUTF16LE $report "click-all=$0,$installMode$\r$\n"
+    !insertmacro previewNavigate 3
     Return
   @{endif}
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Function un.inspectData
+  @{NSD_CreateTimer} un.driveData 50
+FunctionEnd
+Function un.driveData
+  @{NSD_KillTimer} un.driveData
   @{NSD_GetText} $yabUninstallLocation $0
   StrCmp $0 $INSTDIR +3
     SetErrorLevel 8
@@ -159,19 +211,57 @@ Function un.inspectData
     Quit
   @{NSD_GetState} $yabKeepAppDataCheckbox $0
   FileWriteUTF16LE $report "data=$installMode,$0,$1$\r$\n"
+  System::Call 'user32::IsWindowEnabled(p $yabKeepAppDataCheckbox) i.r0'
+  SendMessage $yabDataDialog 0x8549 $yabKeepAppDataCheckbox 0 $1
+  System::Call 'user32::GetParent(p $yabKeepAppDataCheckbox) p.r2'
+  FileWriteUTF16LE $report "enabled=$0,keep=$yabKeepAppData$\r$\n"
+  @{if} $0 == 0
+  @{orIf} $1 P<> $yabDataDialog
+  @{orIf} $2 P<> $yabDataDialog
+    ; BM_CLICK can toggle even a disabled box. Do not model that as a user
+    ; action. Let the real page finish and fail the case on the full trace.
+    FileWriteUTF16LE $report "unavailable=$yabKeepAppDataCheckbox,$1,$2,$yabDataDialog$\r$\n"
+    !insertmacro previewNavigate 1
+    Return
+  @{endif}
   IntOp $dataVisits $dataVisits + 1
+  @{if} $fault != ""
+    Call un.challengeData
+    Return
+  @{endif}
   @{if} $dataVisits = 1
-    ; The real click must run after the dialog starts processing notifications.
-    System::Call 'user32::PostMessageW(p $yabKeepAppDataCheckbox, i @{BM_CLICK}, p 0, p 0)'
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 3, p 0)'
+    ; BM_CLICK delivers the real notification synchronously. Check the
+    ; resulting binding as well as the visible state before Back.
+    SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
+    @{NSD_GetState} $yabKeepAppDataCheckbox $0
+    FileWriteUTF16LE $report "click-keep=$0,$yabKeepAppData$\r$\n"
+    FileWriteUTF16LE $report "bound=$yabDeleteScope,$yabDeleteDir$\r$\n"
+    !insertmacro previewNavigate 3
   @{else}
-    System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+    ReadEnvStr $0 "YAB_PREVIEW_RECHECK"
+    @{if} $0 == "click"
+      SendMessage $yabKeepAppDataCheckbox @{BM_CLICK} 0 0
+    @{elseIf} $0 == "missed"
+      ; Change the real control without a click notification.
+      @{NSD_SetState} $yabKeepAppDataCheckbox @{BST_CHECKED}
+    @{elseIf} $0 == "invalid"
+      ; The notification was genuine, but this is no longer its control.
+      System::Call 'user32::SetParent(p $yabKeepAppDataCheckbox, p $HWNDPARENT) p.r1'
+      SendMessage $yabDataDialog 0x8549 $yabKeepAppDataCheckbox 0 $2
+      @{if} $1 P= $yabDataDialog
+      @{andIf} $2 == 0
+        FileWriteUTF16LE $report "ownership-lost$\r$\n"
+      @{endif}
+    @{endif}
+    @{NSD_GetState} $yabKeepAppDataCheckbox $0
+    FileWriteUTF16LE $report "final=$0,$yabKeepAppData$\r$\n"
+    !insertmacro previewNavigate 1
   @{endif}
 FunctionEnd
 Function un.inspectFinish
   FileWriteUTF16LE $report "finish$\r$\n"
   FileClose $report
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i @{WM_COMMAND}, p 1, p 0)'
+  !insertmacro previewNavigate 1
 FunctionEnd
 Section
   WriteUninstaller "${uninstaller}"
@@ -180,6 +270,7 @@ Section Uninstall
   GetDlgItem $0 $HWNDPARENT 3
   System::Call 'user32::IsWindowEnabled(p r0)i.r1'
   FileWriteUTF16LE $report "progress-back=$1$\r$\n"
+  FileWriteUTF16LE $report "confirmed=$yabDeleteConfirmed,keep=$yabKeepAppData$\r$\n"
   !insertmacro customUnInstall
 SectionEnd
 `.replaceAll('@{', '${'));
@@ -188,38 +279,94 @@ SectionEnd
   execute(path.join(cache, compiler), ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
   execute(generator, ['/S']);
   for (const [scope, forced] of [['none', ''], ['user', 'machine'], ['machine', 'user']]) {
-    const env = { ...process.env, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
+    const id = '-reject-' + scope;
+    const env = { ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: forced, YAB_PREVIEW_LANGUAGE: '2052' };
     assert.throws(() => execute(uninstaller, [`_?=${scratch}`], env), error => error.status === 2);
-    assert.equal((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim(),
-      '在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。');
+    assert.deepEqual(await readCase(id), ['在请求的范围内找不到 YAB 的安装记录，无法确定要卸载的目录。']);
   }
   assert.throws(() => execute(uninstaller, [`_?=${scratch}`], {
-    ...process.env, YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
+    ...process.env, YAB_PREVIEW_CASE: '-elevate', YAB_PREVIEW_SCOPE: 'machine', YAB_PREVIEW_FORCED_SCOPE: '',
     YAB_PREVIEW_INNER: '0', YAB_PREVIEW_ADMIN: '0', YAB_PREVIEW_LANGUAGE: '2052',
   }), error => error.status === 5);
-  assert.deepEqual((await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/),
+  assert.deepEqual(await readCase('-elevate'),
     ['welcome', 'elevation-requested']);
+  const failures = [];
   for (const [scope, inner, seen, language, scopePage, welcome] of [
     ['user', '0', '0', '2052', false, true],
+    ['user', '0', '0', '1033', false, true],
     ['machine', '1', '0', '1028', false, true],
     ['both', '0', '0', '1033', true, true],
     ['both', '1', '1', '2052', false, false],
-  ]) {
-    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
+  ]) for (const recheck of ['', 'click', 'missed', 'invalid']) {
+    const id = '-' + [scope, language, recheck || 'remove'].join('-');
+    execute(uninstaller, [`_?=${scratch}`], { ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_RECHECK: recheck,
+      YAB_PREVIEW_SCOPE: scope, YAB_PREVIEW_FORCED_SCOPE: '', YAB_PREVIEW_INNER: inner,
       YAB_PREVIEW_SEEN: seen, YAB_PREVIEW_LANGUAGE: language, YAB_PREVIEW_ADMIN: scope === 'user' ? '0' : '1' });
-    const events = (await fs.readFile(path.join(scratch, 'navigation.txt'), 'utf16le')).trim().split(/\r?\n/);
+    const events = await readCase(id);
+    try {
+      const audit = evidence(events);
+      assert.equal(audit.callbacks, Number(scopePage));
+      assert.equal(audit.completions, Number(scopePage));
+      assert.equal(audit.tickets.length, Number(scopePage));
+      if (scopePage) assert.match(audit.tickets[0], /^-?[1-9]\d*$/);
+      assert.deepEqual(audit.routes, scopePage ? ['back', 'next', 'next'] : []);
+      assert.deepEqual(audit.observer, scopePage ? Array(3).fill('1,,1') : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-bind=')), scopePage ? Array(3).fill('audit-bind=1') : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-ack=')), scopePage ? ['audit-ack=1'] : []);
+      assert.deepEqual(events.filter(e => e.startsWith('audit-data=')),
+        Array(recheck === 'click' ? 2 : 1).fill(['audit-data=enter', 'audit-data=complete']).flat());
+      assert.ok(!events.some(e => e.startsWith('audit-reject=')));
+      verifyNavigation(events.filter(e => !e.startsWith('audit-')), scope, inner, language, scopePage, welcome, recheck);
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      failures.push(id + '\n' + error.message);
+    }
+  }
+  // A failed delivery must not carry an old choice across an elevation,
+  // a direct Next, or Back followed by reconstruction of the controls.
+  for (const initial of ['CurrentUser', 'all']) {
+    for (const fault of ['next', 'back', 'return', 'recover', 'disabled', 'ambiguous', 'invalid', 'directory', 'cut', 'back-recover']) {
+      for (const prior of ['0', '1']) {
+        const id = '-' + [initial, fault, prior].join('-');
+        try {
+          execute(uninstaller, [`_?=${scratch}`], {
+            ...process.env, YAB_PREVIEW_CASE: id, YAB_PREVIEW_SCOPE: 'both', YAB_PREVIEW_FORCED_SCOPE: '',
+            YAB_PREVIEW_INNER: '0', YAB_PREVIEW_LANGUAGE: '1033', YAB_PREVIEW_ADMIN: '1',
+            YAB_PREVIEW_FAULT: fault, YAB_PREVIEW_INITIAL: initial, YAB_PREVIEW_OLD: prior,
+          });
+          const events = await readCase(id);
+          verifyFault(events, initial, fault, prior, scratch);
+        } catch (error) {
+          failures.push(id + '\n' + error.message);
+        }
+      }
+    }
+  }
+  assert.equal(failures.length, 0, failures.join('\n'));
+
+  function verifyNavigation(events, scope, inner, language, scopePage, welcome, recheck) {
     const contents = events.filter(line => line.startsWith('data='));
-    assert.equal(contents.length, 2);
-    const selected = scope === 'user' ? 'current' : 'all';
+    assert.equal(contents.length, 2, events.join('\n'));
+    const selected = scope === 'user' ? 'CurrentUser' : 'all';
+    const trace = [scope, language, ...events].join('\n');
+    if (scopePage) assert.ok(events.includes('click-all=1,all'), trace);
+    assert.ok(events.includes('click-keep=0,0'), trace);
     assert.match(contents[0], new RegExp('^data=' + selected + ',1,.+'));
-    assert.match(contents[1], new RegExp('^data=' + selected + ',0,.+'));
+    assert.match(contents[1], new RegExp('^data=' + selected + ',0,.+'), trace);
     assert.deepEqual(events, [
-      ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'welcome', 'scope-all=1'] : []), contents[0],
-      scopePage ? 'scope-all=1' : 'welcome', contents[1], 'progress-back=0',
+      ...(welcome ? ['welcome'] : []), ...(scopePage ? ['scope-all=0', 'click-all=1,all', 'welcome', 'scope-all=1'] : []),
+      contents[0], 'enabled=1,keep=1', 'click-keep=0,0',
+      'bound=' + selected + ',' + path.join(scratch, scope === 'user' ? 'personal' : 'machine'),
+      scopePage ? 'scope-all=1' : 'welcome', contents[1], 'enabled=1,keep=0',
+      ...(recheck === 'invalid' ? ['ownership-lost'] : []),
+      recheck === 'click' ? 'final=1,1' : recheck === 'missed' ? 'final=1,0' : 'final=0,0', 'progress-back=0',
+      recheck ? 'confirmed=,keep=1' : 'confirmed=page,keep=0',
+      ...(recheck ? [] : [
       ...(inner === '1' ? ['launching-user=un.yabRemoveAccountData,sync=1'] : []),
       ...['config', 'data'].map(name => 'remove=' + path.join(scratch, scope === 'user' ? 'personal' : 'machine', name)),
       'remove=' + path.join(process.env.LOCALAPPDATA, 'YAB', scope === 'user' ? 'current-user' : 'all-users'),
-      'remove=' + path.join(process.env.APPDATA, 'yab-desktop'), 'finish',
+      'remove=' + path.join(process.env.APPDATA, 'yab-desktop'),
+      ]), 'finish',
     ]);
   }
 });

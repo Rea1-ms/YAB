@@ -39,6 +39,7 @@ export interface ConfigEntry {
 export type LogLevel = 1 | 2 | 3 | 4;
 
 export interface LogEntry {
+  id?: string;
   l: LogLevel;
   m: string;
   t: number; // epoch 秒
@@ -46,6 +47,12 @@ export interface LogEntry {
 
 /** State topic：运行状态 */
 export interface RuntimeState {
+  mode?: 'scheduler' | 'single' | null;
+  run_id?: string | null;
+  started_at?: number | null;
+  ended_at?: number | null;
+  exit_code?: number | null;
+  runtime_device?: string | null;
   running: boolean;
   button: string;
   current: string;

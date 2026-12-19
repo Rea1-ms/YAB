@@ -1,4 +1,7 @@
+import sys
 import traceback
+
+from core.redact import redact
 from core.paths import data_path
 
 
@@ -63,12 +66,14 @@ class OcrInternalError(Exception):
 
 class LogTraceback:
     def __init__(self, title=None, message=None, context=None):
-        traceback.print_exc()
+        message = redact(message)
         assert context is not None
         self.message = message
         self.context = context
         context.send('stop')
         self.context.logger.error(title)
+        for frame in traceback.extract_tb(sys.exc_info()[2], limit=-12):
+            self.context.logger.error(redact(f'{frame.name}:{frame.lineno}'))
         lines = message.split('\n')
         _lines = []
         for line in lines:

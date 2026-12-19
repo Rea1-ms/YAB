@@ -53,6 +53,20 @@ class VersionInfoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bundled['upstream']['version'], '1.4.3')
         self.assertEqual(bundled['upstream']['commit'], '223000d10f3dff73f980cba04ec73fe9755fc75a')
 
+    def test_actual_project_metadata_in_package_without_git(self):
+        project = Path(__file__).resolve().parents[2] / 'pyproject.toml'
+        (self.package / 'pyproject.toml').write_bytes(project.read_bytes())
+        metadata = distribution.project_metadata()
+        version = metadata['project']['version']
+        (self.package / 'distribution.json').write_text(json.dumps({'version': version}), encoding='utf-8')
+        service = BaasService(Mock())
+        service._toml_config = Mock(return_value=None)
+        result = service.update_get({})
+        self.assertEqual(result['current_version'], version)
+        self.assertEqual(result['upstream']['repository'], 'https://github.com/pur1fying/blue_archive_auto_script')
+        self.assertRegex(result['upstream']['commit'], r'^[0-9a-f]{40}$')
+        self.assertEqual(result['upstream'], metadata['tool']['yab']['upstream'])
+
     def test_launcher_update_settings_keep_the_fork_identity(self):
         service = BaasService(Mock())
         service._toml_config = Mock(return_value=SimpleNamespace(get=lambda _key, default: default))

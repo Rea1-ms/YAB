@@ -37,4 +37,14 @@ async function probePort({ host, port }) {
   });
 }
 
-module.exports = { readWebSettings, probePort };
+// Match server.security.is_loopback including IPv4-mapped IPv6 literals.
+const local = new net.BlockList();
+local.addSubnet('127.0.0.0', 8, 'ipv4');
+local.addAddress('::1', 'ipv6');
+function isLoopback(host) {
+  if (host === 'localhost') return true;
+  const family = net.isIP(host);
+  return !!family && local.check(host, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+module.exports = { readWebSettings, probePort, isLoopback };
