@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from core import picture, image
 from core.color import check_sweep_availability
 from core.config.config_io import ConfigFileError
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, PackageIncorrect, RequestHumanTakeOver
 from module.explore_tasks.task_utils import to_hard_event, to_mission_info, to_region, to_normal_event
 
 if TYPE_CHECKING:
@@ -133,6 +134,8 @@ def sweep_hard_task(self: Baas_thread):
             duration = 0 if required_counts <= 4 else 1
             self.click(1014, button_y_coord, count=required_counts - 1, duration=duration, wait_over=True)
         result = start_sweep(self, True)
+        if result == "unconfirmed":
+            return False
         if result == "inadequate_ap":
             self.logger.warning("Current AP Insufficient")
             return True
@@ -209,6 +212,8 @@ def sweep_normal_task(self: Baas_thread):
             duration = 0 if required_counts <= 4 else 1
             self.click(1014, button_y_coord, count=required_counts - 1, duration=duration, wait_over=True)
         result = start_sweep(self, True)
+        if result == "unconfirmed":
+            return False
         if result == "inadequate_ap":
             self.logger.warning("Current AP Insufficient")
             return True
@@ -247,5 +252,23 @@ def start_sweep(self: Baas_thread, skip_first_screenshot: bool = False) -> str:
         # issue 397
         "main_page_full-notice": (887, 165)
     }
-    picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot)
-    return "sweep_complete"
+    sent = False
+
+    def mark_sent(feature, _position):
+        nonlocal sent
+        if feature == "normal_task_start-sweep-notice":
+            # Arm before dispatch: even the click itself may time out after reaching the game.
+            sent = True
+            img_possibles[feature] = (-1, -1)
+
+    try:
+        outcome = picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot,
+                                    before_reaction=mark_sent)
+    except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver):
+        if not sent:
+            raise
+    else:
+        if sent and outcome in img_ends:
+            return "sweep_complete"
+    self.logger.warning("扫荡结果未确认，已停止并保留待办，请手动核对关卡和剩余体力。")
+    return "unconfirmed"

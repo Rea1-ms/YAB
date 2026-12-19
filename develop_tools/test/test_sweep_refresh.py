@@ -108,6 +108,23 @@ class SweepStorageTests(unittest.TestCase):
                     self.assertEqual(int(w.config.alreadyCreateTime), int(expected))
                     self.assertEqual(int(json.loads(self.path.read_bytes())['alreadyCreateTime']), int(expected))
 
+    def test_real_confirmation_loop_keeps_pending_until_settlement_and_save(self):
+        from contextlib import ExitStack
+        from develop_tools.test.test_submission import sweep_attempt
+
+        for mode in ('before', 'lost', 'stale', 'click_timeout', 'back', 'denied', 'ok'):
+            with self.subTest(mode=mode), ExitStack() as stack:
+                store = ConfigSet('test')
+                original = [[5, 1, 2]]
+                store.set_fields(dict(unfinished_normal_tasks=original, mainlinePriority='5-1-2'))
+                w, confirms = sweep_attempt(stack, mode, store)
+                success = mode in ('before', 'back', 'ok')
+                self.assertEqual(w.solve('normal_task'), success)
+                self.assertEqual(confirms, [2])
+                expected = [] if success else original
+                self.assertEqual(w.config.unfinished_normal_tasks, expected)
+                self.assertEqual(json.loads(self.path.read_bytes())['unfinished_normal_tasks'], expected)
+
     def test_web_rejects_invalid_batch_without_partial_save(self):
         from server.service import BaasService
         svc = BaasService(Mock())

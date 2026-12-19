@@ -3,7 +3,6 @@
 import json
 import unittest
 from contextlib import ExitStack
-from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -94,7 +93,72 @@ def craft_attempt(stack, phase, mode, store=None):
     return w, starts
 
 
+def sweep_attempt(stack, mode, store=None):
+    from module.explore_tasks import sweep_task as sw
+
+    w = isolated_worker(stack, store)
+    w.config = SimpleNamespace(mainlinePriority='5-1-2', unfinished_normal_tasks=[[5, 1, 2]])
+    state = SimpleNamespace(scene='notice', ap=300, count=0)
+    confirms = []
+
+    def click(x, y, **kwargs):
+        if (x, y) == (1014, 328):
+            state.count = kwargs['count'] + 1
+        if (x, y) == (765, 501):
+            confirms.append(state.count)
+            state.ap -= state.count * 10
+            state.scene = 'success'
+            if mode == 'lost' and len(confirms) == 1:
+                state.scene = 'lost'
+            if mode == 'stale' and len(confirms) == 1:
+                state.scene = 'notice'
+            if mode == 'click_timeout' and len(confirms) == 1:
+                raise FunctionCallTimeout()
+
+    def match(worker, name, *_):
+        if state.scene == 'notice':
+            if mode == 'before' and name == 'normal_task_start-sweep-notice' and not w.deal_with_func_call_timeout.called:
+                raise FunctionCallTimeout()
+            return name in ('normal_task_hard-start-sweep-notice', 'normal_task_start-sweep-notice')
+        return state.scene == 'success' and name == 'normal_task_sweep-complete'
+
+    def navigate(*_):
+        if mode == 'back' and confirms and not w.deal_with_func_call_timeout.called:
+            raise FunctionCallTimeout()
+        state.scene = 'notice'
+
+    w.click = Mock(side_effect=click)
+    w.get_ap.side_effect = lambda *_: state.ap
+    stack.enter_context(patch.object(picture, 'match_img_feature', side_effect=match))
+    stack.enter_context(patch.object(sw, 'to_normal_event', side_effect=navigate))
+    stack.enter_context(patch.object(sw, 'to_region', return_value=True))
+    stack.enter_context(patch.object(sw.image, 'swipe_search_target_str', return_value=(1, 300)))
+    stack.enter_context(patch.object(sw, 'to_mission_info', return_value=True))
+    if mode == 'denied':
+        stack.enter_context(patch.object(w.config_set, 'set', side_effect=ConfigFileError('busy')))
+    return w, confirms
+
+
 class SubmissionTests(unittest.TestCase):
+    def test_sweep_does_not_confirm_again_until_outcome_is_known(self):
+        for mode in ('before', 'lost', 'stale', 'click_timeout', 'back', 'denied', 'ok'):
+            with self.subTest(mode=mode), ExitStack() as stack:
+                w, confirms = sweep_attempt(stack, mode)
+                result = w.solve('normal_task')
+                self.assertEqual(confirms, [2])
+                self.assertEqual(w.get_ap(), 280)
+                self.assertEqual(w.deal_with_func_call_timeout.call_count, int(mode in ('before', 'back')))
+                if mode in ('before', 'back', 'ok'):
+                    self.assertTrue(result)
+                    self.assertEqual(w.config.unfinished_normal_tasks, [])
+                    w.config_set.set.assert_called_once_with('unfinished_normal_tasks', [])
+                else:
+                    self.assertFalse(result)
+                    self.assertEqual(w.config.unfinished_normal_tasks, [[5, 1, 2]])
+                    self.assertEqual(w.config_set.set.call_count, 2 if mode == 'denied' else 0)
+                    self.assertTrue(any('核对' in str(c) for c in w.logger.mock_calls))
+
+
     def test_manufacture_verifies_only_original_slot_after_interruption(self):
         for phase in (2, 3):
             for mode in ('before', 'during', 'timeout', 'unverified', 'stale', 'empty', 'other', 'denied', 'ok'):
