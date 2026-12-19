@@ -223,7 +223,8 @@ def handle_global_main_page_overlay(self, before_reaction=None):
         feature, click = 'main_page_startup-promo-dismiss', (1173, 75)
     # The news list and article view select different toolbar icons.
     elif ((image.compare_image(self, 'main_page_news-webview')
-            or image.compare_image(self, 'main_page_news-webview-detail'))
+            or image.compare_image(self, 'main_page_news-webview-detail')
+            or match_img_feature(self, 'main_page_news'))
             and image.compare_image(self, 'main_page_news-webview-close')):
         feature, click = 'main_page_news-webview', (1214, 43)
     elif image.compare_image(self, 'main_page_login-store'):
@@ -293,7 +294,7 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
     if pop_ups_img_reactions is not None:
         common_task_img_reactions.update(pop_ups_img_reactions)
     for rgb_feature, click in common_task_img_reactions.items():
-        if image.compare_image(self, rgb_feature):
+        if match_img_feature(self, rgb_feature):
             if (rgb_feature == 'main_page_net-work-unstable' and self.last_click_name == rgb_feature
                     and time.time() - self.last_click_time < 2):
                 return True, rgb_feature
@@ -334,6 +335,14 @@ def match_img_feature(
             rgb_diff = img_feature[2]
     else:
         image_name = img_feature
+    if image_name == "main_page_news" and self.server == "Global":
+        # A lone house icon is not enough to dismiss an overlay.
+        if not image.compare_image(self, "main_page_news-webview-close"):
+            return False
+        if getattr(self, "is_android_device", True):
+            return image.match_scaled_icon(self, image_name, (0, 50, 160, 200),
+                                           (1.0, 1.30, 1.14, 0.88, 1.48, 1.70),
+                                           max(threshold, 0.85), rgb_diff)
     return image.compare_image(self, image_name, threshold, rgb_diff)
 
 
@@ -367,7 +376,7 @@ GAME_ONE_TIME_POP_UPS = {
         'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     },
     'Global': {
-        'main_page_news': (1239, 50),
+        'main_page_news': (1214, 43),
         'main_page_item-expired-notice': (922, 159),
         'main_page_item-expiring-notice': (931, 132),
         'main_page_Failed-to-convert-errorResponse': (641, 511),

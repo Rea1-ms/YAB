@@ -17,7 +17,7 @@ x_y_range = {
     'startup-promo-dismiss-light': (92, 632, 120, 660),
     'startup-promo-dismiss-dark': (92, 632, 120, 660),
     'login-feature': (40, 625, 96, 649),
-    'news': (50, 102, 96, 144),
+    'news': (38, 85, 70, 114),
     'daily-attendance': (540, 90, 1100, 174),
     'skip-notice': (589, 309, 701, 353),
     'full-notice': (397, 294, 871, 370),

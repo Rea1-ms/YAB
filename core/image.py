@@ -70,6 +70,25 @@ def search_in_area(self, name, area=(0, 0, 1280, 720), threshold=0.8, rgb_diff=2
     return upper_left
 
 
+def match_scaled_icon(self, name, area, scales, threshold, rgb_diff):
+    """Look for a web view icon inside a bounded region, in game coordinates."""
+    template = position.image_dic[self.identifier].get(name)
+    if template is None or not screenshot_cut(self, area).size:
+        return False
+    frame = resize_ss_image(self, area)
+    for scale in scales:
+        interpolation = cv2.INTER_AREA if scale < 1 else getattr(cv2, "INTER_LINEAR", 1)
+        icon = cv2.resize(template, None, fx=scale, fy=scale, interpolation=interpolation)
+        h, w = icon.shape[:2]
+        if h > frame.shape[0] or w > frame.shape[1]:
+            continue
+        scores = cv2.matchTemplate(frame, icon, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (x, y) = cv2.minMaxLoc(scores)
+        if score >= threshold and compare_image_rgb(icon, frame[y:y+h, x:x+w], rgb_diff):
+            return True
+    return False
+
+
 def click_to_disappear(self, img_possible, x, y):
     msg = 'find : ' + img_possible
     while self.flag_run and compare_image(self, img_possible):
