@@ -68,10 +68,13 @@ def prepare_shop(data, key, server, rows):
     if not any(flags):
         data[key] = [0] * len(rows)
         data[catalog] = []
-    elif not data[catalog]:
-        if key == 'TacticalChallengeShopList':
-            data[key] = migrate_tactical_shop_list(flags, server, rows)
-        if len(data[key]) == len(rows):
+    elif not data[catalog] and key == 'TacticalChallengeShopList' and len(flags) == len(LEGACY_TACTICAL_SHOP_ROWS):
+        # Only this historical layout is documented. Equal lengths alone cannot identify products.
+        migrated = migrate_tactical_shop_list(flags, server, rows)
+        if len(migrated) != len(flags) or (
+            server == 'CN' and tuple(map(tuple, rows)) == LEGACY_TACTICAL_SHOP_ROWS
+        ):
+            data[key] = migrated
             data[catalog] = [list(row) for row in rows]
 
 

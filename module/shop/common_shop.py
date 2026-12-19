@@ -4,8 +4,9 @@ from core import picture, image
 from module.shop.shop_utils import refresh_shop, refresh_count, get_purchase_state, to_common_shop, buy
 
 def implement(self):
-    if not refresh_shop(self, 'CommonShopList'):
-        return False
+    ready = refresh_shop(self, 'CommonShopList')
+    if ready is not True:
+        return ready is None and self.flag_run
     buy_list = np.array(self.config.CommonShopList)
     if not buy_list.any():
         self.logger.info("Nothing to buy in common shop.")

@@ -7,8 +7,9 @@ from module.shop.shop_utils import refresh_shop, refresh_count, get_purchase_sta
 
 
 def implement(self):
-    if not refresh_shop(self, 'TacticalChallengeShopList'):
-        return False
+    ready = refresh_shop(self, 'TacticalChallengeShopList')
+    if ready is not True:
+        return ready is None and self.flag_run
     price = self.static_config.tactical_challenge_shop_price_list[self.server]
     flags = migrate_tactical_shop_list(self.config.TacticalChallengeShopList, self.server, price)
     validate_tactical_shop_list(flags, price)

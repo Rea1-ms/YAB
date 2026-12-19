@@ -95,8 +95,86 @@ class ShopCatalogTests(unittest.TestCase):
         check_and_update_user_config('shop')
         worker = self.worker()
         self.assertEqual(worker.config.CommonShopList, [1]*16)
-        self.assertFalse(common_shop.implement(worker))
+        self.assertTrue(common_shop.implement(worker))
         worker.to_main_page.assert_not_called()
         self.path.write_text('{', encoding='utf8')
         self.assertFalse(common_shop.implement(worker))
         worker.to_main_page.assert_not_called()
+
+    def test_missing_catalog_cannot_authorize_same_length_after_restart(self):
+        from core.config import default_config
+
+        for key, table, task in [
+            ('CommonShopList', 'common_shop_price_list', common_shop),
+            ('TacticalChallengeShopList', 'tactical_challenge_shop_price_list', tactical_challenge_shop),
+        ]:
+            rows = getattr(self.static, table)['Global']
+            flags = [1] + [0] * (len(rows) - 1)
+            self.path.write_text(json.dumps({'server': '国际服', key: flags}), encoding='utf8')
+            old = rows[0]
+            rows[0], rows[1] = rows[1], rows[0]
+            static = json.loads(STATIC_DEFAULT_CONFIG)
+            static[table]['Global'] = rows
+            svc = BaasService(Mock())
+            with self.subTest(shop=key), patch.object(default_config, 'STATIC_DEFAULT_CONFIG', json.dumps(static)), \
+                    patch.object(svc, '_usable_profile'), patch.object(task, 'buy') as buy, \
+                    patch.object(task, 'to_common_shop') as enter, patch.object(task, 'goto_shop_by_name', create=True), \
+                    patch.object(task, 'get_tactical_challenge_assets', return_value=9999, create=True), \
+                    patch.object(task, 'to_shop_menu', create=True), patch.object(task.picture, 'co_detect') as confirm, \
+                    patch.object(task, 'get_purchase_state', return_value='shop_purchase-available'):
+                check_and_update_user_config('shop')
+                ConfigSet('shop').set('name', 'other')
+                check_and_update_user_config('shop')
+                self.assertTrue(svc.provide_config_arg('shop')[key+'NeedsReview'])
+                self.assertEqual(json.loads(self.path.read_text(encoding='utf8'))[key], flags)
+                with self.assertRaises(ValueError):
+                    ConfigSet('shop').set(key, flags)
+                if task is tactical_challenge_shop:
+                    with self.assertRaises(ValueError):
+                        ConfigSet('shop').set('server', '官服')
+                else:
+                    ConfigSet('shop').set('server', '官服')
+                    ConfigSet('shop').set('server', '国际服')
+                w = self.worker()
+                w.get_creditpoints = w.get_pyroxene = Mock(return_value=999999)
+                w.get_screenshot_array = Mock()
+                self.assertTrue(task.implement(w))
+                enter.assert_not_called()
+                buy.assert_not_called()
+                confirm.assert_not_called()
+                for value in ([0]*len(rows), [0, 1]+[0]*(len(rows)-2)):
+                    svc.config_set('shop', {'key': key, 'value': value})
+                self.assertFalse(svc.provide_config_arg('shop').get(key+'NeedsReview', False))
+                self.assertTrue(task.implement(w))
+                self.assertEqual([row for row, flag in zip(rows, buy.call_args.args[1]) if flag], [old])
+                self.assertEqual(confirm.call_args.args[4]['shop_purchase-notice1'], (754, 581))
+
+    def test_only_pending_review_allows_scheduled_post_and_next_tick(self):
+        from core import Baas_thread as bt
+        from develop_tools.test.test_task_errors import TaskErrorTests
+
+        for status in ('review', 'server', 'read_error', 'stop'):
+            with self.subTest(status=status):
+                self.path.write_text(json.dumps({'server': '国际服'}), encoding='utf8')
+                ConfigSet('shop').set('CommonShopList', [1]+[0]*23)
+                rows = self.static.common_shop_price_list['Global']
+                rows[0], rows[1] = rows[1], rows[0]
+                w = TaskErrorTests().worker()
+                w.config_set = ConfigSet('shop')
+                w.config, w.static_config, w.server = deepcopy(w.config_set.config), self.static, 'Global'
+                w.daily_config_refresh, w.to_main_page, w.scheduler = Mock(), Mock(), Mock()
+                w._game_closed, w.last_refresh_u2_time = False, 10**11
+                if status == 'server':
+                    ConfigSet('shop').set('server', '官服')
+                elif status == 'read_error':
+                    self.path.write_text('{', encoding='utf8')
+                elif status == 'stop':
+                    w.daily_config_refresh.side_effect = w.signal_stop
+                w.scheduler.heartbeat.return_value = {'current_task': 'common_shop', 'pre_task': [], 'post_task': ['mail']}
+                w.scheduler.systole.side_effect = lambda *_: w.signal_stop()
+                with patch.dict(bt.func_dict, mail=Mock(return_value=True)), patch.object(bt, 'push'), \
+                        patch.object(common_shop, 'to_common_shop') as enter:
+                    w._run_schedule(0)
+                    enter.assert_not_called()
+                    self.assertEqual(bt.func_dict['mail'].call_count, int(status == 'review'))
+                    self.assertEqual(w.scheduler.systole.call_count, int(status == 'review'))

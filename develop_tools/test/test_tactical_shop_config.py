@@ -157,7 +157,8 @@ class TacticalShopConfigTests(unittest.TestCase):
         self.assertEqual(self.read_config()['TacticalChallengeShopList'], [0] * 6 + [1, 1] + [0] * 8)
 
     def test_server_switch_does_not_replace_miyu_with_another_product(self):
-        self.write_config(flags=[1, 1, 1] + [0] * 14)
+        self.write_config(flags=[0] * 17)
+        ConfigSet('account').set('TacticalChallengeShopList', [1, 1, 1] + [0] * 14)
         ConfigSet('account').set('server', '官服')
         self.assertEqual(selected_rows(self.read_config()['TacticalChallengeShopList'], PRICES['CN']),
                          [('30AP', 15), ('60AP', 30)])

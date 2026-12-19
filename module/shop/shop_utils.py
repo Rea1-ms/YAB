@@ -14,7 +14,7 @@ SHOP_ITEM_ROW_X = {
 
 
 def refresh_shop(self, key):
-    """Read only this shop at the task boundary. Do not replace a running profile."""
+    """True to proceed, None to skip pending review, False for a stale or unreadable profile."""
     try:
         saved = ConfigSet(self.config_set.config_dir)
     except (OSError, ValueError, TypeError) as error:
@@ -27,7 +27,7 @@ def refresh_shop(self, key):
     rows = getattr(self.static_config, table)[self.server]
     if needs_review(saved.config, key, rows):
         self.logger.warning("商品目录或勾选已变化，已跳过购买。请在商店设置中重新选择。")
-        return False
+        return None
     for field in (key, catalog, key[:-4] + "RefreshTime"):
         setattr(self.config, field, getattr(saved.config, field))
     return True
