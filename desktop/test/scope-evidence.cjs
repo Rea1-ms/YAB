@@ -50,6 +50,62 @@ function evidence(events) {
   };
 }
 
+// Check only the synchronous scope/data milestones. The driver may also log
+// welcome pages, control text and diagnostics between them. Consume each
+// occurrence once so an earlier page cannot authorize a later removal.
+function verifyOrder(events, { prior, fault, clicked, back, returning, recovery }) {
+  const expected = ['audit-bind'];
+  const leave = ['audit-route', 'audit-native'];
+  const callback = ['notify', 'callback-enter', 'audit-enter', 'audit-claim'];
+  const choice = ['audit-data', 'audit-data', 'choice']; // enter, complete, binding
+  if (prior === '1') expected.push(...leave, 'audit-read', 'visit', ...choice, 'audit-bind');
+  expected.push('start', 'observer');
+
+  // BM_CLICK returns only after the handler has returned or been suppressed.
+  if (clicked) {
+    expected.push('request');
+    if (fault === 'cut') expected.push(...callback, 'audit-cut', 'callback-return');
+    else expected.push('notify', 'suppressed');
+    expected.push('pending');
+  }
+  expected.push('enabled-target');
+  if (fault === 'invalid') expected.push('missing-user');
+  if (fault === 'directory') expected.push('directory');
+  expected.push('radios');
+
+  if (back) expected.push(...leave, 'audit-reject', 'audit-bind', 'reopened');
+  if (!returning) {
+    expected.push(...leave);
+    if (fault === 'disabled') expected.push('audit-disabled');
+    if (fault === 'invalid') expected.push('audit-owner');
+    if (fault === 'ambiguous' || fault === 'directory') expected.push('audit-read');
+    if (fault === 'directory') expected.push('audit-drift');
+    expected.push('audit-reject', 'blocked');
+  }
+
+  if (returning || recovery) {
+    expected.push('reselect', ...callback, 'audit-read', 'audit-ack', 'audit-complete',
+      'callback-return', ...leave, 'audit-read', 'visit');
+    if (recovery) expected.push(...choice);
+    expected.push('confirmed');
+    if (recovery) expected.push('remove', 'remove', 'remove', 'remove');
+    expected.push('finish');
+  } else {
+    expected.push(...leave, 'audit-reject', 'stopped');
+  }
+
+  const milestones = new Set([...expected, 'finish', 'stopped']);
+  let index = 0;
+  for (const event of events) {
+    const key = event.split('=', 1)[0];
+    if (!milestones.has(key)) continue;
+    assert.equal(key, expected[index],
+      `scope order ${index + 1}: expected ${expected[index]}, got ${key}`);
+    index++;
+  }
+  assert.equal(index, expected.length, 'scope order missing ' + expected[index]);
+}
+
 function verifyFault(events, initial, fault, prior, scratch, env = process.env) {
   const lines = key => values(events, key);
   const same = (key, expected) => assert.deepEqual(lines(key), expected, key + '\n' + events.join('\n'));
@@ -127,6 +183,7 @@ function verifyFault(events, initial, fault, prior, scratch, env = process.env) 
     path.join(env.APPDATA, 'yab-desktop'),
   ] : [], trace);
   assert.equal(events.at(-1), recovery || returning ? 'finish' : 'stopped', trace);
+  verifyOrder(events, { prior, fault, clicked, back, returning, recovery });
 }
 
 module.exports = { instrument, evidence, verifyFault };

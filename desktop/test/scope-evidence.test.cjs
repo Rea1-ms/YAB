@@ -68,6 +68,7 @@ test('scope evidence rejects incomplete traces', () => {
       } else rows.push('audit-route=back', missed && !back ? 'audit-native=0,1,1' : 'audit-native=1,1,1',
         'audit-reject=stop', 'stopped');
       check(rows);
+      checkOrder(rows, check);
       for (const [index] of rows.entries()) assert.throws(() => check(rows.toSpliced(index, 1)), assert.AssertionError);
       for (const extra of ['elevation-requested', 'launching-user=unexpected', 'remove=unexpected',
         'audit-enter=33', 'audit-complete=all', 'audit-disabled=0', 'audit-reject=early']) {
@@ -76,3 +77,30 @@ test('scope evidence rejects incomplete traces', () => {
     }
   }
 });
+
+// Move whole records, never their values. Each mutation keeps the terminal
+// line and the complete ordered list of values within every key unchanged.
+function checkOrder(rows, check) {
+  const key = row => row.split('=', 1)[0];
+  const groups = Object.groupBy(rows, key);
+  function moveEarlier(from, to, count = 1) {
+    assert.ok(to >= 0 && from > to);
+    const changed = rows.slice();
+    changed.splice(to, 0, ...changed.splice(from, count));
+    assert.equal(changed.at(-1), rows.at(-1));
+    assert.deepEqual(Object.groupBy(changed, key), groups);
+    assert.throws(() => check(changed), { name: 'AssertionError', message: /^scope order / });
+  }
+
+  // Additional UI diagnostics do not affect the relative order.
+  check(rows.flatMap(row => ['diagnostic=extra', row]));
+  for (let i = 1; i < rows.length - 1; i++) {
+    if (key(rows[i - 1]) !== key(rows[i])) moveEarlier(i, i - 1);
+  }
+  const first = name => rows.findIndex(row => key(row) === name);
+  if (first('remove') >= 0) {
+    moveEarlier(first('remove'), first('confirmed'), 4);
+    if (first('choice') < first('start')) moveEarlier(first('remove'), first('start'), 4);
+    moveEarlier(first('reselect'), first('blocked'));
+  }
+}
