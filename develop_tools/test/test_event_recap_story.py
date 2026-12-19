@@ -436,6 +436,9 @@ class EventRecapStoryTests(unittest.TestCase):
             self.assertFalse(event_recap_story.implement(baas))
 
 
+_real_stage_id = event_recap_story._read_stage_id
+
+
 class RecapEntryTests(unittest.TestCase):
     def setUp(self):
         from develop_tools.test.test_task_errors import TaskErrorTests
@@ -522,6 +525,48 @@ class RecapEntryTests(unittest.TestCase):
         self.assertEqual(self.battle.call_count, 2)
         self.push.assert_not_called()
         self.w.deal_with_func_call_timeout.assert_not_called()
+
+    def run_with_ids(self, ids):
+        self.w.ocr = MagicMock()
+        self.w.ocr.get_region_res.side_effect = ids
+        event_recap_story._read_stage_id.side_effect = _real_stage_id
+        with patch.object(picture, 'co_detect', side_effect=['fighting_feature', 'reward_acquired'] * 6):
+            return self.w.send('solve', 'event_recap_story')
+
+    def test_missing_stage_number_is_never_a_new_stage(self):
+        for ids, starts in [(['', '01', '01', '01'], 1), (['01', '', '01', '01'], 1),
+                            (['', '', ''], 0), (['01', '', ''], 1), (['01', '01'], 1)]:
+            with self.subTest(ids=ids):
+                self.star.return_value = False
+                self.battle.reset_mock()
+                self.assertFalse(self.run_with_ids(ids))
+                self.assertEqual(self.battle.call_count, starts)
+                self.w.deal_with_func_call_timeout.assert_not_called()
+                self.push.assert_not_called()
+                if not ids[0]:
+                    self.assertGreaterEqual(self.w.ocr.get_region_res.call_count, 2)
+
+    def test_linked_missing_number_does_not_confuse_sides_or_replay_first_side(self):
+        for ids in [['', '01', '01', '01'], ['01', '01', '', '01'], ['01', '01', '', '']]:
+            with self.subTest(ids=ids):
+                self.switch.return_value = True
+                self.star.side_effect = [False, True, False, True, False, False]
+                self.locked.side_effect = [True, False, False]
+                switch = event_recap_story._switch_linked_event
+                switch.reset_mock()
+                sides = []
+                self.battle.side_effect = lambda *_: sides.append(switch.call_count % 2)
+                self.assertFalse(self.run_with_ids(ids))
+                self.assertEqual(sides, [0, 1])
+                self.w.deal_with_func_call_timeout.assert_not_called()
+                self.push.assert_not_called()
+
+    def test_new_stage_in_same_row_after_recheck_can_complete(self):
+        self.star.side_effect = lambda *_: self.battle.call_count >= 2
+        self.assertTrue(self.run_with_ids(['01', '', '02']))
+        self.assertEqual(self.battle.call_count, 2)
+        self.assertEqual(self.w.ocr.get_region_res.call_count, 3)
+        self.push.assert_called_once()
 
     def test_old_scheduler_records_and_subtasks_cannot_start_manual_story(self):
         import json

@@ -424,10 +424,10 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
 
     def _select_next_stage() -> tuple[tuple[int, int] | None, str | None]:
         buttons = _find_visible_story_buttons(self)
-        for idx, (bx, by) in enumerate(buttons):
+        for bx, by in buttons:
             if _is_stage_row_three_star(self, bx, by):
                 continue
-            stage_id = _read_stage_id(self, bx, by, scroll_index, idx)
+            stage_id = _read_stage_id(self, bx, by)
             if stage_id in cleared_stages:
                 continue
             return (bx, by), stage_id
@@ -443,7 +443,6 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
             image.wait_region_settle(
                 self,
                 STAGE_LIST_COMPARE_AREA,
-                predicate=lambda: _select_next_stage()[0] is not None,
                 max_checks=15,
                 stable_checks=6,
                 diff_threshold=0.5,
@@ -475,7 +474,10 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
 
         target_button, target_stage_id = _select_next_stage()
 
-        if target_button is not None and target_stage_id is not None:
+        if target_button is not None:
+            if not target_stage_id or not self.flag_run:
+                self.logger.warning("无法确认回顾关号，停止本次回顾，请手动核对剧情进度。")
+                return "unconfirmed", made_progress
             bx, by = target_button
             modal = open_story_stage_modal(self, bx, by)
             if modal is None:
@@ -590,17 +592,22 @@ def _find_visible_story_buttons(self) -> list[tuple[int, int]]:
     return distinct
 
 
-def _read_stage_id(self, bx: int, by: int, scroll_index: int, row_index: int) -> str:
-    if getattr(self, "ocr", None) is not None:
-        region = (max(0, bx - 387), max(0, by - 6), bx - 337, min(720, by + 22))
-        raw = str(
-            self.ocr.get_region_res(self, region, "en-us", "Event Recap Story Stage", "0123456789l")
-        )
-        normalized = raw.replace("l", "1").strip()
-        match = re.search(r"\d{1,2}", normalized)
-        if match is not None:
-            return f"{int(match.group(0)):02d}"
-    return f"s{scroll_index}_r{row_index}"
+def _read_stage_id(self, bx: int, by: int) -> str | None:
+    """A screen position can be reused by a different stage. Only a number identifies a stage."""
+    if getattr(self, "ocr", None) is None:
+        return None
+    region = (max(0, bx - 387), max(0, by - 6), bx - 337, min(720, by + 22))
+    for attempt in range(2):
+        if attempt:
+            image.wait_region_settle(self, STAGE_LIST_COMPARE_AREA, max_checks=4)
+            if (not self.flag_run or not image.compare_image(self, "activity_menu")
+                    or (bx, by) not in _find_visible_story_buttons(self)):
+                return None
+        raw = self.ocr.get_region_res(self, region, "en-us", "Event Recap Story Stage", "0123456789l")
+        number = str(raw).replace("l", "1").strip()
+        if re.fullmatch(r"[0-9]{1,2}", number) and int(number) > 0:
+            return number.zfill(2)
+    return None
 
 
 def _is_stage_row_three_star(self, bx: int, by: int) -> bool:
