@@ -53,6 +53,24 @@ class VersionInfoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bundled['upstream']['version'], '1.4.3')
         self.assertEqual(bundled['upstream']['commit'], '223000d10f3dff73f980cba04ec73fe9755fc75a')
 
+    def test_real_project_metadata_survives_distribution_without_git(self):
+        root = Path(__file__).resolve().parents[2]
+        content = (root / 'pyproject.toml').read_bytes()
+        with patch.object(distribution, 'ROOT', root):
+            metadata = distribution.project_metadata()
+        upstream = metadata['tool']['yab']['upstream']
+        self.assertRegex(upstream['commit'], r'^[0-9a-f]{40}$')
+        self.assertEqual(upstream['repository'], 'https://github.com/pur1fying/blue_archive_auto_script')
+        (self.package / 'pyproject.toml').write_bytes(content)
+        version = metadata['project']['version']
+        (self.package / 'distribution.json').write_text(json.dumps({'version': version}), encoding='utf-8')
+        self.assertFalse((self.package / '.git').exists())
+        service = BaasService(Mock())
+        service._toml_config = Mock(return_value=None)
+        info = service.update_get({})
+        self.assertEqual(info['current_version'], version)
+        self.assertEqual(info['upstream'], upstream)
+
     def test_launcher_update_settings_keep_the_fork_identity(self):
         service = BaasService(Mock())
         service._toml_config = Mock(return_value=SimpleNamespace(get=lambda _key, default: default))
