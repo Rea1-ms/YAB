@@ -202,18 +202,23 @@ static void ColorLicense(HWND window) {
 
 static LRESULT CALLBACK LicenseProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
     UINT_PTR, DWORD_PTR) {
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, LicenseProc, subclassId);
     const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
     if (message == WM_SETFONT || message == WM_THEMECHANGED || message == WM_SYSCOLORCHANGE
         || message == WM_DPICHANGED || message == WM_DPICHANGED_AFTERPARENT) ColorLicense(window);
-    if (message == WM_NCDESTROY) {
-        RemoveProp(window, L"YAB.License");
-        RemoveWindowSubclass(window, LicenseProc, subclassId);
-    }
     return result;
 }
 
 static void FormatLicense(HWND window) {
-    if (GetProp(window, L"YAB.License")) return;
+    // The subclass belongs to this RichEdit instance. Attach before sending
+    // messages so reentrant theme changes cannot reflow the formatted text.
+    DWORD_PTR data = 0;
+    if (GetWindowSubclass(window, LicenseProc, subclassId, &data)
+        || !SetWindowSubclass(window, LicenseProc, subclassId, 0)) return;
+    // A previous attachment may have failed. Leave a reader's position alone.
+    CHARRANGE selection = {};
+    SendMessage(window, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    if (selection.cpMin || selection.cpMax || SendMessage(window, EM_GETFIRSTVISIBLELINE, 0, 0)) return;
     std::wstring original(static_cast<size_t>(GetWindowTextLength(window)) + 1, L'\0');
     original.resize(static_cast<size_t>(GetWindowText(window, &original[0], static_cast<int>(original.size()))));
     const COLORREF text = LicenseTextColor();
@@ -258,7 +263,6 @@ static void FormatLicense(HWND window) {
     SendMessage(window, EM_SETTARGETDEVICE, 0, 0);
     SendMessage(window, EM_SETSEL, 0, 0);
     SendMessage(window, WM_VSCROLL, SB_TOP, 0);
-    SetProp(window, L"YAB.License", reinterpret_cast<HANDLE>(1));
 }
 
 static std::wstring Pop(StackEntry** stack) {
@@ -964,7 +968,6 @@ static BOOL CALLBACK AttachControl(HWND window, LPARAM) {
     }
     if (lstrcmpi(type, L"RichEdit20W") == 0 || lstrcmpi(type, L"RichEdit20A") == 0
         || lstrcmpi(type, L"RICHEDIT50W") == 0) {
-        SetWindowSubclass(window, LicenseProc, subclassId, 0);
         FormatLicense(window);
         ColorLicense(window);
     }

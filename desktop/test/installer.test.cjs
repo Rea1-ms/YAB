@@ -11,7 +11,7 @@ const { runPolicy, verifyPolicy } = require('./uninstall-policy.cjs');
 const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories([
   '*.bmp', '*-pixels.json', '*-pixels.json.attempts.json', 'displays.json', 'folder-*.json', 'metrics.txt', 'path-result.txt',
-  'result.txt', 'result-*.txt', 'navigation.txt', 'navigation-*.txt', 'shield-*.raw', 'finish.txt', 'extraction.txt', 'palette.txt', 'targets.json', 'policy-*.jsonl',
+  'result.txt', 'result-*.txt', 'navigation.txt', 'navigation-*.txt', 'shield-*.raw', 'finish.txt', 'extraction.txt', 'palette-*.txt', 'targets.json', 'policy-*.jsonl',
 ]);
 
 async function nsisCompiler() {
@@ -3076,9 +3076,7 @@ SectionEnd
   t.diagnostic(`Finish page previews (dispatch recorded, no app launch): ${scratch}`);
 });
 
-test('license text keeps its palette and reading position after font and DPI refresh', {
-  skip: process.platform !== 'win32',
-}, async t => {
+async function checkLicensePage(t, navigate) {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('license-palette-');
@@ -3093,6 +3091,7 @@ Unicode true
 !macro skipPageIfUpdated
 !macroend
 Var testTheme
+Var visit
 Var report
 !macro yabReadThemePreference OUTPUT
   ClearErrors
@@ -3100,17 +3099,19 @@ Var report
 !macroend
 !include "${path.resolve(__dirname, '../installer.nsh')}"
 Name "YAB license palette regression"
+!include "${path.join(__dirname, 'preview-navigation.nsh')}"
 OutFile "${executable}"
 RequestExecutionLevel user
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW inspectPalette
 !insertmacro MUI_PAGE_LICENSE "${path.resolve(__dirname, '../../LICENSE')}"
+Page custom backToLicense
 !insertmacro customPageAfterChangeDir
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE English
 !insertmacro customHeader
 Function .onInit
   ReadEnvStr $testTheme "YAB_PREVIEW_THEME"
-  FileOpen $report "$EXEDIR\palette.txt" w
+  StrCpy $visit 0
   !insertmacro customInit
   StrCpy $yabSidebarBitmap 0
   @{if} $testTheme == 2
@@ -3140,8 +3141,33 @@ FunctionEnd
   SendMessage $mui.LicensePage.LicenseText 0xCE 0 0 $R2 ; EM_GETFIRSTVISIBLELINE
   FileWrite $report ",line=$R2$\r$\n"
   System::Free $R0
+  ; Save the actual text, not just its character count.
+  SendMessage $mui.LicensePage.LicenseText @{WM_GETTEXTLENGTH} 0 0 $1
+  IntOp $1 $1 + 1
+  IntOp $2 $1 * 2
+  System::Alloc $2
+  Pop $3
+  SendMessage $mui.LicensePage.LicenseText @{WM_GETTEXT} $1 $3 $4
+  IntOp $4 $4 * 2
+  FileOpen $5 "$EXEDIR\palette-$testTheme-$visit-@{LABEL}.txt" w
+  System::Call 'kernel32::WriteFile(p r5, p r3, i r4, *i .r6, p 0) i.r7'
+  FileClose $5
+  System::Free $3
+  @{if} $7 == 0
+  @{orIf} $6 != $4
+    SetErrorLevel 19
+    Quit
+  @{endif}
 !macroend
+Function backToLicense
+  nsDialogs::Create 1018
+  Pop $0
+  !insertmacro previewNavigate 3
+  nsDialogs::Show
+FunctionEnd
 Function inspectPalette
+  IntOp $visit $visit + 1
+  FileOpen $report "$EXEDIR\palette-$testTheme-$visit.txt" w
   Call yabApplyTheme
   System::Call 'user32::GetSysColor(i 8) i.r0'
   FileWrite $report "system-color=$0$\r$\n"
@@ -3156,9 +3182,21 @@ Function inspectPalette
   SendMessage $mui.LicensePage.LicenseText 0x2E3 0 0 ; WM_DPICHANGED_AFTERPARENT
   !insertmacro snapshot dpi
   SendMessage $mui.LicensePage.LicenseText @{WM_SETFONT} $R8 1
+  ; Remove only the old marker on this preview's own RichEdit.
+  @{if} ${Number(navigate)} == 1
+    System::Call 'user32::RemovePropW(p $mui.LicensePage.LicenseText, w "YAB.License") p.r0'
+    FileWrite $report "legacy-marker=$0$\r$\n"
+  @{endif}
   Call yabApplyTheme
   !insertmacro snapshot reapplied
+  Call yabApplyTheme
+  !insertmacro snapshot repeated
   FileClose $report
+  @{if} ${Number(navigate)} == 1
+  @{andIf} $visit == 1
+    !insertmacro previewNavigate 1
+    Return
+  @{endif}
   SetErrorLevel 0
   Quit
 FunctionEnd
@@ -3168,11 +3206,23 @@ SectionEnd
   execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
   for (const theme of [0, 1, 2]) {
     execute(executable, [], { env: { ...process.env, YAB_PREVIEW_THEME: String(theme) } });
-    const report = await fs.readFile(path.join(scratch, 'palette.txt'), 'utf8');
+    let first;
+    for (const visit of navigate ? [1, 2] : [1]) {
+      const prefix = path.join(scratch, `palette-${theme}-${visit}`);
+      const report = await fs.readFile(prefix + '.txt', 'utf8');
+      const text = await fs.readFile(prefix + '-before.txt', 'utf16le');
+      assert.ok(text.includes('GNU GENERAL PUBLIC LICENSE') && text.includes('END OF TERMS AND CONDITIONS'));
+      assert.equal(text, first ?? text, 'Rebuild the page from the original license.');
+      first = text;
+      await checkReadings(theme, prefix, report, text);
+    }
+  }
+
+  async function checkReadings(theme, prefix, report, text) {
     const systemColor = Number(report.match(/^system-color=(\d+)/)[1]);
     const expected = theme === 0 ? 0xF0F0F0 : theme === 1 ? 0x202020 : systemColor;
-    const readings = [...report.matchAll(/^(before|font|theme|dpi|reapplied):color=(\d+),effects=(-?\d+),default=(\d+),default-effects=(-?\d+),selection=(\d+\/\d+),scroll=(-?\d+\/-?\d+),length=(\d+),line=(\d+)/gm)];
-    assert.equal(readings.length, 5, report);
+    const readings = [...report.matchAll(/^(before|font|theme|dpi|reapplied|repeated):color=(\d+),effects=(-?\d+),default=(\d+),default-effects=(-?\d+),selection=(\d+\/\d+),scroll=(-?\d+\/-?\d+),length=(\d+),line=(\d+)/gm)];
+    assert.deepEqual(readings.map(row => row[1]), ['before', 'font', 'theme', 'dpi', 'reapplied', 'repeated'], report);
     const baseline = readings[0];
     assert.equal(baseline[6], '25/42');
     assert.ok(Number(baseline[7].split('/')[1]) > 0, 'Exercise a scrolled document.');
@@ -3184,6 +3234,15 @@ SectionEnd
       assert.equal(row[6], baseline[6], 'Preserve the reading selection.');
       assert.equal(row[9], baseline[9], 'Keep the same first visible line after native font reflow.');
       assert.equal(row[8], baseline[8], 'Do not reload or change the license text.');
+      assert.equal(await fs.readFile(prefix + '-' + row[1] + '.txt', 'utf16le'), text, 'Keep the full license text.');
     }
   }
-});
+}
+
+test('license text keeps its palette and reading position after font and DPI refresh', {
+  skip: process.platform !== 'win32',
+}, t => checkLicensePage(t, false));
+
+test('license text survives a missing legacy marker, repeated themes and Back', {
+  skip: process.platform !== 'win32',
+}, t => checkLicensePage(t, true));
