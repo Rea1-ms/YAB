@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -17,6 +19,29 @@ from websockets.sync.client import connect
 from develop_tools.test_output import new_test_directory
 from server.app import create_app
 from server.webui_settings import DEFAULTS, load_settings, save_settings, settings_path, validate_settings
+
+
+def _probe_server_logging():
+    """Run the real CLI and logging setup, stopping just before the listener starts."""
+    import logging
+
+    from server.__main__ import main
+
+    def observe(server):
+        config = server.config
+        print(json.dumps([config.log_level, config.use_colors, config.access_log, config.proxy_headers]))
+        logger = logging.getLogger('uvicorn.error')
+        logger.info('below threshold')
+        logger.warning('ordinary warning')
+        logger.warning('filtered token=%s', 'private-marker')
+        try:
+            raise RuntimeError('exception-marker')
+        except RuntimeError:
+            logger.exception('request failed')
+        server.started = True
+
+    with patch.object(uvicorn.Server, 'run', observe):
+        main()
 
 
 class WebSettingsTests(unittest.TestCase):
@@ -73,6 +98,26 @@ class WebSettingsTests(unittest.TestCase):
                 main()
                 self.assertEqual(run.call_args.kwargs['port'], expected)
                 self.assertEqual(app.call_args.kwargs['listener']['port'], expected)
+
+    def test_cli_configures_safe_warning_logging(self):
+        # dictConfig replaces global handlers, so exercise it in a fresh interpreter.
+        result = subprocess.run(
+            [sys.executable, '-B', '-c',
+             'from develop_tools.test.test_webui_settings import _probe_server_logging; _probe_server_logging()',
+             '--api-only', '--host', '127.0.0.1', '--port', '22346'],
+            cwd=Path(__file__).resolve().parents[2],
+            env=dict(os.environ, YAB_DATA_DIR=str(self.scratch), YAB_LOG_ROOT=str(self.scratch),
+                     WEB_CONCURRENCY='1', YAB_DESKTOP_UPDATE_TOKEN=''),
+            capture_output=True, encoding='utf-8', timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), ['warning', False, False, False])
+        self.assertIn('ordinary warning', result.stderr)
+        self.assertIn('filtered [***]', result.stderr)
+        self.assertIn('request failed', result.stderr)
+        self.assertIn('RuntimeError', result.stderr)
+        for unexpected in ('below threshold', 'private-marker', 'exception-marker', 'Traceback', '\x1b'):
+            self.assertNotIn(unexpected, result.stdout + result.stderr)
 
     def test_authenticated_http_and_websocket_save_without_changing_active_listener(self):
         token = secrets.token_urlsafe(32)

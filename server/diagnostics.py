@@ -185,6 +185,10 @@ class Journal:
 
 
 class SafeFormatter(logging.Formatter):
+    def __init__(self, *, use_colors: bool = False):
+        # Uvicorn passes this flag even when disabled. Always format as plain text.
+        super().__init__()
+
     def format(self, record):
         return redact(super().format(record))
 
