@@ -26,6 +26,21 @@
 
 定时检查安排在每周一 18:00 和周四 15:00。周一可查到国际服常规更新详情，周四继续核对国服预告和临时公告。
 
+### 2026 年 12 月 21 日排期与适配依据
+
+以下为北京时间，次年日期为 2027 年。公告排期和脚本支持分别核对，关卡、兑换和网页任务截止见[活动使用说明](../../usage_doc/activity.md)。本次没有取得可确认更替的已登录画面，不切换默认活动。
+
+- 国服：[魔法少女](https://bluearchive-cn.com/news/2047)已进入公告期，默认仍是已结束的 `ForWhomTheArtIsForTheFateofDecorativePaintingandAesthetics`。`JP_2025_10_22` 是日服历史资料（10 故事、12 任务），没有对应国服入口，不能直接复用。需核对国服轮播入口、活动标题与日期、故事、任务、挑战及抽卡玩法。
+- 国际服：[12 月 21 日公布的更新详情](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606189)确认接档复刻，未改[潜入海洋](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3596101)的关卡与兑换期限。`DiveIntoOcean` 仍为默认。复刻对应 `ThePromiseOfTheSummerSky`，不是 `SummerSkysWishes`。历史模块、9 故事、12 任务及英文、繁中、韩文三套入口和坐标均在；[韩文公告](https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3598952)排期一致。待复核新入口、页签、关卡及小游戏，不能把旧素材算作复刻实测。
+- 国服后续：[维护说明](https://bluearchive-cn.com/news/2048)将「月华梦骚」列为预加载。[日程笔记](https://bluearchive-cn.com/news/2035)预告该复刻为 12 月 31 日 14:00 至 1 月 7 日 13:59，开场时「寻找隐藏的遗产」加入常驻回顾。1 月 7 日维护后「学漫同人物语」加入常驻回顾，「冬日天空下的文艺复兴」开放至 1 月 21 日 13:59；「Serenade Promenade」复刻为 1 月 21 日维护后至 2 月 4 日 13:59。预告不作为切换依据。
+
+#### 加倍日程（非剧情关卡）
+
+- [国服掉落 2 倍](https://bluearchive-cn.com/news/2036)：均为首日 04:00 至末日 03:59。悬赏通缉和日程 12 月 17 日至 24 日，学院交流会 12 月 24 日至 31 日。
+- [国服后续 2 倍预告](https://bluearchive-cn.com/news/2035)：同一时段。普通任务 12 月 31 日至 1 月 4 日、1 月 28 日至 2 月 1 日；困难任务 1 月 4 日至 7 日、2 月 1 日至 4 日；悬赏通缉和日程 1 月 7 日至 14 日、21 日至 28 日；学院交流会 1 月 7 日至 14 日、1 月 28 日至 2 月 4 日；特别委托 1 月 14 日至 21 日。
+- [国际服 12 月加倍](https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=3587150)：均为首日 03:00 至末日 02:59。特别委托 12 月 1 日至 8 日、普通任务 1 日至 5 日、困难任务 5 日至 8 日为 3 倍，均已结束。日程和学院交流会 8 日至 15 日、普通任务 15 日至 19 日、困难任务 19 日至 22 日、悬赏通缉 22 日至 29 日、特别委托 29 日至 1 月 5 日为 2 倍。账号经验 2 倍另为 12 月 5 日至 7 日、12 日至 14 日、19 日至 21 日，已结束。
+- [国际服频道纪念赠礼](https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=3604360)为 12 月 17 日 09:00 至 24 日 22:59 登录发信，不是待适配的活动图。
+
 ## 活动配置
 
 ### 国际服真琴夏日活动适配记录
@@ -83,7 +98,7 @@
 
 **note**: 
 1. 国际服需要同时更新英文, 繁体中文, 韩文的图像
-2. 活动结束后将`core/config/default_config.py`中, `"current_game_activity"`字段设置为`null`
+2. 用同区服已登录画面核对主页入口、标题、日期和关卡。确认活动更替后再切换对应区服的 `current_game_activity`，确认没有接档活动时设为 `null`。保留历史素材、模块和关卡，运行 `python -B -m develop_tools.run_offline_tests --suite activity`。只有兑换入口或预告时不要据此切换。
 
 ## 配置文件字段含义
 ### `"total_story"`
