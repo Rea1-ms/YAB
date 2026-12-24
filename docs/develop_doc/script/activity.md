@@ -26,6 +26,20 @@
 
 定时检查安排在每周一 18:00 和周四 15:00。周一可查到国际服常规更新详情，周四继续核对国服预告和临时公告。
 
+### 2026 年 12 月 24 日活动排期与适配依据
+
+以下为北京时间，1 月为 2027 年。关卡、网页任务与兑换期限见[活动使用说明](../../usage_doc/activity.md)。
+
+- 国际服：[维护结束时间](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606183)从 12 月 22 日 14:00 提前至 13:30。[夏空复刻](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606189)与[韩文公告](https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3598952)的关卡、兑换截止一致，较 12 月 21 日预告未变。历史模块是 `ThePromiseOfTheSummerSky`，不是 `SummerSkysWishes`。已有 9 个故事、12 个任务及英文、繁中、韩文入口素材和坐标，尚未核实复刻版的轮播入口、页签和关卡，不能据此启用或认定支持小游戏。默认 `DiveIntoOcean` 已过期。
+- 国服：[魔法少女](https://bluearchive-cn.com/news/2047)排期未变。`JP_2025_10_22` 的 10 个故事、12 个任务和日服素材不能替代国服画面，抽卡小游戏也需单独核实。默认 `ForWhomTheArtIsForTheFateofDecorativePaintingandAesthetics` 已过期。
+- [国服维护说明](https://bluearchive-cn.com/news/2048)仅预加载「月华梦骚」。按[日程笔记](https://bluearchive-cn.com/news/2035)，复刻预定 12 月 31 日 14:00 至 1 月 7 日 13:59，「寻找隐藏的遗产」同期加入常驻回顾。1 月 7 日维护后「学漫同人物语」加入回顾，「冬日天空下的文艺复兴」开放至 1 月 21 日 13:59；「Serenade Promenade」复刻预定 1 月 21 日维护后至 2 月 4 日 13:59。
+
+#### 掉落、经验和登录赠礼（非活动图）
+
+- [国际服双倍](https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=3587150)：账号经验和困难任务分别于 12 月 21 日、22 日 02:59 结束。悬赏通缉为 12 月 22 日 03:00 至 29 日 02:59，特别委托为 12 月 29 日 03:00 至 1 月 5 日 02:59。
+- 国际服[频道纪念赠礼](https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=3604360)登录期至 12 月 24 日 22:59；[圣诞赠礼](https://forum.nexon.com/bluearchive-en/board_view?board=3028&thread=3609681)为 12 月 24 日 09:00 至 31 日 22:59，登录后通过邮件发放 300 青辉石，邮件保留 7 天。
+- [国服双倍](https://bluearchive-cn.com/news/2036)：悬赏通缉和日程于 12 月 24 日 03:59 结束，学院交流会为 12 月 24 日 04:00 至 31 日 03:59。日程笔记预告普通任务为 12 月 31 日 04:00 至 1 月 4 日 03:59，困难任务为 1 月 4 日 04:00 至 7 日 03:59。
+
 ## 活动配置
 
 ### 国际服真琴夏日活动适配记录
@@ -83,7 +97,7 @@
 
 **note**: 
 1. 国际服需要同时更新英文, 繁体中文, 韩文的图像
-2. 活动结束后将`core/config/default_config.py`中, `"current_game_activity"`字段设置为`null`
+2. 用同服已登录画面核对主页入口、标题、日期和关卡。确认更替后再切换该服的 `current_game_activity`，确认没有接档活动时设为 `null`。预告、预加载、常驻回顾或仅剩兑换均不能证明新关卡已开放。保留历史模块、素材和关卡，运行 `python -B -m develop_tools.run_offline_tests --suite activity`。
 
 ## 配置文件字段含义
 ### `"total_story"`
