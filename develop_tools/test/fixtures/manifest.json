@@ -73,6 +73,28 @@
         "description": "既有裁剪样本，原图来源未记录"
       }
     },
+    "global_new_product_notice": {
+      "path": "global_new_product_notice.png",
+      "sha256": "90b09ff4f01d08bb2840948a94b40865aeae6a9e67fb6b9faba7137040b57284",
+      "size": [1280, 720],
+      "scene": "国际服英文单礼包新品上架提示：价格、Confirm 与 Shortcut，未显示账号信息",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_product_notice_blocks_arena_navigation_until_dismissed",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_product_notice_requires_close_card_and_buttons",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_product_notice_retries_close_until_home"
+      ],
+      "source": {
+        "filename": "Scrcpy-20261223-210139-133.png",
+        "sha256": "eae031d9553c50a3c199859cd78c815cc873a12c761ca6daa80cbe7526bcf2b3",
+        "registered_on": "2026-12-24",
+        "captured_on": null,
+        "language": "en-us",
+        "description": "用户提供的卡点截图，移除元数据，保留完整画面。"
+      },
+      "redactions": []
+    },
     "global_news_detail_20261115": {
       "path": "global_news_detail_20261115.png",
       "sha256": "387648a9a5c21d1437814e002841a92c8592fde55deb4db877c6dcee274ad5bc",
@@ -797,6 +819,7 @@
       "server": "Global",
       "kind": "redacted_capture",
       "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_product_notice_retries_close_until_home",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_reported_home_is_recognized_through_native_capture",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_reference_rgb_and_yab_bgr_preserve_the_same_colors",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_adb_nc_home_colors_match_png_for_supported_pixel_formats"

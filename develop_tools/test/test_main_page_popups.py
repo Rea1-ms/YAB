@@ -16,7 +16,7 @@ from core import image, picture, position
 from core.exception import FunctionCallTimeout, GameUnderMaintenance, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
 from develop_tools.test.offline_support import FrameReplay, ReplayClock, load_fixture
 from module import collect_daily_free_power as free_power
-from module import google_play_update, restart
+from module import arena, google_play_update, restart
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIERS = ('Global_en-us', 'Global_zh-tw', 'Global_ko-kr')
@@ -612,6 +612,42 @@ class MainPagePopupTests(unittest.TestCase):
         worker.to_main_page()
         worker.click.assert_called_once_with(1214, 43, wait_over=True)
         self.assertEqual(worker.replay.index, 1)
+
+    def test_new_product_notice_retries_close_until_home(self):
+        notice = load_fixture('global_new_product_notice')
+        home = load_fixture('global_home_mumu_20261113')
+        for identifier in IDENTIFIERS:
+            for ratio in (.75, 1, 1.5, 2):
+                with (self.subTest(identifier=identifier, ratio=ratio),
+                      self.android_worker([notice] * 6 + [home], ratio, identifier) as worker):
+                    worker.project_dir = str(ROOT)
+                    self.assertTrue(worker.init_rgb())
+                    worker.to_main_page()
+                    close = call(int(936 * ratio), int(96 * ratio))
+                    self.assertEqual(worker.control.click.call_args_list, [close, close])
+                    self.assertEqual([action['frame'] for action in worker.replay.actions], [0, 5])
+                    self.assertEqual(worker.replay.index, 6)
+
+    def test_new_product_notice_blocks_arena_navigation_until_dismissed(self):
+        notice = load_fixture('global_new_product_notice')
+        # Simulate a different product with the lobby marker still visible behind the notice.
+        notice[138:336, 516:764] = 0
+        notice[372:402, 576:716] = 0
+        notice[:6, :6] = (3, 2, 1)
+        worker = self.worker([notice, notice])
+        with self.assertRaisesRegex(AssertionError, '回放帧已用完'):
+            arena.to_tactical_challenge(worker)
+        worker.click.assert_called_once_with(936, 96, wait_over=True)
+
+    def test_new_product_notice_requires_close_card_and_buttons(self):
+        for area in ((916, 76, 956, 116), (512, 360, 576, 416), (604, 504, 676, 596)):
+            with self.subTest(missing=area):
+                frame = load_fixture('global_new_product_notice')
+                x1, y1, x2, y2 = area
+                frame[y1:y2, x1:x2] = 0
+                worker = self.worker([frame])
+                self.assertFalse(picture.handle_global_main_page_overlay(worker))
+                worker.click.assert_not_called()
 
     def test_launch_prompt_checks_suppression_then_closes_without_logging_in(self):
         for ratio in (1, 2):

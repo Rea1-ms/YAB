@@ -242,6 +242,11 @@ def handle_global_main_page_overlay(self, before_reaction=None):
             or image.compare_image(self, 'main_page_news-webview-detail'))
             and image.compare_image(self, 'main_page_news-webview-close')):
         feature, click = 'main_page_news-webview', (1214, 43)
+    # Single-product notice: require the price tag and both button edges, not just a generic X.
+    elif (image.compare_image(self, 'main_page_new-product-close')
+            and image.compare_image(self, 'main_page_new-product-card')
+            and image.compare_image(self, 'main_page_new-product-buttons')):
+        feature, click = 'main_page_new-product-close', (936, 96)
     elif image.compare_image(self, 'main_page_login-store'):
         if image.compare_image(self, 'main_page_login-store-session-unchecked', threshold=0.95):
             feature, click = 'main_page_login-store-session-unchecked', (572, 610)
