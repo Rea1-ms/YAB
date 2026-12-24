@@ -13,6 +13,8 @@ from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInterna
 if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
 
+_BLACK_SCREEN_TIMEOUT = 60
+
 
 def co_detect(
     self: Baas_thread,
@@ -68,6 +70,7 @@ def co_detect(
 
     # Initialize variables
     fail_cnt = 0
+    black_since = None
     self.last_click_time = 0
     self.last_click_position = (0, 0)
     self.last_click_name = ""
@@ -100,6 +103,8 @@ def co_detect(
                 if play_handled:
                     raise RequestHumanTakeOver('返回游戏后仍要求商店更新，请检查客户端版本。')
                 google_play_update.handle(self)
+                black_since = None
+                fail_cnt = 0
                 skip_first_screenshot = True
                 play_handled = True
                 feature_last_appear_time = time.time()
@@ -117,6 +122,20 @@ def co_detect(
 
         # loading check
         color.wait_loading(self)
+
+        # A transition can be black. Never probe it, but keep checking the
+        # foreground package and let a persistent black screen trigger recovery.
+        if tentative_click and not self.latest_img_array.any():
+            fail_cnt = 0
+            now = time.monotonic()
+            if black_since is None:
+                black_since = now
+            elif now - black_since >= _BLACK_SCREEN_TIMEOUT:
+                message = f"画面连续全黑 {int(now - black_since)} 秒，停止试探点击并请求恢复游戏"
+                self.logger.warning(message)
+                raise FunctionCallTimeout(message)
+            continue
+        black_since = None
 
         # A blocking store error must not be dismissed by generic popup handling.
         if img_errors:
@@ -187,19 +206,16 @@ def co_detect(
                         self.last_click_position = (click[0], click[1])
                         self.last_click_name = img_feature
                     break
-        if not matched and not deal_with_pop_ups(self, pop_ups_rgb_reactions, pop_ups_img_reactions):
-            if tentative_click:
-                fail_cnt += 1
-                if fail_cnt > max_fail_cnt:
-                    self.logger.info(
-                        f"Performing tentative click @ ({tentative_x},{tentative_y}) due to recognition failure.")
-                    self.click(tentative_x, tentative_y)
-
-                    # if recognition failed for too many times, then preform a tentative click and take a break.
-                    time.sleep(self.screenshot_interval * 5)
-                    # fail_cnt = 0
-        if matched:
+        if matched or deal_with_pop_ups(self, pop_ups_rgb_reactions, pop_ups_img_reactions):
             fail_cnt = 0
+        elif tentative_click:
+            fail_cnt += 1
+            if fail_cnt > max_fail_cnt:
+                self.logger.info(
+                    f"Performing tentative click @ ({tentative_x},{tentative_y}) due to recognition failure.")
+                self.click(tentative_x, tentative_y)
+                fail_cnt = 0
+                time.sleep(self.screenshot_interval * 5)
 
     if not self.flag_run:
         raise RequestHumanTakeOver("Request Human Take Over.")

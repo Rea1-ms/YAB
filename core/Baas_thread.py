@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import psutil
 import requests
+from adbutils.errors import AdbError
 
 import module.explore_tasks.explore_task
 from core import position, picture, utils
@@ -27,6 +28,7 @@ from core.device.uiautomator2_client import U2Client
 from core.exception import GameUnderMaintenance, RequestHumanTakeOver, FunctionCallTimeout, PackageIncorrect, LogTraceback
 from core.notification import toast
 from core.pushkit import push
+from core.redact import redact
 from core.scheduler import Scheduler
 
 func_dict = {
@@ -634,59 +636,46 @@ class Baas_thread:
         return False
 
     def deal_with_package_incorrect(self, curr_pkg):
-        """
-            1. no exception
-        """
         if not self.flag_run:
             return False
-        self.logger.info("Handle package incorrect")
-        self.logger.warning("Package incorrect")
-        self.logger.warning("Expected: " + self.package_name)
-        self.logger.warning("Get     : " + curr_pkg)
-        self.logger.warning("Restarting game")
-        for i in range(0, 3):
-            if not self.flag_run:
-                return False
-            if i != 0:  # skip first time check
-                package = self.connection.get_current_package()
-                if package == self.package_name:
-                    self.logger.info("current app is target app, close the game and call task restart")
-                    self.connection.close_current_app(package)
-            try:
-                func_dict['restart'](self)
-                return True
-            except GameUnderMaintenance:
-                raise
-            except RequestHumanTakeOver:
-                return False
-            except Exception as e:
-                pass
-        return False
+        self.logger.warning(f"Package incorrect: expected {self.package_name}, got {curr_pkg}")
+        return self._recover_game(curr_pkg)
 
     def deal_with_func_call_timeout(self):
-        """
-            deal with co_detect function time out with following logic
-            1.current app is target app --> close the game and call task restart
-            2.current app is not target app --> call task restart
-            3.this func will not raise exception
-        """
         if not self.flag_run:
             return False
         self.logger.info("Handle function call timeout")
         package = self.connection.get_current_package()
         if package != self.package_name:
-            self.deal_with_package_incorrect(package)
-        else:
-            for i in range(0, 3):
-                self.logger.info("current app is target app, close the game and call task restart")
-                self.connection.close_current_app(package)
+            return self.deal_with_package_incorrect(package)
+        return self._recover_game(package)
+
+    def _recover_game(self, package):
+        """Retry a full restart, never force-stop a different foreground app."""
+        for attempt in range(1, 4):
+            if not self.flag_run:
+                return False
             try:
-                func_dict['restart'](self)
-                return True
-            except GameUnderMaintenance:
-                raise
-            except Exception as e:
-                pass
+                if attempt > 1:
+                    package = self.connection.get_current_package()
+                    if not self.flag_run:
+                        return False
+                if package == self.package_name:
+                    self.connection.close_current_app(package)
+                    if not self.flag_run:
+                        return False
+                if func_dict['restart'](self):
+                    return True
+                reason = "restart returned False"
+            except (FunctionCallTimeout, PackageIncorrect, AdbError, OSError, RuntimeError,
+                    RequestHumanTakeOver) as exc:
+                if not self.flag_run:
+                    return False
+                reason = f"{type(exc).__name__}: {redact(exc)}"
+                if isinstance(exc, RequestHumanTakeOver):
+                    self.logger.warning(f"游戏恢复中止（{attempt}/3）：{reason}")
+                    return False
+            self.logger.warning(f"游戏恢复失败（{attempt}/3）：{reason}")
         return False
 
     def push_and_log_error_msg(self, title, message):

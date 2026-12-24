@@ -13,7 +13,7 @@ from core.Baas_thread import Baas_thread
 
 # isort: split
 from core import image, picture, position
-from core.exception import GameUnderMaintenance, OcrInternalError, RequestHumanTakeOver
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
 from develop_tools.test.offline_support import FrameReplay, ReplayClock, load_fixture
 from module import collect_daily_free_power as free_power
 from module import google_play_update, restart
@@ -278,6 +278,55 @@ class MainPagePopupTests(unittest.TestCase):
                 self.assertFalse(image.compare_image(worker, 'main_page_game-download-resource-notice2'))
         worker = self.worker([self.frame('store')])
         self.assertFalse(image.compare_image(worker, 'main_page_game-download-resource-notice2'))
+
+    def test_black_launch_recovers_without_clicking_and_reaches_home(self):
+        frames = [self.frame('empty')] * 4 + [self.frame('home')]
+        with self.android_worker(frames) as worker, patch.object(restart, 'check_need_restart', return_value=False):
+            worker.replay.step = 20
+            worker.u2.app_current.side_effect = lambda: {
+                'package': worker.package_name if worker.replay.index == 4 else 'com.android.launcher3'}
+            self.assertTrue(worker.solve('restart'))
+            self.assertEqual(worker.replay.index, 4)
+            worker.control.click.assert_not_called()
+            worker.connection.close_current_app.assert_called_once_with(worker.package_name)
+            self.assertEqual(worker.u2.app_start.call_count, 2)
+            worker.push_and_log_error_msg.assert_not_called()
+
+    def test_persistent_black_screen_times_out_without_a_single_probe(self):
+        worker = self.worker([self.frame('empty')] * 13)
+        worker.replay.step = 5
+        with self.assertRaisesRegex(FunctionCallTimeout, '全黑'):
+            worker.to_main_page()
+        self.assertEqual(worker.replay.index, 12)
+        worker.click.assert_not_called()
+
+    def test_black_screen_still_checks_the_foreground_package(self):
+        with self.android_worker([self.frame('empty')] * 3) as worker:
+            worker.replay.step = 15
+            worker.connection.get_current_package.return_value = 'other.app'
+            with self.assertRaisesRegex(PackageIncorrect, 'other.app'):
+                worker.to_main_page()
+            worker.control.click.assert_not_called()
+
+    def test_visible_frame_breaks_black_streak_even_on_a_dark_screen(self):
+        black = self.frame('empty')
+        dark = black.copy()
+        dark[100, 100, 0] = 1
+        worker = self.worker([black, black, dark, black, black, self.frame('home')])
+        worker.replay.step = 25
+        self.assertEqual(picture.co_detect(worker, 'main_page', tentative_click=True,
+                                           max_fail_cnt=1), 'main_page')
+        worker.click.assert_not_called()
+
+    def test_probes_require_fresh_consecutive_misses(self):
+        unknown = self.frame('empty')
+        unknown[100, 100] = 255
+        frames = [unknown] * 5 + [self.frame('empty')] + [unknown] * 4 + [self.frame('home')]
+        worker = self.worker(frames)
+        self.assertEqual(picture.co_detect(worker, 'main_page', tentative_click=True,
+                                           max_fail_cnt=2), 'main_page')
+        self.assertEqual([(a['frame'], a['position']) for a in worker.replay.actions],
+                         [(2, [1238, 45]), (8, [1238, 45])])
 
     def test_android_start_confirms_both_downloads_with_scaled_device_clicks(self):
         frames = ([load_fixture('global_download_essential')] * 3 + [self.frame('empty')] * 2
