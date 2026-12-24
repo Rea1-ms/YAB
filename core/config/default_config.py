@@ -3586,7 +3586,7 @@ STATIC_DEFAULT_CONFIG = '''
     },
     "current_game_activity": {
         "CN": "ForWhomTheArtIsForTheFateofDecorativePaintingandAesthetics",
-        "Global": "DiveIntoOcean",
+        "Global": "ThePromiseOfTheSummerSky",
         "JP": "HighlanderRailroadExplosionIncident"
     },
     "dailyGameActivity": {

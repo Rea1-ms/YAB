@@ -30,7 +30,7 @@
 
 以下为北京时间，1 月为 2027 年。关卡、网页任务与兑换期限见[活动使用说明](../../usage_doc/activity.md)。
 
-- 国际服：[维护结束时间](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606183)从 12 月 22 日 14:00 提前至 13:30。[夏空复刻](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606189)与[韩文公告](https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3598952)的关卡、兑换截止一致，较 12 月 21 日预告未变。历史模块是 `ThePromiseOfTheSummerSky`，不是 `SummerSkysWishes`。已有 9 个故事、12 个任务及英文、繁中、韩文入口素材和坐标，尚未核实复刻版的轮播入口、页签和关卡，不能据此启用或认定支持小游戏。默认 `DiveIntoOcean` 已过期。
+- 国际服：[维护结束时间](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606183)从 12 月 22 日 14:00 提前至 13:30。[夏空复刻](https://forum.nexon.com/bluearchive-en/board_view?board=3217&thread=3606189)与[韩文公告](https://forum.nexon.com/bluearchive/board_view?board=1076&thread=3598952)的关卡、兑换截止一致，较 12 月 21 日预告未变。默认活动为 `ThePromiseOfTheSummerSky`。英文客户端已确认大厅轮播、活动日期、Story 01（Tea Party Terrace）和 Quest 01（Nagisa Driveway Entrance）。沿用原版 9 个故事、12 个任务的数据，未逐关实测。未见挑战页，小游戏需手动完成。
 - 国服：[魔法少女](https://bluearchive-cn.com/news/2047)排期未变。`JP_2025_10_22` 的 10 个故事、12 个任务和日服素材不能替代国服画面，抽卡小游戏也需单独核实。默认 `ForWhomTheArtIsForTheFateofDecorativePaintingandAesthetics` 已过期。
 - [国服维护说明](https://bluearchive-cn.com/news/2048)仅预加载「月华梦骚」。按[日程笔记](https://bluearchive-cn.com/news/2035)，复刻预定 12 月 31 日 14:00 至 1 月 7 日 13:59，「寻找隐藏的遗产」同期加入常驻回顾。1 月 7 日维护后「学漫同人物语」加入回顾，「冬日天空下的文艺复兴」开放至 1 月 21 日 13:59；「Serenade Promenade」复刻预定 1 月 21 日维护后至 2 月 4 日 13:59。
 

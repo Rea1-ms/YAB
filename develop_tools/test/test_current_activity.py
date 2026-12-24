@@ -44,9 +44,28 @@ class CurrentActivityTests(unittest.TestCase):
         frame[:6, :6] = (3, 2, 1)
         return frame
 
-    def test_global_default_selects_dive_into_ocean(self):
+    def test_summer_rerun_navigation(self):
         activity = json.loads(STATIC_DEFAULT_CONFIG)['current_game_activity']['Global']
-        self.assertEqual(activity, 'DiveIntoOcean')
+        home, story, quest = [load_fixture('global_summer_rerun_' + scene)
+                              for scene in ('home', 'story', 'quest')]
+        for ratio in RATIOS:
+            for identifier in popup_tests.IDENTIFIERS:
+                with self.subTest(identifier=identifier, ratio=ratio), self.worker(
+                        [home], ratio, identifier, activity=activity) as worker:
+                    self.assertTrue(image.compare_image(worker, 'activity_enter1'))
+                    if identifier == 'Global_en-us':
+                        self.assertTrue(image.compare_image(worker, 'activity_enter3'))
+            with self.subTest(ratio=ratio), self.worker(
+                    [home, story, quest, story], ratio, activity=activity) as worker:
+                activity_utils.to_activity(worker, 'mission')
+                activity_utils.to_activity(worker, 'story', skip_first_screenshot=True)
+                self.assertEqual(worker.control.click.call_args_list, [
+                    call(int(x * ratio), int(y * ratio))
+                    for x, y in [(1196, 195), (1200, 91), (936, 89)]
+                ])
+
+    def test_summer_rerun_challenge_is_manual(self):
+        activity = 'ThePromiseOfTheSummerSky'
         worker = SimpleNamespace(current_game_activity=activity, logger=Mock())
         self.assertTrue(explore_activity_challenge.implement(worker))
         worker.logger.info.assert_any_call("本期挑战关需要手动完成。")

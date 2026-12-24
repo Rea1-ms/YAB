@@ -952,6 +952,57 @@
         "description": "用户提供的 Scrcpy-20261208-205826-623.png，仅保留区域 (20, 150, 618, 516)，其余遮盖"
       }
     },
+    "global_summer_rerun_home": {
+      "path": "global_summer_rerun_home.png",
+      "sha256": "b9a43366173ddec6f19ee3a89aec1adc6bf40d7e2f1bb76825be12ba66a6f778",
+      "size": [1280, 720],
+      "scene": "国际服夏空复刻：大厅双入口",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": ["develop_tools.test.test_current_activity.CurrentActivityTests.test_summer_rerun_navigation"],
+      "source": {
+        "filename": "weekly-global-1224-view.png.full.png.home.png",
+        "sha256": "340889985bf6cba5dc23ff8e66b869be40bea3a561a5fecbc945d304235e7ffd",
+        "registered_on": "2026-12-24",
+        "captured_on": "2026-12-24",
+        "language": "en-us"
+      },
+      "redactions": [[0, 0, 300, 90], [460, 0, 1140, 74], [935, 640, 1150, 720]]
+    },
+    "global_summer_rerun_story": {
+      "path": "global_summer_rerun_story.png",
+      "sha256": "976d7ea4462697174f249460851cfef39ea9817f3f082d7ea75970ad0c88ffb4",
+      "size": [1280, 720],
+      "scene": "国际服夏空复刻：故事页",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": ["develop_tools.test.test_current_activity.CurrentActivityTests.test_summer_rerun_navigation"],
+      "source": {
+        "filename": "weekly-global-1224-view.png.full.png.story.png",
+        "sha256": "0098ecc983ed46a4636434fc3f26ced0659b015669992c1a5d05035a17fd77d7",
+        "registered_on": "2026-12-24",
+        "captured_on": "2026-12-24",
+        "language": "en-us"
+      },
+      "redactions": [[460, 0, 1140, 74]]
+    },
+    "global_summer_rerun_quest": {
+      "path": "global_summer_rerun_quest.png",
+      "sha256": "84a89d04b334fb65df35842cfeb9c28e5022a6db40a915160e25ff3554292840",
+      "size": [1280, 720],
+      "scene": "国际服夏空复刻：任务页",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": ["develop_tools.test.test_current_activity.CurrentActivityTests.test_summer_rerun_navigation"],
+      "source": {
+        "filename": "weekly-global-1224-view.png.full.png.quest.png",
+        "sha256": "8ed5e9342b95be53a2a644aff31a8106585d921d08811f121f7bff67dd1b44d0",
+        "registered_on": "2026-12-24",
+        "captured_on": "2026-12-24",
+        "language": "en-us"
+      },
+      "redactions": [[460, 0, 1140, 74]]
+    },
     "global_dive_into_ocean_home": {
       "path": "global_dive_into_ocean_home.png",
       "sha256": "a58c7a3d79043362488578babff526fe4727b079964ef3772ff6957088b7306e",
