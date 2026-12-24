@@ -79,6 +79,18 @@ class ShopSelectionTests(unittest.TestCase):
     def flags(self, *indices, length=24):
         return np.array([int(i + 1 in indices) for i in range(length)])
 
+    def test_invalid_columns_stop_before_selection(self):
+        for columns in [[0, 1, 2, 3, 4], [-1, 0, 1, 2, 3], [0, 0, 1, 2, 3]]:
+            items = [((x, 300), True, 'creditpoints') for x in columns]
+            with (patch.object(shop, 'get_item_position', return_value=(items, [(300, len(columns))])),
+                  patch.object(shop, 'ensure_choose') as choose, self.assertRaises(RuntimeError)):
+                shop.buy(self.worker(), np.array([1, 0, 0, 0]))
+            choose.assert_not_called()
+
+    def test_refresh_bounds(self):
+        for value, count in [('2', 2), (-1, 0), ('bad', 0), (100, 3), (None, 0)]:
+            self.assertEqual(shop.refresh_count(value), count)
+
     def test_items_22_and_24_keep_their_column_numbers(self):
         worker = self.worker()
         with patch.object(shop, 'get_item_position', return_value=self.row()), \

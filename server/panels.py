@@ -409,6 +409,7 @@ PANELS = [
                               {'label': '开始推主线剧情', 'task': 'main_story'},
                               {'label': '开始推小组剧情', 'task': 'group_story'},
                               {'label': '开始推支线剧情', 'task': 'mini_story'},
+                              {'label': '开始推活动回顾剧情', 'task': 'event_recap_story'},
                           ]),
                    ),
         ],

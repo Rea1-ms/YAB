@@ -528,6 +528,27 @@ class MainPagePopupTests(unittest.TestCase):
         self.assertTrue(picture.handle_global_main_page_overlay(worker))
         worker.click.assert_called_once_with(1173, 75, wait_over=True)
 
+    def test_global_one_time_prompts_and_skip_variants(self):
+        for identifier in IDENTIFIERS:
+            for suffix, click in [('notice2', (936, 96)), ('welcome-reward', (640, 548)),
+                                  ('skip-notice', (762, 507)), ('skip-notice-alt', (762, 507))]:
+                if suffix == 'skip-notice-alt' and identifier == 'Global_zh-tw':
+                    continue
+                key = 'main_page_' + suffix
+                with self.subTest(identifier=identifier, suffix=suffix):
+                    if not suffix.startswith('skip'):
+                        self.assertEqual(picture.GAME_ONE_TIME_POP_UPS['Global'][key], click)
+                        self.assertNotIn(key, picture.GAME_ONE_TIME_POP_UPS['JP'])
+                        self.assertNotIn(key, picture.GAME_ONE_TIME_POP_UPS['CN'])
+                    frame = self.frame('empty')
+                    left, top, right, bottom = position.get_area(identifier, key)
+                    self.assertFalse(image.compare_image(self.worker([frame], identifier), key))
+                    frame[top:bottom, left:right] = cv2.resize(self.templates[identifier][key],
+                                                               (right-left, bottom-top))
+                    worker = self.worker([frame, frame, self.frame('home')], identifier)
+                    worker.to_main_page()
+                    worker.click.assert_called_once_with(*click)
+
     def test_news_ui_is_recognized_independently_of_game_language_and_resolution(self):
         for identifier in IDENTIFIERS:
             for ratio in (.75, 1, 1.5, 2):

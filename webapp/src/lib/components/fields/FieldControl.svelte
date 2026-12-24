@@ -96,7 +96,27 @@
     onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'shop_checklist'}
-  <ShopChecklist rows={shopRows} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  {#if field.key && args[field.key + 'NeedsReview']}
+    <p role="status">
+      {$t('商品目录或勾选已变化，已暂停购买。旧勾选序号')}
+      {Array.isArray(value)
+        ? value.flatMap((v, i) => (v === 1 || v === true ? [i + 1] : [])).join(', ')
+        : '—'}
+    </p>
+    <button
+      type="button"
+      onclick={() =>
+        void saveFieldValue(
+          dir,
+          field,
+          shopRows.map(() => 0),
+        )}
+    >
+      {$t('清空旧勾选，重新选择')}
+    </button>
+  {:else}
+    <ShopChecklist rows={shopRows} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  {/if}
 {:else if field.type === 'ordered_checklist'}
   <OrderedChecklist
     options={toPlainStrings(field.options)}

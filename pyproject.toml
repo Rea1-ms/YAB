@@ -36,7 +36,7 @@ license = { text = "GPL-3.0-only" }
 # 仅保留给旧版冻结打包脚本，桌面发行不安装此组。
 legacy-build = ["pyinstaller"]
 
-# 仅在同步原仓库后更新此基准，保留原仓库的版本与提交。
+# 选择性移植验证通过后记录本轮上限，保留原始版本。
 [tool.yab.upstream]
 repository = "https://github.com/pur1fying/blue_archive_auto_script"
 version = "1.4.3"

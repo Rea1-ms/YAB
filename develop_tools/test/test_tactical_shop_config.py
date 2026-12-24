@@ -114,7 +114,7 @@ class TacticalShopConfigTests(unittest.TestCase):
     def test_bootstrap_persists_migration_without_changing_other_settings(self):
         old = self.write_config()
         check_and_update_user_config('account')
-        expected = {**old, 'TacticalChallengeShopList': [1, 1] + [0] * 15, 'schemaVersion': 1}
+        expected = {**old, 'TacticalChallengeShopCatalog': PRICES['Global'], 'TacticalChallengeShopList': [1, 1] + [0] * 15, 'schemaVersion': 1}
         self.assertEqual(self.read_config(), expected)
         check_and_update_user_config('account')
         self.assertEqual(self.read_config(), expected)
@@ -157,7 +157,8 @@ class TacticalShopConfigTests(unittest.TestCase):
         self.assertEqual(self.read_config()['TacticalChallengeShopList'], [0] * 6 + [1, 1] + [0] * 8)
 
     def test_server_switch_does_not_replace_miyu_with_another_product(self):
-        self.write_config(flags=[1, 1, 1] + [0] * 14)
+        self.write_config(flags=[0] * 17)
+        ConfigSet('account').set('TacticalChallengeShopList', [1, 1, 1] + [0] * 14)
         ConfigSet('account').set('server', '官服')
         self.assertEqual(selected_rows(self.read_config()['TacticalChallengeShopList'], PRICES['CN']),
                          [('30AP', 15), ('60AP', 30)])
@@ -229,6 +230,12 @@ class TacticalShopConfigTests(unittest.TestCase):
 
 
 class TacticalShopPurchaseTests(unittest.TestCase):
+    def setUp(self):
+        # Boundary reload uses real temporary profiles in test_shop_catalog.
+        gate = patch.object(shop, 'refresh_shop', return_value=True)
+        gate.start()
+        self.addCleanup(gate.stop)
+
     def worker(self, flags):
         return SimpleNamespace(
             config=SimpleNamespace(TacticalChallengeShopList=flags, TacticalChallengeShopRefreshTime=0),
