@@ -79,8 +79,16 @@ def implement(self, run=None):
             if page.startswith("create_phase") or page == "create_select-node":
                 select_node(self, run.phase)
         else:
-            run.phase = 1
-            if not create_phase(self, 1):
+            # On re-entry the same material list can belong to a fresh or resumed slot.
+            if run.phase > 1:
+                phases = [phase for phase in (1, run.phase) if picture.match_any_img_feature(
+                    self, [f"create_start-phase-{phase}-grey", f"create_start-phase-{phase}-bright"])]
+                if len(phases) != 1:
+                    return _unknown_progress(self)
+                run.phase = phases[0]
+            else:
+                run.phase = 1
+            if not create_phase(self, run.phase):
                 break
 
         while run.phase < max_phase:

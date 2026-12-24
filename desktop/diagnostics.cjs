@@ -181,7 +181,21 @@ function journal(base, secret, limit = 10 * 1024 * 1024) {
     archives.forEach(checked);
     const temp = archives[0] + '.tmp';
     checked(temp);
-    fs.writeFileSync(temp, gzipSync(fs.readFileSync(file), { level: 1 }), { mode: 0o600 });
+    const modified = fs.statSync(file).mtime;
+    const compressed = gzipSync(fs.readFileSync(file), { level: 1 });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        fs.writeFileSync(temp, compressed, { mode: 0o600 });
+        fs.utimesSync(temp, modified, modified);
+        break;
+      } catch (error) {
+        fs.rmSync(temp, { force: true });
+        if (attempt || error.code !== 'ENOSPC') throw error;
+        const oldest = archives.findLast(checked);
+        if (!oldest) throw error;
+        fs.unlinkSync(oldest);
+      }
+    }
     for (let i = archives.length - 1; i > 0; i--) {
       if (fs.existsSync(archives[i - 1])) fs.renameSync(archives[i - 1], archives[i]);
     }

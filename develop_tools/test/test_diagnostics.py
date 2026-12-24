@@ -86,6 +86,31 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
         Journal().event(1, 'new launch', 'b')
         self.assertFalse(archives[0].exists())
 
+    def test_oversized_legacy_task_is_archived_even_on_same_day(self):
+        import errno
+        import shutil
+        journal = Journal(task_limit=800)
+        journal.directory.mkdir()
+        path = journal.directory / 'yab-tasks.2.jsonl'
+        path.write_bytes(b'x' * 900)
+        modified = path.stat().st_mtime
+        oldest = journal.directory / 'yab-tasks.10.jsonl.gz'
+        oldest.write_bytes(gzip.compress(b'old'))
+        copy = shutil.copyfileobj
+
+        def interrupted(src, dst, length):
+            if oldest.exists():
+                raise OSError(errno.ENOSPC, 'disk full')
+            copy(src, dst, length)
+
+        with patch.object(shutil, 'copyfileobj', side_effect=interrupted):
+            journal.event(1, 'after upgrade', 'a')
+        archived = journal.directory / 'yab-tasks.1.jsonl.gz'
+        self.assertEqual(gzip.decompress(archived.read_bytes()), b'x' * 900)
+        self.assertAlmostEqual(archived.stat().st_mtime, modified, delta=1)
+        self.assertIn('after upgrade', (journal.directory / 'yab-tasks.jsonl').read_text())
+        self.assertFalse(list(journal.directory.glob('*.tmp')))
+
     def test_storm_is_visible_in_task_stream_and_disk_and_resets(self):
         hub = Hub()
         hub.journal = Journal()

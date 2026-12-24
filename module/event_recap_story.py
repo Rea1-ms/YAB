@@ -503,7 +503,15 @@ def _clear_current_event_side(self, started=None) -> tuple[str, bool]:
             if modal is None:
                 return "unsupported", made_progress
 
-            if check_sweep_availability(self, modal) == "sss":
+            state = check_sweep_availability(self, modal)
+            if state == "unknown" and self.flag_run:
+                image.wait_region_settle(self, (145, 350, 194, 453), max_checks=2)
+                if image.compare_image(self, modal):
+                    state = check_sweep_availability(self, modal)
+            if state not in ("sss", "pass", "no-pass"):
+                self.logger.warning("回顾关卡星级不明，停止开战，请手动核对。")
+                return "unconfirmed", made_progress
+            if state == "sss":
                 self.logger.info(f"Archived story stage {target_stage_id} already cleared.")
                 cleared_stages.add(target_stage_id)
                 page = to_archived_event_lobby(self, skip_first_screenshot=True)

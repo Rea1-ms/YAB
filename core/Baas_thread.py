@@ -1013,36 +1013,19 @@ class Baas_thread:
         daily = {
             "last_refresh_config_time": now.timestamp(),
             "alreadyCreateTime": 0,
-            "unfinished_normal_tasks": self._sweep_tasks(self.config.mainlinePriority, True),
-            "unfinished_hard_tasks": self._sweep_tasks(self.config.hardPriority, False),
+            "unfinished_normal_tasks": module.explore_tasks.sweep_task.build_queue(self, True),
+            "unfinished_hard_tasks": module.explore_tasks.sweep_task.build_queue(self, False),
         }
         self.config_set.set_fields(daily)
         for key, value in daily.items():
             setattr(self.config, key, value)
         self.logger.info("daily config refreshed")
 
-    def _sweep_tasks(self, priority, normal):
-        from module.explore_tasks.sweep_task import read_task
-
-        tasks = []
-        for task in priority.split(',') if isinstance(priority, str) else priority:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                tasks.append(read_task(task, normal))
-            except Exception as e:
-                self.logger.error(str(e))
-        return tasks
-
     def refresh_common_tasks(self):
-        self.config.unfinished_normal_tasks = self._sweep_tasks(self.config.mainlinePriority, True)
-        self.config_set.set("unfinished_normal_tasks", self.config.unfinished_normal_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, True)
 
     def refresh_hard_tasks(self):
-        self.config.unfinished_hard_tasks = self._sweep_tasks(self.config.hardPriority, False)
-        self.config_set.set("unfinished_hard_tasks", self.config.unfinished_hard_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, False)
 
     def handle_then(self):
         action = self.config_set.config.then

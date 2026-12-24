@@ -143,7 +143,9 @@ class ShopCatalogTests(unittest.TestCase):
                 buy.assert_not_called()
                 confirm.assert_not_called()
                 for value in ([0]*len(rows), [0, 1]+[0]*(len(rows)-2)):
-                    svc.config_set('shop', {'key': key, 'value': value})
+                    result = svc.config_set('shop', {'key': key, 'value': value,
+                                                     'revision': svc.provide_config_arg('shop')['_revision']})
+                    self.assertEqual(result['type'], 'ack')
                 self.assertFalse(svc.provide_config_arg('shop').get(key+'NeedsReview', False))
                 self.assertTrue(task.implement(w))
                 self.assertEqual([row for row, flag in zip(rows, buy.call_args.args[1]) if flag], [old])

@@ -49,10 +49,9 @@ def read_task(task_string: str, is_normal: bool, maximum: int) -> tuple:
     return validate_row((int(match[1]), int(match[2]), count), is_normal, maximum)
 
 
-def refresh_queue(self, normal, *, reset=True):
+def build_queue(self, normal):
     priority = self.config.mainlinePriority if normal else self.config.hardPriority
     entries = priority.split(',') if isinstance(priority, str) else priority
-    key = 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks'
     queue = []
     if not isinstance(entries, (tuple, list)):
         raise ValueError("无效的扫荡清单")
@@ -63,6 +62,12 @@ def refresh_queue(self, normal, *, reset=True):
             queue.append(read_task(entry, normal, self.static_config.max_region[self.server]))
         except ValueError as error:
             self.logger.error(str(error))
+    return queue
+
+
+def refresh_queue(self, normal, *, reset=True):
+    key = 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks'
+    queue = build_queue(self, normal)
     if queue or reset:
         self.config_set.set(key, queue)
         setattr(self.config, key, queue)

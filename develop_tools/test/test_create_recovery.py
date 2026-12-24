@@ -51,6 +51,21 @@ class CreateTests(unittest.TestCase):
         create.get_next_execute_time(worker, ['unfinished'] * 3)
         self.assertEqual(worker.next_time, 9)
 
+    def test_ambiguous_material_list_cannot_restart_later_phase(self):
+        worker = MagicMock(flag_run=True)
+        worker.config.createTime = 1
+        worker.config.alreadyCreateTime = 0
+        worker.config.create_phase = 3
+        with (patch.object(create, 'to_manufacture_store', return_value='create_crafting-list'),
+              patch.object(create, 'check_crafting_list_status', return_value=['empty'] * 3),
+              patch.object(create, 'to_phase1', return_value='create_material-list'),
+              patch.object(picture, 'match_img_feature', return_value=False),
+              patch.object(create, 'create_phase') as select):
+            for phase in (2, 3):
+                self.assertFalse(create.implement(worker, create.CraftRun(slot=0, phase=phase)))
+            select.assert_not_called()
+            worker.config_set.set.assert_not_called()
+
     def test_limit_and_schedule_from_new_frame(self):
         worker = MagicMock(flag_run=True)
         worker.config.createTime = '1'

@@ -460,7 +460,7 @@ class RecapEntryTests(unittest.TestCase):
         self.star = self.mock(er, '_is_stage_row_three_star', return_value=True)
         self.mock(er, '_read_stage_id', return_value='01')
         self.mock(er, 'open_story_stage_modal', return_value='activity_task-info')
-        self.mock(er, 'check_sweep_availability', return_value='no')
+        self.mock(er, 'check_sweep_availability', return_value='no-pass')
         self.battle = self.mock(er.battle, 'set_acc_and_auto')
         self.lobby = self.mock(er, 'to_archived_event_lobby', return_value='activity_menu')
         self.locked = self.mock(er, '_has_locked_story_stage', return_value=False)
@@ -478,6 +478,16 @@ class RecapEntryTests(unittest.TestCase):
     def test_manual_single_run_confirms_only_complete_card(self):
         self.assertTrue(self.w.send('solve', 'event_recap_story'))
         self.push.assert_called_once()
+
+    def test_unknown_detail_never_starts_episode(self):
+        self.star.return_value = False
+        self.w.update_screenshot_array = MagicMock()
+        event_recap_story.check_sweep_availability.return_value = 'unknown'
+        with patch.object(event_recap_story, 'run_story_episode') as start:
+            self.assertFalse(self.w.send('solve', 'event_recap_story'))
+            self.assertEqual(event_recap_story.check_sweep_availability.call_count, 2)
+            start.assert_not_called()
+            self.push.assert_not_called()
 
     def test_lost_lobby_with_one_three_star_row_is_not_complete(self):
         self.visible.return_value = False
@@ -597,6 +607,7 @@ class RecapEntryTests(unittest.TestCase):
 
                 def open_row(worker, x, y):
                     opened.append((row.stage, y, _real_stars(worker, x, y)))
+                    worker.latest_img_array[[369, 402, 436], 169] = 200  # CN detail: three grey stars
                     return 'activity_task-info'
 
                 frame()

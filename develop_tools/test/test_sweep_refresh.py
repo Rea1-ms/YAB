@@ -133,13 +133,15 @@ class SweepRefreshTests(unittest.TestCase):
                 worker.flag_run = True
                 worker.get_ap = Mock(return_value=200)
                 worker.click = worker.to_main_page = Mock()
-                with patch.multiple(create, to_manufacture_store=Mock(return_value='home'),
-                                    receive_objects_and_check_crafting_list_status=Mock(return_value=['empty']),
-                                    to_phase1=Mock(return_value='ok'), create_phase=Mock(return_value=True),
-                                    confirm_select_node=Mock(), get_next_execute_time=Mock()):
+                with patch.multiple(create, to_manufacture_store=Mock(return_value='create_crafting-list'),
+                                    receive_objects_and_check_crafting_list_status=Mock(return_value=(['empty'], False)),
+                                    to_phase1=Mock(return_value='create_material-list'), create_phase=Mock(return_value=True),
+                                    confirm_select_node=Mock(return_value='create_crafting-list'),
+                                    check_crafting_list_status=Mock(return_value=['unfinished']),
+                                    get_next_execute_time=Mock()):
                     self.assertTrue(create.implement(worker))
                 with patch.multiple(sweep, to_normal_event=Mock(), to_hard_event=Mock(), to_region=Mock(),
-                                    to_mission_info=Mock(), start_sweep=Mock(),
+                                    to_mission_info=Mock(), start_sweep=Mock(return_value='sweep_complete'),
                                     check_sweep_availability=Mock(return_value='sss')), patch.object(
                                         sweep.image, 'swipe_search_target_str', return_value=(0, 1)):
                     self.assertTrue(sweep.sweep_normal_task(worker))
@@ -270,7 +272,8 @@ class SweepStorageTests(unittest.TestCase):
         for server, last in [('国际服', 28), ('官服', 29), ('日服', 30)]:
             ConfigSet('test').set('server', server)
             for key in ('mainlinePriority', 'hardPriority'):
-                svc.set_sweep('test', dict(key=key, value=f'{last}-1-max'))
+                result = svc.set_sweep('test', dict(key=key, value=f'{last}-1-max', revision=ConfigSet('test').revision))
+                self.assertEqual(result['type'], 'ack')
                 before = self.path.read_bytes()
                 for bad in (f'{last+1}-1-1,1-1-0', '1-1-0', '1-1-2,1-1-0'):
                     with self.assertRaises(ValueError):

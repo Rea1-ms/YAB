@@ -117,7 +117,8 @@ class ConfigSet:
         with config_lock:
             original, raw, _ = read_main_config(self._path)
             self.revision = revision(self._path, raw, self._path.stat())
-        data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list)
+        data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list,
+                              self.static_config.common_shop_price_list)
         self.config = Config(**{key: data[key] for key in CONFIG_FIELDS})
         self._loaded = asdict(self.config)
         self.server_mode = self.get_server_mode(self.config.server)

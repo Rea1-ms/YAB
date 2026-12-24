@@ -46,7 +46,8 @@ def craft_attempt(stack, phase, mode, store=None):
 
     def enter(worker, slot, *_):
         state.slot = slot
-        return 'create_material-list'
+        state.scene = 'create_material-list'
+        return state.scene
 
     def choose(worker, step):
         state.phase = step
@@ -68,7 +69,7 @@ def craft_attempt(stack, phase, mode, store=None):
     def match(worker, feature, *_):
         if mode == 'before' and state.phase == phase and not w.deal_with_func_call_timeout.called:
             raise FunctionCallTimeout()
-        return feature == state.scene
+        return feature == state.scene or (state.scene == 'create_material-list' and feature == 'create_start-phase-1-grey')
 
     def frame():
         if starts and state.scene == 'create_crafting-list' and not w.deal_with_func_call_timeout.called:
@@ -135,7 +136,7 @@ def check_resumed_crafting(test, stack, phase, mode, store=None, path=None):
         if (state.step == phase and state.page == 'create_select-node' and not state.retries
                 and mode not in ('after', 'regular', 'old_slot')):
             raise FunctionCallTimeout()
-        return feature == state.page
+        return feature == state.page or (state.page == 'create_material-list' and feature == 'create_start-phase-1-grey')
 
     def click(x, y, **kwargs):
         if x == 1153:

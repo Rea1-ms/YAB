@@ -52,6 +52,7 @@ test('daily rotation preserves the old log and exposes repeated failures without
   assert.equal(text.match(/failed/g).length, 99);
   assert.match(text, /recovered/);
   assert.doesNotMatch(text, /PRIVATE_MARK|yesterday/);
+  assert.ok(Math.abs(fs.statSync(path.join(base, 'logs/yab-desktop.1.jsonl.gz')).mtimeMs - old.getTime()) < 1000);
   const previous = fs.readFileSync(path.join(base, 'logs/yab-desktop.1.jsonl.gz'));
   assert.match(require('node:zlib').gunzipSync(previous).toString(), /yesterday/);
 });

@@ -1,5 +1,6 @@
 """Synchronous bounded JSONL journals. Each append closes its own handle."""
 from contextlib import contextmanager
+import errno
 import gzip
 import json
 import logging
@@ -125,9 +126,23 @@ class Journal:
         for file in files:
             _file(file)
         temp = files[0].with_suffix('.gz.tmp')
-        with _open(path, 'rb') as src, _open(temp, 'wb') as dst:
-            with gzip.GzipFile(fileobj=dst, mode='wb', compresslevel=1) as gz:
-                shutil.copyfileobj(src, gz, 256 * 1024)
+        modified = path.stat().st_mtime_ns
+        _file(temp)
+        for attempt in range(2):
+            try:
+                with _open(path, 'rb') as src, _open(temp, 'wb') as dst:
+                    with gzip.GzipFile(fileobj=dst, mode='wb', compresslevel=1) as gz:
+                        shutil.copyfileobj(src, gz, 256 * 1024)
+                os.utime(temp, ns=(modified, modified))
+                break
+            except OSError as error:
+                temp.unlink(missing_ok=True)
+                if attempt or error.errno != errno.ENOSPC:
+                    raise
+                oldest = next((file for file in reversed(files) if _file(file)), None)
+                if oldest is None:
+                    raise
+                oldest.unlink()
         for previous, target in reversed(list(zip(files, files[1:]))):
             if previous.exists():
                 previous.replace(target)
@@ -143,12 +158,13 @@ class Journal:
         # Their next write will resolve the launch again after archival.
         for index in reversed(range(10 if group == 'tasks' else 5)):
             path = self._path(group, index)
-            if not _file(path):
+            size = _file(path)
+            if not size:
                 continue
             modified = path.stat().st_mtime
             if now - modified > 14 * 86400:
                 path.unlink()
-            elif (group == 'system' and index) or time.localtime(modified)[:3] < day:
+            elif size > self.limits[group] or (group == 'system' and index) or time.localtime(modified)[:3] < day:
                 self._archive(group, path, now)
         self._prune(group, now)
         self._checked_day[group] = day
