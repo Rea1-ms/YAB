@@ -116,7 +116,7 @@ class CurrentActivityTests(unittest.TestCase):
 
     def test_story_and_mission_stop_at_ap_purchase(self):
         popup = load_fixture('global_summer_rerun_purchase_ap')
-        for region in ('story', 'mission'):
+        for region, label in (('story', '推活动剧情'), ('mission', '推活动任务')):
             for ratio in RATIOS:
                 with (self.subTest(region=region, ratio=ratio),
                       self.worker([popup], ratio, activity='ThePromiseOfTheSummerSky') as worker,
@@ -135,8 +135,9 @@ class CurrentActivityTests(unittest.TestCase):
                     info[y1:y2, x1:x2] = image.getImageByName(worker, 'activity_task-info')
                     worker.latest_img_array = cv2.resize(info, worker.resolution)
 
-                    self.assertIs(worker.send('solve', f'explore_activity_{region}'), False)
-                    push.assert_not_called()
+                    worker.config = SimpleNamespace(push_after_completion=True)
+                    self.assertTrue(worker.send('solve', f'explore_activity_{region}'))
+                    push.assert_called_once_with(worker.logger, worker.config, task_name=label)
                     self.assertEqual(worker.control.click.call_args_list, [
                         call(int(x * ratio), int(y * ratio)) for x, y in [(940, 538), (919, 168)]
                     ])

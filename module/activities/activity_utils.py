@@ -375,7 +375,7 @@ def explore_activity_mission(self):
             res = start_mission(self, self.stage_data["mission"][last_target_task - 1])
             if res == "inadequate_ap":
                 _cancel_ap_purchase(self, f"活动任务 {stage_label}")
-                return False
+                break
             tar = "story"
             if self.stage_data["total_story"] == 0:
                 tar = "challenge"
@@ -446,7 +446,7 @@ def explore_activity_story(self):
         res = start_story(self)
         if res == "inadequate_ap":
             _cancel_ap_purchase(self, f"活动剧情 {last_target_task:02d}")
-            return False
+            return True
         to_activity(self, "mission", True)
         to_activity(self, "story", True)
     return False
