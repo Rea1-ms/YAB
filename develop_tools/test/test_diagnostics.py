@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from contextlib import chdir
 from pathlib import Path
 import json
@@ -53,15 +54,61 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(foreign.read_text(), 'other')
         for name, count in [('system', 5), ('tasks', 10)]:
             files = list(foreign.parent.glob(f'yab-{name}*.jsonl'))
-            self.assertEqual(len(files), count)
-            for file in files:
-                self.assertLessEqual(file.stat().st_size, 800)
-                self.assertNotIn(b'MARK', file.read_bytes())
-                rows = [json.loads(line) for line in file.read_bytes().splitlines()]
-                if name == 'tasks':
+            archives = list(foreign.parent.glob(f'yab-{name}*.jsonl.gz'))
+            self.assertEqual(len(files), count if name == 'tasks' else 1)
+            self.assertEqual(len(archives), 10 if name == 'tasks' else 4)
+            for file in files + archives:
+                data = gzip.decompress(file.read_bytes()) if file.suffix == '.gz' else file.read_bytes()
+                self.assertLessEqual(len(data), 800)
+                self.assertNotIn(b'MARK', data)
+                rows = [json.loads(line) for line in data.splitlines()]
+                if name == 'tasks' and file.suffix == '.jsonl':
                     self.assertEqual(rows[-1]['run_id'], 'a42')
                     self.assertEqual(rows[-1]['m'], 'last')
         self.assertIn('异常 11 15', journal.tail()[-1]['m'])
+
+    def test_day_change_and_full_segment_preserve_complete_records(self):
+        journal = Journal(800, 800)
+        journal.event(1, 'yesterday', 'a')
+        active = journal.directory / 'yab-tasks.jsonl'
+        old = active.stat().st_mtime - 86400
+        os.utime(active, (old, old))
+        journal = Journal(800, 800)
+        for i in range(7):
+            journal.event(1, str(i), 'a')
+        archives = sorted(journal.directory.glob('yab-tasks.*.jsonl.gz'), reverse=True)
+        messages = []
+        for path in archives + [active]:
+            data = gzip.decompress(path.read_bytes()) if path != active else path.read_bytes()
+            messages.extend(json.loads(line)['m'] for line in data.splitlines())
+        self.assertEqual(messages, ['yesterday', *map(str, range(7))])
+        os.utime(archives[0], (old - 14 * 86400, old - 14 * 86400))
+        Journal().event(1, 'new launch', 'b')
+        self.assertFalse(archives[0].exists())
+
+    def test_storm_is_visible_in_task_stream_and_disk_and_resets(self):
+        hub = Hub()
+        hub.journal = Journal()
+        frames = []
+        hub.push = lambda topic, op, entry: frames.append(entry['m'])
+        for _ in range(120):
+            hub.log('a', 3, 'network offline')
+        hub.log('b', 3, 'network offline')
+        hub.log('a', 1, 'connected')
+        hub.log('a', 3, 'network offline')
+        self.assertIn('日志重复异常', frames[99])
+        self.assertEqual(frames[100:], ['network offline', 'connected', 'network offline'])
+        saved = (hub.journal.directory / 'yab-tasks.jsonl').read_bytes().splitlines()
+        self.assertEqual([json.loads(line)['m'] for line in saved], frames)
+
+    def test_rate_warning_precedes_compression_and_rearms_after_a_minute(self):
+        from server.diagnostics import LogRate
+        with patch('server.diagnostics.time.monotonic', side_effect=[0, 1, 2, 61]):
+            rate = LogRate()
+            payload = 'x' * (10 * 1024**2)
+            self.assertIn('10 MiB', rate.observe(1, payload)[0])
+            self.assertEqual(rate.observe(1, 'normal'), (None, False))
+            self.assertIn('10 MiB', rate.observe(1, payload)[0])
 
     def test_hook_and_private_config(self):
         import sys

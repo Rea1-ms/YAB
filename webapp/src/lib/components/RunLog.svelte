@@ -160,13 +160,13 @@
   </header>
   <div class="filters">
     <input
-      class="log-search"
+      class="input log-search"
       type="search"
       aria-label={$t('搜索日志')}
       placeholder={$t('搜索日志')}
       bind:value={query}
     />
-    <select class="log-level" aria-label={$t('全部等级')} bind:value={level}>
+    <select class="input log-level" aria-label={$t('全部等级')} bind:value={level}>
       {#each levels as label, i (i)}<option value={i}>{$t(label)}</option>{/each}
     </select>
     <button
@@ -211,17 +211,6 @@
   .filters input {
     min-width: 0;
     flex: 1 1 100px;
-  }
-  .filters select,
-  .filters input {
-    width: auto;
-    max-width: 100%;
-    font-size: 12px;
-    padding: 4px 6px;
-    color: var(--text);
-    background: var(--panel2);
-    border: 1px solid var(--border);
-    border-radius: 6px;
   }
   .log-card {
     flex: 1;

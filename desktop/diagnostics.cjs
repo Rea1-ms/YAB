@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { StringDecoder } = require('node:string_decoder');
+const { gzipSync } = require('node:zlib');
 
 const sensitive = /password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|(?:user_?id|group_id|corp_?id|device_keys?|pushkey|sckey|apikey)\b["']?\s*[:=]|密码|令牌|密钥|凭据|口令|(?:\b(?:key|auth|config|headers|params)\b|配置)["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8}/i;
 
@@ -159,24 +160,79 @@ function checked(file) {
 
 function journal(base, secret, limit = 10 * 1024 * 1024) {
   const dir = path.join(base, 'logs');
-  const files = Array.from({ length: 5 }, (_, i) => path.join(dir, 'yab-desktop' + (i ? '.' + i : '') + '.jsonl'));
+  const active = path.join(dir, 'yab-desktop.jsonl');
+  const archives = Array.from({ length: 4 }, (_, i) => path.join(dir, `yab-desktop.${i + 1}.jsonl.gz`));
   const filters = new Map();
+  const rates = new Map();
+  const lifetime = 14 * 86400000;
+  let day;
+
+  function prune(now) {
+    let remaining = archives.length * limit;
+    for (const file of archives) {
+      const size = checked(file);
+      if (!size) continue;
+      if (size > remaining || now - fs.statSync(file).mtimeMs > lifetime) fs.unlinkSync(file);
+      else remaining -= size;
+    }
+  }
+
+  function archive(file, now) {
+    archives.forEach(checked);
+    const temp = archives[0] + '.tmp';
+    checked(temp);
+    fs.writeFileSync(temp, gzipSync(fs.readFileSync(file), { level: 1 }), { mode: 0o600 });
+    for (let i = archives.length - 1; i > 0; i--) {
+      if (fs.existsSync(archives[i - 1])) fs.renameSync(archives[i - 1], archives[i]);
+    }
+    fs.renameSync(temp, archives[0]);
+    fs.unlinkSync(file);
+    prune(now);
+  }
+
+  function append(l, text, now) {
+    const line = JSON.stringify({ t: now / 1000, l, id: randomUUID().replaceAll('-', ''), m: text }) + '\n';
+    const bytes = Buffer.byteLength(line);
+    if (bytes > limit) return;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (fs.realpathSync(dir) !== path.join(fs.realpathSync(base), 'logs')) return;
+    const today = new Date(now).toDateString();
+    if (today !== day) {
+      for (const file of [...archives].reverse().map(name => name.slice(0, -3)).concat(active)) {
+        if (!checked(file)) continue;
+        const modified = fs.statSync(file).mtimeMs;
+        if (now - modified > lifetime) fs.unlinkSync(file);
+        else if (file !== active || new Date(modified).toDateString() !== today) archive(file, now);
+      }
+      prune(now);
+      day = today;
+    }
+    if (checked(active) + bytes > limit) archive(active, now);
+    fs.appendFileSync(active, line, { mode: 0o600 });
+  }
+
   return (l, message, source = 'desktop') => {
     try {
       if (!filters.has(source)) filters.set(source, redactor(secret));
-      const line = JSON.stringify({ t: Date.now() / 1000, l, id: randomUUID().replaceAll('-', ''),
-        m: '[' + source + '] ' + filters.get(source)(message) }) + '\n';
-      const bytes = Buffer.byteLength(line);
-      if (bytes > limit) return;
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (fs.realpathSync(dir) !== path.join(fs.realpathSync(base), 'logs')) return;
-      if (checked(files[0]) + bytes > limit) {
-        files.forEach(checked);
-        for (let i = 4; i > 0; i--) {
-          if (fs.existsSync(files[i-1])) fs.renameSync(files[i-1], files[i]);
-        }
+      const text = '[' + source + '] ' + filters.get(source)(message);
+      const now = Date.now();
+      let rate = rates.get(source);
+      if (!rate || now - rate.start >= 60000) {
+        rate = { start: now, bytes: 0, repeats: 0 };
+        rates.set(source, rate);
       }
-      fs.appendFileSync(files[0], line, { mode: 0o600 });
+      const before = rate.bytes;
+      rate.bytes += Buffer.byteLength(text);
+      if (before < 10485760 && rate.bytes >= 10485760) {
+        append(2, `[${source}] 日志增长异常：一分钟内消息量已达 10 MiB`, now);
+      }
+      rate.repeats = l >= 2 && rate.level === l && rate.text === text ? rate.repeats + 1 : 1;
+      rate.level = l;
+      rate.text = text;
+      if (rate.repeats === 100 || rate.repeats % 1000 === 0) {
+        append(2, `[${source}] 日志重复异常：一分钟内连续出现 ${rate.repeats} 次，正在合并重复项`, now);
+      }
+      if (rate.repeats < 100) append(l, text, now);
     } catch { /* logging must not interrupt startup */ }
   };
 }
