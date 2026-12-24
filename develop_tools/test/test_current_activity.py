@@ -5,7 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from core import image
+import cv2
+import numpy as np
+
+from core import image, position
 from core.config.default_config import STATIC_DEFAULT_CONFIG
 from develop_tools.test import test_main_page_popups as popup_tests
 from develop_tools.test.offline_support import ROOT, load_fixture
@@ -112,18 +115,36 @@ class CurrentActivityTests(unittest.TestCase):
             self.assertEqual([c.args[1] for c in select.call_args_list], [1, 1, 2, 2])
 
     def test_story_and_mission_stop_at_ap_purchase(self):
-        worker = SimpleNamespace(flag_run=True, logger=Mock(), to_main_page=Mock())
-        data = {'mission': ['burst'], 'total_story': 1}
+        popup = load_fixture('global_summer_rerun_purchase_ap')
         for region in ('story', 'mission'):
-            with (self.subTest(region=region), patch.object(activity_utils, 'get_stage_data', return_value=data),
-                  patch.object(activity_utils, 'to_activity') as navigate,
-                  patch.object(activity_utils, f'to_{region}_task_info'),
-                  patch.object(activity_utils, 'inspect_activity_task_state', return_value=('no-pass', None, 'no-challenge')),
-                  patch.object(activity_utils, 'check_sweep_availability', return_value='no-pass'),
-                  patch.object(activity_utils.picture, 'co_detect', return_value='purchase_ap_notice') as detect):
-                self.assertTrue(getattr(activity_utils, f'explore_activity_{region}')(worker))
-                navigate.assert_called_once_with(worker, region, True)
-                self.assertIn('purchase_ap_notice', detect.call_args.args[3])
+            for ratio in RATIOS:
+                with (self.subTest(region=region, ratio=ratio),
+                      self.worker([popup], ratio, activity='ThePromiseOfTheSummerSky') as worker,
+                      patch.object(activity_utils, 'to_activity') as navigate,
+                      patch.object(activity_utils, f'to_{region}_task_info', return_value='activity_task-info'),
+                      patch.object(activity_utils, 'inspect_activity_task_state',
+                                   side_effect=[('sss', (1, 1, 1), 1)] * 11 + [('no-pass', (0, 0, 0), 0)]),
+                      patch.object(activity_utils, 'check_sweep_availability', return_value='no-pass'),
+                      patch('core.Baas_thread.push') as push):
+                    worker.to_main_page = Mock()
+                    worker.project_dir = str(ROOT)
+                    self.assertTrue(worker.init_rgb())
+                    # Only the preceding mission info header is synthetic. The next frame is the real AP dialog.
+                    info = np.zeros_like(popup)
+                    x1, y1, x2, y2 = position.get_area(worker.identifier, 'activity_task-info')
+                    info[y1:y2, x1:x2] = image.getImageByName(worker, 'activity_task-info')
+                    worker.latest_img_array = cv2.resize(info, worker.resolution)
+
+                    self.assertIs(worker.send('solve', f'explore_activity_{region}'), False)
+                    push.assert_not_called()
+                    self.assertEqual(worker.control.click.call_args_list, [
+                        call(int(x * ratio), int(y * ratio)) for x, y in [(940, 538), (919, 168)]
+                    ])
+                    self.assertEqual([action['frame'] for action in worker.replay.actions], [-1, 0])
+                    self.assertEqual(navigate.call_count, 12 if region == 'mission' else 1)
+                    if region == 'mission':
+                        worker.logger.info.assert_any_call('| 12    | ---  C: X | ---  C: X |')
+                        self.assertNotIn(call('All MISSION SSS'), worker.logger.info.call_args_list)
 
     def test_pancake_rerun_historical_stage_data(self):
         data = activity_utils.get_stage_data(SimpleNamespace(current_game_activity=PANCAKE_RERUN))

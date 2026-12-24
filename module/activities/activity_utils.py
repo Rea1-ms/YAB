@@ -314,6 +314,11 @@ def _is_activity_mission_complete(sss_state: str, challenge_state: int | str) ->
     return sss_state == "sss" and challenge_state in (1, "no-challenge")
 
 
+def _cancel_ap_purchase(self, stage):
+    self.logger.warning(f"{stage} 体力不足，停止本次推图，不购买体力。")
+    self.click(919, 168, wait_over=True)
+
+
 def explore_activity_mission(self):
     self.stage_data = get_stage_data(self)
     total_mission = len(self.stage_data["mission"])
@@ -369,8 +374,8 @@ def explore_activity_mission(self):
             attempted_tasks.add(last_target_task)
             res = start_mission(self, self.stage_data["mission"][last_target_task - 1])
             if res == "inadequate_ap":
-                self.logger.warning("inadequate ap")
-                break
+                _cancel_ap_purchase(self, f"活动任务 {stage_label}")
+                return False
             tar = "story"
             if self.stage_data["total_story"] == 0:
                 tar = "challenge"
@@ -440,8 +445,8 @@ def explore_activity_story(self):
             return True
         res = start_story(self)
         if res == "inadequate_ap":
-            self.logger.warning("inadequate ap")
-            return True
+            _cancel_ap_purchase(self, f"活动剧情 {last_target_task:02d}")
+            return False
         to_activity(self, "mission", True)
         to_activity(self, "story", True)
     return False

@@ -1003,6 +1003,22 @@
       },
       "redactions": [[460, 0, 1140, 74]]
     },
+    "global_summer_rerun_purchase_ap": {
+      "path": "global_summer_rerun_purchase_ap.png",
+      "sha256": "5f8f248e8e0708d9595691ad97d7548259705fbd71bb6f2e1b827b3d2393dfa2",
+      "size": [1280, 720],
+      "scene": "国际服夏空复刻：任务 12 出击时体力不足，弹出 Purchase AP",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": ["develop_tools.test.test_current_activity.CurrentActivityTests.test_story_and_mission_stop_at_ap_purchase"],
+      "source": {
+        "filename": "Scrcpy-20261224-222044-324.png",
+        "sha256": "142cbcd5078c286b46299a055e49be59086e5ee50ce8087e212e9d67805313fb",
+        "registered_on": "2026-12-24",
+        "language": "en-us"
+      },
+      "redactions": [[460, 0, 1140, 74], [570, 324, 729, 369], [1024, 342, 1119, 384], [1024, 471, 1119, 506]]
+    },
     "global_dive_into_ocean_home": {
       "path": "global_dive_into_ocean_home.png",
       "sha256": "a58c7a3d79043362488578babff526fe4727b079964ef3772ff6957088b7306e",

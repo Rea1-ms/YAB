@@ -241,7 +241,7 @@ class ActivityMissionChallengeTests(unittest.TestCase):
             ),
             patch.object(activity_utils, "start_mission", side_effect=fake_start_mission),
         ):
-            self.assertTrue(activity_utils.explore_activity_mission(baas))
+            self.assertFalse(activity_utils.explore_activity_mission(baas))
 
         self.assertEqual(attempts, [1, 2])
         info_lines = [msg for lvl, msg in baas.logger.messages if lvl == "info"]
