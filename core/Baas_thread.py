@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import psutil
 import requests
+from adbutils.errors import AdbError
 
 import module.explore_tasks.explore_task
 from core import position, picture, utils
@@ -27,6 +28,7 @@ from core.device.uiautomator2_client import U2Client
 from core.exception import GameUnderMaintenance, RequestHumanTakeOver, FunctionCallTimeout, PackageIncorrect, LogTraceback
 from core.notification import toast
 from core.pushkit import push
+from core.redact import redact
 from core.scheduler import Scheduler
 
 func_dict = {
@@ -44,6 +46,7 @@ func_dict = {
     'explore_hard_task': module.explore_tasks.explore_task.explore_hard_task,
     'mail': module.mail.implement,
     'main_story': module.main_story.implement,
+    'event_recap_story': module.event_recap_story.implement,
     'group_story': module.group_story.implement,
     'mini_story': module.mini_story.implement,
     'scrimmage': module.scrimmage.implement,
@@ -72,6 +75,7 @@ func_dict = {
 
 SINGLE_RUN_COMPLETION_TASKS = {
     'main_story': '推主线剧情',
+    'event_recap_story': '推活动回顾剧情',
     'group_story': '推小组剧情',
     'mini_story': '推支线剧情',
     'explore_activity_story': '推活动剧情',
@@ -593,12 +597,17 @@ class Baas_thread:
         """
             execute the task by call the corresponding function in func_dict
         """
+        craft_run = module.create.CraftRun() if activity == 'create' else None
         for i in range(0, 3):
             if not self.flag_run:
                 return True
             if i != 0:
                 self.logger.info("Retry Task " + activity + " " + str(i))
             try:
+                if activity == 'normal_task' and i == 0 and not self.config.unfinished_normal_tasks:
+                    module.explore_tasks.sweep_task.rebuild_normal_queue(self)
+                if craft_run is not None and func_dict[activity] is module.create.implement:
+                    return module.create.implement(self, run=craft_run)
                 return func_dict[activity](self)
             except GameUnderMaintenance:
                 raise
@@ -634,59 +643,46 @@ class Baas_thread:
         return False
 
     def deal_with_package_incorrect(self, curr_pkg):
-        """
-            1. no exception
-        """
         if not self.flag_run:
             return False
-        self.logger.info("Handle package incorrect")
-        self.logger.warning("Package incorrect")
-        self.logger.warning("Expected: " + self.package_name)
-        self.logger.warning("Get     : " + curr_pkg)
-        self.logger.warning("Restarting game")
-        for i in range(0, 3):
-            if not self.flag_run:
-                return False
-            if i != 0:  # skip first time check
-                package = self.connection.get_current_package()
-                if package == self.package_name:
-                    self.logger.info("current app is target app, close the game and call task restart")
-                    self.connection.close_current_app(package)
-            try:
-                func_dict['restart'](self)
-                return True
-            except GameUnderMaintenance:
-                raise
-            except RequestHumanTakeOver:
-                return False
-            except Exception as e:
-                pass
-        return False
+        self.logger.warning(f"Package incorrect: expected {self.package_name}, got {curr_pkg}")
+        return self._recover_game(curr_pkg)
 
     def deal_with_func_call_timeout(self):
-        """
-            deal with co_detect function time out with following logic
-            1.current app is target app --> close the game and call task restart
-            2.current app is not target app --> call task restart
-            3.this func will not raise exception
-        """
         if not self.flag_run:
             return False
         self.logger.info("Handle function call timeout")
         package = self.connection.get_current_package()
         if package != self.package_name:
-            self.deal_with_package_incorrect(package)
-        else:
-            for i in range(0, 3):
-                self.logger.info("current app is target app, close the game and call task restart")
-                self.connection.close_current_app(package)
+            return self.deal_with_package_incorrect(package)
+        return self._recover_game(package)
+
+    def _recover_game(self, package):
+        """Retry a full restart, never force-stop a different foreground app."""
+        for attempt in range(1, 4):
+            if not self.flag_run:
+                return False
             try:
-                func_dict['restart'](self)
-                return True
-            except GameUnderMaintenance:
-                raise
-            except Exception as e:
-                pass
+                if attempt > 1:
+                    package = self.connection.get_current_package()
+                    if not self.flag_run:
+                        return False
+                if package == self.package_name:
+                    self.connection.close_current_app(package)
+                    if not self.flag_run:
+                        return False
+                if func_dict['restart'](self):
+                    return True
+                reason = "restart returned False"
+            except (FunctionCallTimeout, PackageIncorrect, AdbError, OSError, RuntimeError,
+                    RequestHumanTakeOver) as exc:
+                if not self.flag_run:
+                    return False
+                reason = f"{type(exc).__name__}: {redact(exc)}"
+                if isinstance(exc, RequestHumanTakeOver):
+                    self.logger.warning(f"游戏恢复中止（{attempt}/3）：{reason}")
+                    return False
+            self.logger.warning(f"游戏恢复失败（{attempt}/3）：{reason}")
         return False
 
     def push_and_log_error_msg(self, title, message):
@@ -708,6 +704,7 @@ class Baas_thread:
             'main_page_daily-attendance': (640, 360),
             'main_page_item-expire': (925, 119),
             'main_page_skip-notice': (762, 507),
+            'main_page_skip-notice-alt': (762, 507),
             'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155),
             'normal_task_fight-end-back-to-main-page': (511, 662),
             "main_page_enter-existing-fight": (514, 501),
@@ -765,6 +762,8 @@ class Baas_thread:
             "final_restriction_rls_best-record": (640, 537),
             'activity_task-info': (1128, 141),
             'normal_task_challenge-menu': (640, 490),
+            'event_recap_display-setting': (1211, 88),
+            'event_recap_menu': (57, 38),
             'main_story_episode-info': (917, 161),
             "total_assault_reach-season-highest-record": (640, 528),
             "total_assault_total-assault-info": (1165, 107),
@@ -785,7 +784,9 @@ class Baas_thread:
                 'main_page_fieldwork-notice': (1117, 190),
             },
             'Global': {
-                'main_page_news': (1239, 50),
+                'main_page_news': (1214, 43),
+                'main_page_notice2': (936, 96),
+                'main_page_welcome-reward': (640, 548),
                 'main_page_insufficient-inventory-space': (912, 140),
                 'main_page_Failed-to-convert-errorResponse': (641, 511),
             }
@@ -1012,36 +1013,19 @@ class Baas_thread:
         daily = {
             "last_refresh_config_time": now.timestamp(),
             "alreadyCreateTime": 0,
-            "unfinished_normal_tasks": self._sweep_tasks(self.config.mainlinePriority, True),
-            "unfinished_hard_tasks": self._sweep_tasks(self.config.hardPriority, False),
+            "unfinished_normal_tasks": module.explore_tasks.sweep_task.build_queue(self, True),
+            "unfinished_hard_tasks": module.explore_tasks.sweep_task.build_queue(self, False),
         }
         self.config_set.set_fields(daily)
         for key, value in daily.items():
             setattr(self.config, key, value)
         self.logger.info("daily config refreshed")
 
-    def _sweep_tasks(self, priority, normal):
-        from module.explore_tasks.sweep_task import read_task
-
-        tasks = []
-        for task in priority.split(',') if isinstance(priority, str) else priority:
-            if isinstance(task, str):
-                task = task.strip()
-                if not task:
-                    continue
-            try:
-                tasks.append(read_task(task, normal))
-            except Exception as e:
-                self.logger.error(str(e))
-        return tasks
-
     def refresh_common_tasks(self):
-        self.config.unfinished_normal_tasks = self._sweep_tasks(self.config.mainlinePriority, True)
-        self.config_set.set("unfinished_normal_tasks", self.config.unfinished_normal_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, True)
 
     def refresh_hard_tasks(self):
-        self.config.unfinished_hard_tasks = self._sweep_tasks(self.config.hardPriority, False)
-        self.config_set.set("unfinished_hard_tasks", self.config.unfinished_hard_tasks)
+        module.explore_tasks.sweep_task.refresh_queue(self, False)
 
     def handle_then(self):
         action = self.config_set.config.then

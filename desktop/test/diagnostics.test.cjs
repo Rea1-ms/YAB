@@ -27,12 +27,34 @@ test('desktop journal rotates only owned files and tolerates failures', async ()
   const dir = path.join(base, 'logs');
   assert.equal(fs.readdirSync(dir).length, 5);
   for (const file of fs.readdirSync(dir)) {
-    const content = fs.readFileSync(path.join(dir, file));
+    const raw = fs.readFileSync(path.join(dir, file));
+    const content = file.endsWith('.gz') ? require('node:zlib').gunzipSync(raw) : raw;
     assert.ok(content.length <= 240);
     assert.doesNotMatch(content.toString(), /MARK/);
     if (file === 'yab-desktop.jsonl') assert.match(content.toString(), /49 /);
   }
+  assert.equal(fs.readdirSync(dir).filter(file => file.endsWith('.gz')).length, 4);
   journal(path.join(dir, 'yab-desktop.jsonl'))(3, 'denied');
+});
+
+test('daily rotation preserves the old log and exposes repeated failures without leaking secrets', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const base = await require('./output.cjs').testDirectories([])('journal-');
+  const file = path.join(base, 'logs/yab-desktop.jsonl');
+  journal(base)(1, 'yesterday');
+  const old = new Date(Date.now() - 86400000);
+  fs.utimesSync(file, old, old);
+  const write = journal(base, 'PRIVATE_MARK');
+  for (let i = 0; i < 120; i++) write(3, 'failed PRIVATE_MARK', 'stderr');
+  write(1, 'recovered', 'stdout');
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /日志重复异常.*100/);
+  assert.equal(text.match(/failed/g).length, 99);
+  assert.match(text, /recovered/);
+  assert.doesNotMatch(text, /PRIVATE_MARK|yesterday/);
+  assert.ok(Math.abs(fs.statSync(path.join(base, 'logs/yab-desktop.1.jsonl.gz')).mtimeMs - old.getTime()) < 1000);
+  const previous = fs.readFileSync(path.join(base, 'logs/yab-desktop.1.jsonl.gz'));
+  assert.match(require('node:zlib').gunzipSync(previous).toString(), /yesterday/);
 });
 
 test('failed recovery, rejection and multiline stream output omit private fields', () => {

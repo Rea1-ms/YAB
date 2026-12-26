@@ -573,6 +573,13 @@ class BaasService:
         values = params.get('values')
         if not isinstance(values, dict) or not values or 'name' in values:
             raise ValueError('无效的配置修改')
+        if {'unfinished_normal_tasks', 'unfinished_hard_tasks'} & values.keys():
+            raise ValueError('扫荡待办由任务维护，请修改扫荡配置。')
+        for key in ('mainlinePriority', 'hardPriority'):
+            if key in values:
+                if len(values) != 1:
+                    raise ValueError('请单独保存扫荡配置。')
+                return self.set_sweep(config, {'key': key, 'value': values[key], 'revision': params.get('revision')})
         return self._write_fields(config, values, params.get('revision'))
 
     def _write_fields(self, config, values, expected):
@@ -668,14 +675,22 @@ class BaasService:
         raw = str(params.get('value', ''))
         content = raw.replace(' ', '').replace('，', ',')
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
-        tasks = [list(read_task(item, is_normal)) for item in content.split(',')] if content else []
+        from core.config.config_set import ConfigSet
+        cs = ConfigSet(config)
+        maximum = cs.static_config.max_region[cs.server_mode]
+        tasks = [list(read_task(item, is_normal, maximum)) for item in content.split(',')] if content else []
         return self._write_fields(config, {key: content, companion: tasks}, params.get('revision'))
 
     def provide_config_arg(self, config):
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
         cs = ConfigSet(config)
-        return {**asdict(cs.config), '_revision': cs.revision}
+        from core.config.shop_config import SHOPS, needs_review
+        data = {**asdict(cs.config), '_revision': cs.revision}
+        for key, (_, table) in SHOPS.items():
+            if needs_review(cs.config, key, getattr(cs.static_config, table)[cs.server_mode]):
+                data[key + 'NeedsReview'] = True
+        return data
 
     def provide_event_config(self, config):
         folder = self._usable_profile(config)

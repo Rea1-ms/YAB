@@ -1,73 +1,165 @@
 import re
+from dataclasses import dataclass
 
 from core import color, image, picture
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, PackageIncorrect, RequestHumanTakeOver
 from core.utils import build_possible_string_dict_and_length, most_similar_string
 
 
-def implement(self):
-    use_acceleration_ticket = self.config.use_acceleration_ticket
-    left_create_times = int(self.config.createTime) - int(self.config.alreadyCreateTime)
-    create_max_phase = int(self.config.create_phase)
-    self.logger.info("Left Create Times       : [ " + str(left_create_times) + " ].")
-    self.logger.info("Use Acceleration Ticket : [ " + str(use_acceleration_ticket).upper() + " ].")
-    self.logger.info("Create Phase            : [ " + str(create_max_phase) + " ].")
+@dataclass
+class CraftRun:
+    """One solver invocation, shared only across its pre-confirmation retries."""
+    slot: int | None = None
+    phase: int = 0
+
+
+_PENDING_PAGES = [
+    "create_phase-1-wait-to-check-node",
+    "create_phase-2-wait-to-check-node",
+    "create_phase-3-wait-to-check-node",
+    "create_select-node",
+    "create_start-crafting",
+    "create_start-crafting-notice",
+]
+
+
+def _unknown_progress(self):
+    self.logger.warning("无法确认待续制造是否属于本轮原槽，已停止，请手动核对制造槽和今日次数。")
+    return False
+
+
+def implement(self, run=None):
+    if run is None:
+        run = CraftRun()
+    remaining = int(self.config.createTime) - int(self.config.alreadyCreateTime)
+    accelerate = self.config.use_acceleration_ticket and remaining > 0
+    max_phase = min(int(self.config.create_phase), 3)
+    self.logger.info(f"Left Create Times: {remaining}, Use Acceleration Ticket: {accelerate}, Phase: {max_phase}")
     self.to_main_page()
-    ret = to_manufacture_store(self, True)
+    page = to_manufacture_store(self, True)
+    if run.slot is not None and remaining <= 0:
+        return _unknown_progress(self)
 
-    if ret.startswith("create_phase"):
-        solve_unfinished_create(self, ret)
-        to_manufacture_store(self, True)
-    create_flag = True
-    if left_create_times <= 0:
-        create_flag = False
-        use_acceleration_ticket = False
-    status = receive_objects_and_check_crafting_list_status(self, use_acceleration_ticket)
-    while self.flag_run and create_flag:
-        if status == ["unfinished", "unfinished", "unfinished"] and (not use_acceleration_ticket):
-            self.logger.info("-- Stop Crafting --")
-            break
-        need_acc_collect = False
-        for i in range(0, len(status)):
-            if status[i] == "empty":
-                ret = to_phase1(self, i, True)
-                if ret.startswith("create_phase") or ret == "create_start-crafting":
-                    solve_unfinished_create(self, ret)
-                    status = check_crafting_list_status(self)  # current position might be occupied by unfinished create
-                    continue
-                material_adequate = create_phase(self, 1)
-                if not material_adequate:
-                    create_flag = False
+    if page == "create_crafting-list":
+        if run.slot is None:
+            status, accelerate = receive_objects_and_check_crafting_list_status(self, accelerate)
+        else:
+            # Re-enter only the original slot, before collecting or accelerating anything.
+            status = check_crafting_list_status(self)
+            if status[run.slot] != "empty":
+                return _unknown_progress(self)
+    elif run.slot is None:
+        return _unknown_progress(self)
+    else:
+        status = None  # Already on the pending node, without returning through the list.
+
+    while self.flag_run and remaining > 0:
+        if page == "create_crafting-list":
+            if not status:
+                return False
+            if run.slot is None:
+                if "empty" not in status:
                     break
-                if create_max_phase >= 2:
-                    confirm_select_node(self, 0)
-                    create_phase(self, 2)
-                    if create_max_phase >= 3:
-                        confirm_select_node(self, 0)
-                        create_phase(self, 3)
-                confirm_select_node(self, 1)
-                need_acc_collect = True
-                self.config.alreadyCreateTime += 1
-                self.config_set.set('alreadyCreateTime', self.config.alreadyCreateTime)
-                self.logger.info("Today Total Create Times : [ " + str(self.config.alreadyCreateTime) + " ].")
-                to_manufacture_store(self)
-                if self.config.alreadyCreateTime >= self.config.createTime:
-                    create_flag = False
-                    need_acc_collect = False
-                    break
-        if need_acc_collect:
-            status = receive_objects_and_check_crafting_list_status(self, use_acceleration_ticket)
-    get_next_execute_time(self, status)
-    return True
+                run.slot = status.index("empty")
+            page = to_phase1(self, run.slot, True)
+
+        if not self.flag_run:
+            return False
+        if page in _PENDING_PAGES:
+            if not 1 <= run.phase <= max_phase:
+                return _unknown_progress(self)
+            if page.startswith("create_phase"):
+                if page != f"create_phase-{run.phase}-wait-to-check-node":
+                    return _unknown_progress(self)
+                node = start_phase(self, run.phase)
+                if not node or node == f"create_start-phase-{run.phase}-grey" or not self.flag_run:
+                    return _unknown_progress(self)
+            if not self.flag_run:
+                return False
+            if page.startswith("create_phase") or page == "create_select-node":
+                select_node(self, run.phase)
+        else:
+            # On re-entry the same material list can belong to a fresh or resumed slot.
+            if run.phase > 1:
+                phases = [phase for phase in (1, run.phase) if picture.match_any_img_feature(
+                    self, [f"create_start-phase-{phase}-grey", f"create_start-phase-{phase}-bright"])]
+                if len(phases) != 1:
+                    return _unknown_progress(self)
+                run.phase = phases[0]
+            else:
+                run.phase = 1
+            if not create_phase(self, run.phase):
+                break
+
+        while run.phase < max_phase:
+            if not self.flag_run or confirm_select_node(self, 0) != "create_material-list":
+                return False
+            run.phase += 1
+            if not self.flag_run or not create_phase(self, run.phase):
+                return False
+        if not self.flag_run:
+            return False
+        status = _start_and_verify(self, run.slot)
+        if not status:
+            return False
+        count = int(self.config.alreadyCreateTime) + 1
+        try:
+            self.config_set.set("alreadyCreateTime", count)
+        except Exception as error:
+            self.logger.error(f"制造已开始，次数保存失败，请手动核对第 {run.slot+1} 槽与今日次数。{type(error).__name__}")
+            return False
+        self.config.alreadyCreateTime = count
+        self.logger.info(f"Today Total Create Times : [ {count} ].")
+        run.slot, run.phase = None, 0
+        remaining = int(self.config.createTime) - count
+        page = "create_crafting-list"
+        if remaining > 0 and "empty" not in status:
+            status, accelerate = receive_objects_and_check_crafting_list_status(self, accelerate)
+
+    if status and self.flag_run:
+        get_next_execute_time(self, status)
+    return bool(self.flag_run and status)
 
 
-def solve_unfinished_create(self, phase_text):
-    self.logger.info("Solve Unfinished Create.")
-    if phase_text.startswith("create_phase"):
-        phase = int(re.findall(r"\d", phase_text)[0])
-        start_phase(self, phase)
-        select_node(self, phase)
-        confirm_select_node(self, 1)
-    to_manufacture_store(self, True)
+class _ConfirmationInterrupted(Exception):
+    """The final click may have reached the game. Never let the solver replay the whole task."""
+
+
+def _start_and_verify(self, slot):
+    def read_slot():
+        if self.flag_run and to_manufacture_store(self) == "create_crafting-list":
+            status = check_crafting_list_status(self)
+            if self.flag_run and status[slot] in ("unfinished", "finished"):
+                return status
+        return None
+
+    try:
+        result = confirm_select_node(self, 1)
+    except _ConfirmationInterrupted as interrupted:
+        error = interrupted.__cause__
+    else:
+        error = None
+        if result == "create_crafting-list":
+            try:
+                status = read_slot()
+                if status:
+                    return status
+            except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver) as exc:
+                error = exc
+
+    # Recover navigation once, solely to inspect the original slot. Never select another empty slot.
+    if self.flag_run and isinstance(error, (FunctionCallTimeout, PackageIncorrect)):
+        try:
+            recovered = (self.deal_with_func_call_timeout() if isinstance(error, FunctionCallTimeout)
+                         else self.deal_with_package_incorrect(error.message))
+            if recovered:
+                status = read_slot()
+                if status:
+                    return status
+        except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver):
+            pass
+    self.logger.warning(f"未确认第 {slot+1} 槽制造结果，已停止，请手动核对该槽和今日次数。")
+    return None
 
 
 def confirm_select_node(self, tp=0):
@@ -81,13 +173,31 @@ def confirm_select_node(self, tp=0):
     img_possibles = {
         "create_select-node": (1116, 648),
         "create_start-crafting": p,
-        "create_start-crafting-notice": (769, 501)
     }
     img_ends = [
         "create_material-list",
         "create_crafting-list"
     ]
-    return picture.co_detect(self, None, None, img_ends, img_possibles, True)
+    if not tp:
+        img_ends.append("create_start-crafting-notice")
+        return picture.co_detect(self, None, None, img_ends, img_possibles, True)
+
+    img_possibles["create_start-crafting-notice"] = (769, 501)
+    sent = False
+
+    def mark_sent(feature, _position):
+        nonlocal sent
+        if feature in img_possibles:
+            # A slow transition may keep the same button visible beyond the ordinary debounce time.
+            sent = True
+            img_possibles[feature] = (-1, -1)
+
+    try:
+        return picture.co_detect(self, None, None, img_ends, img_possibles, True, before_reaction=mark_sent)
+    except (FunctionCallTimeout, PackageIncorrect, GameUnderMaintenance, RequestHumanTakeOver) as error:
+        if not sent:
+            raise
+        raise _ConfirmationInterrupted() from error
 
 
 def start_phase(self, phase_num):
@@ -205,7 +315,10 @@ def create_phase(self, phase):
     # select item according to the config
     check_state = CreateItemCheckState(expected_item_list, sort_type, sort_direction, phase, self)
     item_selected = False
-    while self.flag_run:
+    # Repeated animations can look like successful swipes even at the boundary.
+    for _ in range(max(12, len(expected_item_list) * 2)):
+        if not self.flag_run:
+            return False
         check_state.clear_exist_item()
         item_recognize(self, check_state)
         if check_state.try_choose_item():
@@ -259,18 +372,9 @@ def to_manufacture_store(self, skip_first_screenshot=False):
         "main_page": (crafting_x[self.server], 650),
         'reward_acquired': (640, 100),
     }
-    img_ends = [
-        "create_crafting-list",
-        "create_phase-1-wait-to-check-node",
-        "create_phase-2-wait-to-check-node",
-        "create_phase-3-wait-to-check-node"
-    ]
-    img_possibles = {
-        "create_start-crafting": (1115, 657),
-        "create_start-crafting-notice": (769, 501),
-        "create_select-node": (1115, 657),
-    }
-    img_possibles.update(picture.GAME_ONE_TIME_POP_UPS[self.server])
+    img_ends = ["create_crafting-list", *_PENDING_PAGES]
+    # Navigation must never select a node or start a potentially unrelated craft.
+    img_possibles = dict(picture.GAME_ONE_TIME_POP_UPS[self.server])
     return picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot)
 
 
@@ -288,17 +392,30 @@ def check_crafting_list_status(self):
 
 
 def receive_objects_and_check_crafting_list_status(self, use_acceleration_ticket):
-    while self.flag_run:
+    for _ in range(12):
+        if not self.flag_run:
+            return None, use_acceleration_ticket
         status = check_crafting_list_status(self)
         self.logger.info("Crafting List Status: " + str(status))
         if ("unfinished" in status and use_acceleration_ticket) or "finished" in status:
-            collect(self, status, use_acceleration_ticket)
+            use_acceleration_ticket = collect(self, status, use_acceleration_ticket)
         elif "empty" in status or status.count("unfinished") == 3:
-            return status
+            return status, use_acceleration_ticket
         else:
             ret = to_manufacture_store(self)
-            if ret.startswith("create_phase"):
-                solve_unfinished_create(self, ret)
+            if ret in _PENDING_PAGES:
+                _unknown_progress(self)
+                return None, use_acceleration_ticket
+    raise RuntimeError("制造列表状态持续未确认，已停止操作。")
+
+
+def dismiss_insufficient_ticket_notice(self):
+    """Close the shortage popup (and any underlying confirm dialog) back to the crafting list."""
+    img_possibles = {
+        "create_insufficient-acceleration-ticket-notice": (640, 506),
+        "create_complete-instantly": (514, 516),
+    }
+    picture.co_detect(self, None, None, "create_crafting-list", img_possibles, True)
 
 
 def collect(self, status, use_acceleration_ticket):
@@ -310,16 +427,28 @@ def collect(self, status, use_acceleration_ticket):
         img_possibles = {"create_crafting-list": (1126, 617)}
         img_ends = [
             "create_complete-instantly",
-            "create_collect-all-rewards-grey"
+            "create_insufficient-acceleration-ticket-notice",
+            "create_collect-all-rewards-grey",
         ]
         ret = picture.co_detect(self, None, None, img_ends, img_possibles, True)
         if ret == "create_collect-all-rewards-grey":
             self.logger.info("Reward All Collected.")
-            return
+            return "unfinished" not in check_crafting_list_status(self)
+        if ret == "create_insufficient-acceleration-ticket-notice":
+            self.logger.warning("Insufficient acceleration tickets. Wait for crafting to finish normally.")
+            dismiss_insufficient_ticket_notice(self)
+            return False
         img_possibles = {"create_complete-instantly": (766, 516)}
-        img_ends = "create_crafting-list"
-        picture.co_detect(self, None, None, img_ends, img_possibles, True)
-    return
+        img_ends = [
+            "create_insufficient-acceleration-ticket-notice",
+            "create_crafting-list",
+        ]
+        ret = picture.co_detect(self, None, None, img_ends, img_possibles, True)
+        if ret == "create_insufficient-acceleration-ticket-notice":
+            self.logger.warning("Insufficient acceleration tickets. Wait for crafting to finish normally.")
+            dismiss_insufficient_ticket_notice(self)
+            return False
+    return use_acceleration_ticket
 
 
 def check_create_availability(self):
@@ -334,13 +463,7 @@ def check_create_availability(self):
 def to_phase1(self, i, skip_first_screenshot=False):
     y_position = [288, 407, 534]
     img_possibles = {"create_crafting-list": (1153, y_position[i])}
-    img_ends = [
-        "create_material-list",
-        "create_phase-1-wait-to-check-node",
-        "create_phase-2-wait-to-check-node",
-        "create_phase-3-wait-to-check-node",
-        "create_start-crafting"
-    ]
+    img_ends = ["create_material-list", *_PENDING_PAGES]
     return picture.co_detect(self, None, None, img_ends, img_possibles, skip_first_screenshot)
 
 
@@ -490,13 +613,10 @@ def get_next_execute_time(self, status):
                 log_info=f"Item {i + 1} Left Time",
                 candidates="0123456789:"
             )
-            if res.count(":") != 2:
+            if not res or not re.fullmatch(r"\d+:[0-5]?\d:[0-5]?\d", res):
                 continue
-            res = res.split(":")
-            for j in range(0, len(res)):
-                if res[j][0] == "0":
-                    res[j] = res[j][1:]
-            time_deltas.append(int(res[0]) * 3600 + int(res[1]) * 60 + int(res[2]))
+            hours, minutes, seconds = map(int, res.split(":"))
+            time_deltas.append(hours * 3600 + minutes * 60 + seconds)
     if time_deltas:
         self.next_time = min(time_deltas)
 
@@ -805,6 +925,8 @@ class CreateItemCheckState:
 
 
 def swipe_item_list_get_y_diff(self, item_lines_y):
+    if not item_lines_y:
+        return 0
     max_y = item_lines_y[len(item_lines_y) - 1][0]
     y1 = max_y + 43
     y2 = max_y + 109
@@ -812,10 +934,24 @@ def swipe_item_list_get_y_diff(self, item_lines_y):
         y1 = max_y - 53
         y2 = max_y
     area = (713, y1, 1247, y2)
-    tar_img = image.screenshot_cut(self, area)
-    self.swipe(690, 511, 690, 348, duration=0.05, post_sleep_time=1)
+    list_area = (713, 145, 1247, 535)
+    before_list = image.screenshot_cut(self, list_area).copy()
+    tar_img = image.screenshot_cut(self, area).copy()
+    self.swipe(690, 511, 690, 348, duration=0.5, post_sleep_time=1)
     self.update_screenshot_array()
-    position = image.search_image_in_area(self, tar_img, area=(713 - 10, 122, 1247 + 10, 482), threshold=0.8)
+    # Keep the search bottom below y2 so a no-movement swipe matches in place (dy=0) instead of failing.
+    search_area = (713 - 10, 122, 1247 + 10, min(720, max(540, y2 + 15)))
+    position = image.search_image_in_area(self, tar_img, area=search_area, threshold=0.8)
+    if position is False:
+        after_list = image.screenshot_cut(self, list_area)
+        list_diff = color.calcTotalRGBMeanABSDiff(before_list, after_list)
+        self.logger.warning(
+            f"Create material list swipe match failed (area={area}, list_diff={list_diff:.2f})."
+        )
+        if list_diff < 2.0:
+            return 0
+        # Template scrolled past the top edge; reset last_check_y so newly visible rows are scanned.
+        return max_y
     return area[1] - position[1]
 
 
@@ -829,6 +965,7 @@ def item_recognize(self, check_state):
     temp = 0
     log_name_list = []
     log_quantity_list = []
+    quantity_updated = False
     threshold = 0.8
     for i in range(0, len(item_lines_y)):
         if item_lines_y[i][0] - check_state.last_check_y <= 10:
@@ -891,9 +1028,11 @@ def item_recognize(self, check_state):
                 self.logger.info("Set holding quantity to 0.")
                 quantities.update(dict.fromkeys(item_invisible, 0))
             self.config.create_item_holding_quantity.update(quantities)
-            self.config_set.set('create_item_holding_quantity', quantities)
+            quantity_updated = True
         check_state.last_check_y = y
         temp += item_lines_y[i][1]
+    if quantity_updated:
+        self.config_set.set("create_item_holding_quantity", dict(self.config.create_item_holding_quantity))
     if len(log_name_list) > 0:
         log_detect_information(self, log_name_list, "Detected Item name : ")
         log_detect_information(self, log_quantity_list, "Holding Quantity : ")

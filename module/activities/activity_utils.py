@@ -79,6 +79,8 @@ def to_activity(self, region=None, skip_first_screenshot=False):
         'normal_task_reward-acquired-confirm': (800, 660),
         "activity_exchange-confirm": (673, 603),
     }
+    if self.server == "CN":
+        img_possibles["activity_reward-acquired"] = rgb_possibles["reward_acquired"]
     img_ends = "activity_menu"
     picture.co_detect(self, None, rgb_possibles, img_ends, img_possibles, skip_first_screenshot=skip_first_screenshot)
     if region is None:
@@ -314,6 +316,11 @@ def _is_activity_mission_complete(sss_state: str, challenge_state: int | str) ->
     return sss_state == "sss" and challenge_state in (1, "no-challenge")
 
 
+def _cancel_ap_purchase(self, stage):
+    self.logger.warning(f"{stage} 体力不足，停止本次推图，不购买体力。")
+    self.click(919, 168, wait_over=True)
+
+
 def explore_activity_mission(self):
     self.stage_data = get_stage_data(self)
     total_mission = len(self.stage_data["mission"])
@@ -369,7 +376,7 @@ def explore_activity_mission(self):
             attempted_tasks.add(last_target_task)
             res = start_mission(self, self.stage_data["mission"][last_target_task - 1])
             if res == "inadequate_ap":
-                self.logger.warning("inadequate ap")
+                _cancel_ap_purchase(self, f"活动任务 {stage_label}")
                 break
             tar = "story"
             if self.stage_data["total_story"] == 0:
@@ -440,7 +447,7 @@ def explore_activity_story(self):
             return True
         res = start_story(self)
         if res == "inadequate_ap":
-            self.logger.warning("inadequate ap")
+            _cancel_ap_purchase(self, f"活动剧情 {last_target_task:02d}")
             return True
         to_activity(self, "mission", True)
         to_activity(self, "story", True)
@@ -529,6 +536,14 @@ def explore_activity_challenge(self):
     return True
 
 
+def _detect_activity_entry(self, rgb_ends, rgb_possibles, img_ends, img_possibles):
+    # A sparkle can cover the yellow RGB samples on the reward title.
+    if getattr(self, "server", None) == "CN":
+        img_ends = [*img_ends, "activity_reward-acquired"]
+    res = picture.co_detect(self, rgb_ends, rgb_possibles, img_ends, img_possibles, skip_first_screenshot=True)
+    return "reward_acquired" if res == "activity_reward-acquired" else res
+
+
 def start_mission(self, attribute_str: str):
     rgb_possibles = {
         "story_spoiler_warning": (772, 658),
@@ -556,7 +571,7 @@ def start_mission(self, attribute_str: str):
         "activity_formation",
         "activity_self-formation",
     ]
-    res = picture.co_detect(self, rgb_ends, rgb_possibles, img_ends, img_possibles, skip_first_screenshot=True)
+    res = _detect_activity_entry(self, rgb_ends, rgb_possibles, img_ends, img_possibles)
     if res in ("purchase_ap_notice", "purchase_ap_notice-localized"):
         return "inadequate_ap"
     if res == "reward_acquired":
@@ -613,7 +628,7 @@ def start_story(self):
         "plot_formation",
         "plot_self-formation",
     ]
-    res = picture.co_detect(self, rgb_ends, rgb_possibles, img_ends, img_possibles, skip_first_screenshot=True)
+    res = _detect_activity_entry(self, rgb_ends, rgb_possibles, img_ends, img_possibles)
     if res in ("purchase_ap_notice", "purchase_ap_notice-localized"):
         return "inadequate_ap"
     if res in ("formation_edit1", "activity_unit-formation", "activity_formation",

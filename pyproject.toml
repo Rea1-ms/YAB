@@ -1,6 +1,6 @@
 [project]
 name = "yab"
-version = "0.0.6"
+version = "0.0.7"
 description = "用于实现蔚蓝档案自动化"
 authors = [{ name = "pur1fying", email = "2274916027@qq.com" }]
 dependencies = [
@@ -36,8 +36,8 @@ license = { text = "GPL-3.0-only" }
 # 仅保留给旧版冻结打包脚本，桌面发行不安装此组。
 legacy-build = ["pyinstaller"]
 
-# 仅在同步原仓库后更新此基准，保留原仓库的版本与提交。
+# 选择性移植验证通过后记录本轮上限，保留原始版本。
 [tool.yab.upstream]
 repository = "https://github.com/pur1fying/blue_archive_auto_script"
 version = "1.4.3"
-commit = "93b62813e2aeea0ee5107fee769f47be921ba38f"
+commit = "0c8d5ad2006e20c82d8a0a9644e549d1c2569fa8"

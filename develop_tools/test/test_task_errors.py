@@ -116,6 +116,79 @@ class TaskErrorTests(unittest.TestCase):
                 restart.assert_called_once_with(worker)
                 worker.push_and_log_error_msg.assert_not_called()
 
+    def test_timeout_retries_complete_restarts_and_only_closes_the_game(self):
+        worker = self.worker()
+        worker.connection.get_current_package.side_effect = [worker.package_name, 'other.app', worker.package_name]
+        actions = []
+        worker.connection.close_current_app.side_effect = lambda pkg: actions.append(('close', pkg))
+
+        def restart(_worker):
+            actions.append('start')
+            if actions.count('start') < 3:
+                raise FunctionCallTimeout('waiting for home')
+            return True
+
+        task = Mock(side_effect=[FunctionCallTimeout(), True])
+        with patch.dict('core.Baas_thread.func_dict', {'task': task, 'restart': restart}):
+            self.assertTrue(worker.solve('task'))
+        self.assertEqual(actions, [('close', worker.package_name), 'start', 'start',
+                                   ('close', worker.package_name), 'start'])
+        self.assertEqual(task.call_count, 2)
+
+    def test_timeout_in_another_app_resumes_the_failed_task(self):
+        worker = self.worker()
+        worker.connection.get_current_package.return_value = 'other.app'
+        task = Mock(side_effect=[FunctionCallTimeout(), True])
+        restart = Mock(return_value=True)
+        with patch.dict('core.Baas_thread.func_dict', {'task': task, 'restart': restart}):
+            self.assertTrue(worker.solve('task'))
+        worker.connection.close_current_app.assert_not_called()
+        restart.assert_called_once_with(worker)
+        self.assertEqual(task.call_count, 2)
+
+    def test_failed_restarts_log_each_cause_and_stop_after_three_attempts(self):
+        for error in (FunctionCallTimeout(), PackageIncorrect('other.app')):
+            with self.subTest(error=type(error).__name__):
+                worker = self.worker()
+                worker.push_and_log_error_msg = Mock()
+                task = Mock(side_effect=error)
+                restart = Mock(side_effect=[RuntimeError('device offline'), FunctionCallTimeout('no home'),
+                                            RuntimeError('token=private-value')])
+                with patch.dict('core.Baas_thread.func_dict', {'task': task, 'restart': restart}):
+                    self.assertFalse(worker.solve('task'))
+                self.assertEqual(restart.call_count, 3)
+                task.assert_called_once_with(worker)
+                worker.push_and_log_error_msg.assert_called_once()
+                warnings = [args[0] for args, _ in worker.logger.warning.call_args_list]
+                self.assertIn('1/3', warnings[-3])
+                self.assertIn('RuntimeError: device offline', warnings[-3])
+                self.assertIn('2/3', warnings[-2])
+                self.assertIn('FunctionCallTimeout: no home', warnings[-2])
+                self.assertIn('3/3', warnings[-1])
+                self.assertNotIn('private-value', warnings[-1])
+
+    def test_recovery_respects_maintenance_and_human_takeover(self):
+        for error in (GameUnderMaintenance(), RequestHumanTakeOver('check client')):
+            with self.subTest(error=type(error).__name__):
+                worker = self.worker()
+                restart = Mock(side_effect=error)
+                with patch.dict('core.Baas_thread.func_dict', {'restart': restart}):
+                    if isinstance(error, GameUnderMaintenance):
+                        with self.assertRaises(GameUnderMaintenance):
+                            worker.deal_with_func_call_timeout()
+                    else:
+                        self.assertFalse(worker.deal_with_func_call_timeout())
+                        self.assertIn('check client', worker.logger.warning.call_args.args[0])
+                restart.assert_called_once_with(worker)
+
+    def test_stop_after_close_does_not_launch_game_again(self):
+        worker = self.worker()
+        worker.connection.close_current_app.side_effect = lambda pkg: worker.signal_stop()
+        restart = Mock()
+        with patch.dict('core.Baas_thread.func_dict', {'restart': restart}):
+            self.assertFalse(worker.deal_with_func_call_timeout())
+        restart.assert_not_called()
+
     def test_real_package_recovery_failure_still_stops_and_logs_error(self):
         worker = self.worker()
         worker.deal_with_package_incorrect = Mock(return_value=False)

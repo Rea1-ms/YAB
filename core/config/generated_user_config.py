@@ -95,8 +95,10 @@ class Config:
     activity_sweep_task_number: int
     activity_sweep_times: str
     TacticalChallengeShopRefreshTime: str
+    TacticalChallengeShopCatalog: list
     TacticalChallengeShopList: list
     CommonShopRefreshTime: str
+    CommonShopCatalog: list
     CommonShopList: list
     clear_friend_white_list: list
     drill_difficulty_list: list

@@ -1,18 +1,12 @@
-from module.activities.activity_utils import explore_activity_story, explore_activity_mission, activity_sweep, \
-    explore_activity_challenge
+from module.activities.activity_utils import (
+    activity_sweep as sweep,
+    explore_activity_mission as explore_mission,
+    explore_activity_story as explore_story,
+)
 
-
-def sweep(self):
-    return activity_sweep(self)
-
-
-def explore_story(self):
-    explore_activity_story(self)
-
-
-def explore_mission(self):
-    explore_activity_mission(self)
+__all__ = ['sweep', 'explore_mission', 'explore_story', 'explore_challenge']
 
 
 def explore_challenge(self):
-    explore_activity_challenge(self)
+    self.logger.info("本期挑战关需要手动完成。")
+    return True

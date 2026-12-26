@@ -13,10 +13,10 @@ from core.Baas_thread import Baas_thread
 
 # isort: split
 from core import image, picture, position
-from core.exception import GameUnderMaintenance, OcrInternalError, RequestHumanTakeOver
+from core.exception import FunctionCallTimeout, GameUnderMaintenance, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
 from develop_tools.test.offline_support import FrameReplay, ReplayClock, load_fixture
 from module import collect_daily_free_power as free_power
-from module import google_play_update, restart
+from module import arena, google_play_update, restart
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIERS = ('Global_en-us', 'Global_zh-tw', 'Global_ko-kr')
@@ -279,6 +279,55 @@ class MainPagePopupTests(unittest.TestCase):
         worker = self.worker([self.frame('store')])
         self.assertFalse(image.compare_image(worker, 'main_page_game-download-resource-notice2'))
 
+    def test_black_launch_recovers_without_clicking_and_reaches_home(self):
+        frames = [self.frame('empty')] * 4 + [self.frame('home')]
+        with self.android_worker(frames) as worker, patch.object(restart, 'check_need_restart', return_value=False):
+            worker.replay.step = 20
+            worker.u2.app_current.side_effect = lambda: {
+                'package': worker.package_name if worker.replay.index == 4 else 'com.android.launcher3'}
+            self.assertTrue(worker.solve('restart'))
+            self.assertEqual(worker.replay.index, 4)
+            worker.control.click.assert_not_called()
+            worker.connection.close_current_app.assert_called_once_with(worker.package_name)
+            self.assertEqual(worker.u2.app_start.call_count, 2)
+            worker.push_and_log_error_msg.assert_not_called()
+
+    def test_persistent_black_screen_times_out_without_a_single_probe(self):
+        worker = self.worker([self.frame('empty')] * 13)
+        worker.replay.step = 5
+        with self.assertRaisesRegex(FunctionCallTimeout, '全黑'):
+            worker.to_main_page()
+        self.assertEqual(worker.replay.index, 12)
+        worker.click.assert_not_called()
+
+    def test_black_screen_still_checks_the_foreground_package(self):
+        with self.android_worker([self.frame('empty')] * 3) as worker:
+            worker.replay.step = 15
+            worker.connection.get_current_package.return_value = 'other.app'
+            with self.assertRaisesRegex(PackageIncorrect, 'other.app'):
+                worker.to_main_page()
+            worker.control.click.assert_not_called()
+
+    def test_visible_frame_breaks_black_streak_even_on_a_dark_screen(self):
+        black = self.frame('empty')
+        dark = black.copy()
+        dark[100, 100, 0] = 1
+        worker = self.worker([black, black, dark, black, black, self.frame('home')])
+        worker.replay.step = 25
+        self.assertEqual(picture.co_detect(worker, 'main_page', tentative_click=True,
+                                           max_fail_cnt=1), 'main_page')
+        worker.click.assert_not_called()
+
+    def test_probes_require_fresh_consecutive_misses(self):
+        unknown = self.frame('empty')
+        unknown[100, 100] = 255
+        frames = [unknown] * 5 + [self.frame('empty')] + [unknown] * 4 + [self.frame('home')]
+        worker = self.worker(frames)
+        self.assertEqual(picture.co_detect(worker, 'main_page', tentative_click=True,
+                                           max_fail_cnt=2), 'main_page')
+        self.assertEqual([(a['frame'], a['position']) for a in worker.replay.actions],
+                         [(2, [1238, 45]), (8, [1238, 45])])
+
     def test_android_start_confirms_both_downloads_with_scaled_device_clicks(self):
         frames = ([load_fixture('global_download_essential')] * 3 + [self.frame('empty')] * 2
                   + [load_fixture('global_download_additional')] * 3 + [self.frame('home')])
@@ -479,6 +528,27 @@ class MainPagePopupTests(unittest.TestCase):
         self.assertTrue(picture.handle_global_main_page_overlay(worker))
         worker.click.assert_called_once_with(1173, 75, wait_over=True)
 
+    def test_global_one_time_prompts_and_skip_variants(self):
+        for identifier in IDENTIFIERS:
+            for suffix, click in [('notice2', (936, 96)), ('welcome-reward', (640, 548)),
+                                  ('skip-notice', (762, 507)), ('skip-notice-alt', (762, 507))]:
+                if suffix == 'skip-notice-alt' and identifier == 'Global_zh-tw':
+                    continue
+                key = 'main_page_' + suffix
+                with self.subTest(identifier=identifier, suffix=suffix):
+                    if not suffix.startswith('skip'):
+                        self.assertEqual(picture.GAME_ONE_TIME_POP_UPS['Global'][key], click)
+                        self.assertNotIn(key, picture.GAME_ONE_TIME_POP_UPS['JP'])
+                        self.assertNotIn(key, picture.GAME_ONE_TIME_POP_UPS['CN'])
+                    frame = self.frame('empty')
+                    left, top, right, bottom = position.get_area(identifier, key)
+                    self.assertFalse(image.compare_image(self.worker([frame], identifier), key))
+                    frame[top:bottom, left:right] = cv2.resize(self.templates[identifier][key],
+                                                               (right-left, bottom-top))
+                    worker = self.worker([frame, frame, self.frame('home')], identifier)
+                    worker.to_main_page()
+                    worker.click.assert_called_once_with(*click)
+
     def test_news_ui_is_recognized_independently_of_game_language_and_resolution(self):
         for identifier in IDENTIFIERS:
             for ratio in (.75, 1, 1.5, 2):
@@ -563,6 +633,42 @@ class MainPagePopupTests(unittest.TestCase):
         worker.to_main_page()
         worker.click.assert_called_once_with(1214, 43, wait_over=True)
         self.assertEqual(worker.replay.index, 1)
+
+    def test_new_product_notice_retries_close_until_home(self):
+        notice = load_fixture('global_new_product_notice')
+        home = load_fixture('global_home_mumu_20261113')
+        for identifier in IDENTIFIERS:
+            for ratio in (.75, 1, 1.5, 2):
+                with (self.subTest(identifier=identifier, ratio=ratio),
+                      self.android_worker([notice] * 6 + [home], ratio, identifier) as worker):
+                    worker.project_dir = str(ROOT)
+                    self.assertTrue(worker.init_rgb())
+                    worker.to_main_page()
+                    close = call(int(936 * ratio), int(96 * ratio))
+                    self.assertEqual(worker.control.click.call_args_list, [close, close])
+                    self.assertEqual([action['frame'] for action in worker.replay.actions], [0, 5])
+                    self.assertEqual(worker.replay.index, 6)
+
+    def test_new_product_notice_blocks_arena_navigation_until_dismissed(self):
+        notice = load_fixture('global_new_product_notice')
+        # Simulate a different product with the lobby marker still visible behind the notice.
+        notice[138:336, 516:764] = 0
+        notice[372:402, 576:716] = 0
+        notice[:6, :6] = (3, 2, 1)
+        worker = self.worker([notice, notice])
+        with self.assertRaisesRegex(AssertionError, '回放帧已用完'):
+            arena.to_tactical_challenge(worker)
+        worker.click.assert_called_once_with(936, 96, wait_over=True)
+
+    def test_new_product_notice_requires_close_card_and_buttons(self):
+        for area in ((916, 76, 956, 116), (512, 360, 576, 416), (604, 504, 676, 596)):
+            with self.subTest(missing=area):
+                frame = load_fixture('global_new_product_notice')
+                x1, y1, x2, y2 = area
+                frame[y1:y2, x1:x2] = 0
+                worker = self.worker([frame])
+                self.assertFalse(picture.handle_global_main_page_overlay(worker))
+                worker.click.assert_not_called()
 
     def test_launch_prompt_checks_suppression_then_closes_without_logging_in(self):
         for ratio in (1, 2):

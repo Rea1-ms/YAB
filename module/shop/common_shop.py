@@ -1,9 +1,12 @@
 import numpy as np
 
 from core import picture, image
-from module.shop.shop_utils import get_purchase_state, to_common_shop, buy
+from module.shop.shop_utils import refresh_shop, refresh_count, get_purchase_state, to_common_shop, buy
 
 def implement(self):
+    ready = refresh_shop(self, 'CommonShopList')
+    if ready is not True:
+        return ready is None and self.flag_run
     buy_list = np.array(self.config.CommonShopList)
     if not buy_list.any():
         self.logger.info("Nothing to buy in common shop.")
@@ -22,7 +25,7 @@ def implement(self):
         tp.append(price[i][2])
     temp_price = np.array(temp_price)
     asset_required = calculate_one_time_assets(self, buy_list, temp_price, tp)
-    refresh_time = min(self.config.CommonShopRefreshTime, 3)
+    refresh_time = refresh_count(self.config.CommonShopRefreshTime)
     refresh_price = [40, 60, 80]
     for i in range(0, refresh_time + 1):
         if (asset_required["creditpoints"] > assets['creditpoints'] != -1 or

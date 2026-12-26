@@ -1,4 +1,8 @@
 import os
+import stat
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 import tomli_w
 
 try:
@@ -70,8 +74,16 @@ class TOML_Config:
         return True
 
     def save(self):
-        with open(self.config_path, 'wb') as f:
-            tomli_w.dump(self.config, f)
+        # Serialize before opening anything. On write/replace failure keep the original.
+        content = tomli_w.dumps(self.config).encode("utf-8")
+        path = Path(self.config_path).resolve()
+        mode = stat.S_IMODE(path.stat().st_mode)
+        with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(stream.name, mode)
+        os.replace(stream.name, path)
 
     def add_signal(self, key, signal):
         self.signals[key] = signal

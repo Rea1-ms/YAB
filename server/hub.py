@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from core.redact import Redactor, redact
 from core.config.config_io import ConfigFileError
+from server.diagnostics import LogRate
 
 
 class Hub:
@@ -38,6 +39,7 @@ class Hub:
         self._log_lock = threading.RLock()
         self.log_cache = {}  # config -> deque[entry]
         self._log_filters = {}
+        self._log_rates = {}
         self._log_outbox = {}
         self._log_seq = 0
         self._log_cutoff = {}  # (socket, topic) -> last sequence covered by full
@@ -86,15 +88,24 @@ class Hub:
         run_id = self.run_id(config)
         with self._log_lock:
             message = self._log_filters.setdefault(config, Redactor())(message)
-            self._log_seq += 1
-            entry = {'l': level, 'm': message, 't': time.time(), 'seq': self._log_seq, 'id': uuid4().hex}
-            self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER)).append(entry)
-            # One producer drains this config in cache order. Other producers and
-            # subscribers can proceed while a push or filesystem write is blocked.
-            if config in self._log_outbox:
-                self._log_outbox[config].append((entry, run_id))
+            if config not in self._log_rates:
+                self._log_rates[config] = LogRate()
+            notice, skip = self._log_rates[config].observe(level, message)
+            if skip and not notice:
                 return
-            queue = self._log_outbox[config] = deque([(entry, run_id)])
+            draining = config in self._log_outbox
+            queue = self._log_outbox[config] if draining else deque()
+            for severity, text in ((2, notice), (level, None if skip else message)):
+                if text is None:
+                    continue
+                self._log_seq += 1
+                entry = {'l': severity, 'm': text, 't': time.time(), 'seq': self._log_seq, 'id': uuid4().hex}
+                self.log_cache.setdefault(config, deque(maxlen=self.LOG_BUFFER)).append(entry)
+                queue.append((entry, run_id))
+            # One producer drains this config in cache order, outside the lock.
+            if draining:
+                return
+            self._log_outbox[config] = queue
 
         failure = None
         while True:

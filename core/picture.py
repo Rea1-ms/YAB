@@ -13,6 +13,8 @@ from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInterna
 if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
 
+_BLACK_SCREEN_TIMEOUT = 60
+
 
 def co_detect(
     self: Baas_thread,
@@ -68,6 +70,7 @@ def co_detect(
 
     # Initialize variables
     fail_cnt = 0
+    black_since = None
     self.last_click_time = 0
     self.last_click_position = (0, 0)
     self.last_click_name = ""
@@ -100,6 +103,8 @@ def co_detect(
                 if play_handled:
                     raise RequestHumanTakeOver('返回游戏后仍要求商店更新，请检查客户端版本。')
                 google_play_update.handle(self)
+                black_since = None
+                fail_cnt = 0
                 skip_first_screenshot = True
                 play_handled = True
                 feature_last_appear_time = time.time()
@@ -117,6 +122,20 @@ def co_detect(
 
         # loading check
         color.wait_loading(self)
+
+        # A transition can be black. Never probe it, but keep checking the
+        # foreground package and let a persistent black screen trigger recovery.
+        if tentative_click and not self.latest_img_array.any():
+            fail_cnt = 0
+            now = time.monotonic()
+            if black_since is None:
+                black_since = now
+            elif now - black_since >= _BLACK_SCREEN_TIMEOUT:
+                message = f"画面连续全黑 {int(now - black_since)} 秒，停止试探点击并请求恢复游戏"
+                self.logger.warning(message)
+                raise FunctionCallTimeout(message)
+            continue
+        black_since = None
 
         # A blocking store error must not be dismissed by generic popup handling.
         if img_errors:
@@ -187,19 +206,16 @@ def co_detect(
                         self.last_click_position = (click[0], click[1])
                         self.last_click_name = img_feature
                     break
-        if not matched and not deal_with_pop_ups(self, pop_ups_rgb_reactions, pop_ups_img_reactions):
-            if tentative_click:
-                fail_cnt += 1
-                if fail_cnt > max_fail_cnt:
-                    self.logger.info(
-                        f"Performing tentative click @ ({tentative_x},{tentative_y}) due to recognition failure.")
-                    self.click(tentative_x, tentative_y)
-
-                    # if recognition failed for too many times, then preform a tentative click and take a break.
-                    time.sleep(self.screenshot_interval * 5)
-                    # fail_cnt = 0
-        if matched:
+        if matched or deal_with_pop_ups(self, pop_ups_rgb_reactions, pop_ups_img_reactions):
             fail_cnt = 0
+        elif tentative_click:
+            fail_cnt += 1
+            if fail_cnt > max_fail_cnt:
+                self.logger.info(
+                    f"Performing tentative click @ ({tentative_x},{tentative_y}) due to recognition failure.")
+                self.click(tentative_x, tentative_y)
+                fail_cnt = 0
+                time.sleep(self.screenshot_interval * 5)
 
     if not self.flag_run:
         raise RequestHumanTakeOver("Request Human Take Over.")
@@ -223,9 +239,15 @@ def handle_global_main_page_overlay(self, before_reaction=None):
         feature, click = 'main_page_startup-promo-dismiss', (1173, 75)
     # The news list and article view select different toolbar icons.
     elif ((image.compare_image(self, 'main_page_news-webview')
-            or image.compare_image(self, 'main_page_news-webview-detail'))
+            or image.compare_image(self, 'main_page_news-webview-detail')
+            or match_img_feature(self, 'main_page_news'))
             and image.compare_image(self, 'main_page_news-webview-close')):
         feature, click = 'main_page_news-webview', (1214, 43)
+    # Single-product notice: require the price tag and both button edges, not just a generic X.
+    elif (image.compare_image(self, 'main_page_new-product-close')
+            and image.compare_image(self, 'main_page_new-product-card')
+            and image.compare_image(self, 'main_page_new-product-buttons')):
+        feature, click = 'main_page_new-product-close', (936, 96)
     elif image.compare_image(self, 'main_page_login-store'):
         if image.compare_image(self, 'main_page_login-store-session-unchecked', threshold=0.95):
             feature, click = 'main_page_login-store-session-unchecked', (572, 610)
@@ -293,7 +315,7 @@ def deal_with_pop_ups(self, pop_ups_rgb_reactions: dict = None, pop_ups_img_reac
     if pop_ups_img_reactions is not None:
         common_task_img_reactions.update(pop_ups_img_reactions)
     for rgb_feature, click in common_task_img_reactions.items():
-        if image.compare_image(self, rgb_feature):
+        if match_img_feature(self, rgb_feature):
             if (rgb_feature == 'main_page_net-work-unstable' and self.last_click_name == rgb_feature
                     and time.time() - self.last_click_time < 2):
                 return True, rgb_feature
@@ -334,6 +356,14 @@ def match_img_feature(
             rgb_diff = img_feature[2]
     else:
         image_name = img_feature
+    if image_name == "main_page_news" and self.server == "Global":
+        # A lone house icon is not enough to dismiss an overlay.
+        if not image.compare_image(self, "main_page_news-webview-close"):
+            return False
+        if getattr(self, "is_android_device", True):
+            return image.match_scaled_icon(self, image_name, (0, 50, 160, 200),
+                                           (1.0, 1.30, 1.14, 0.88, 1.48, 1.70),
+                                           max(threshold, 0.85), rgb_diff)
     return image.compare_image(self, image_name, threshold, rgb_diff)
 
 
@@ -367,7 +397,9 @@ GAME_ONE_TIME_POP_UPS = {
         'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     },
     'Global': {
-        'main_page_news': (1239, 50),
+        'main_page_news': (1214, 43),
+        'main_page_notice2': (936, 96),
+        'main_page_welcome-reward': (640, 548),
         'main_page_item-expired-notice': (922, 159),
         'main_page_item-expiring-notice': (931, 132),
         'main_page_Failed-to-convert-errorResponse': (641, 511),
