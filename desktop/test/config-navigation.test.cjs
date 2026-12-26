@@ -616,7 +616,11 @@ async function checkNavigation() {
     await click('#schedule-story-tab');
     await until(`!!document.querySelector('${storyCard} .head:enabled')`);
     await click(storyCard + ' .head');
-    await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelectorAll('#schedule-story .actions button:enabled').length === 6`);
+    await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelector('${startStory}:enabled') && !document.querySelector('#schedule-story .actions button:disabled')`);
+    const enabledActions = await run('Array.from(document.querySelectorAll("#schedule-story .actions button:enabled"), button => button.textContent.trim())');
+    for (const label of ['推活动剧情', '推活动任务', '推活动挑战', '开始推主线剧情', '开始推小组剧情', '开始推支线剧情', '开始推活动回顾剧情']) {
+      assert.ok(enabledActions.includes(label), `返回调度页后未启用${label}`);
+    }
     const after = await profileFiles();
     assert.deepEqual(JSON.parse(after[chapterConfig]), {
       ...JSON.parse(before[chapterConfig]),
