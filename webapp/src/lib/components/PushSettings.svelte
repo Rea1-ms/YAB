@@ -245,15 +245,16 @@
               <option value={provider.id}>{$t(provider.label)}</option>
             {/each}
           </select>
+          {#if channel.provider === 'system'}
+            <p class="hint">
+              {$t(
+                '使用 Windows（视窗系统）通知，无需填写参数；通知显示在运行脚本的电脑上，关闭网页后仍可接收。',
+              )}
+            </p>
+          {/if}
         </div>
       </div>
-      {#if channel.provider === 'system'}
-        <p class="hint">
-          {$t(
-            '使用 Windows（视窗系统）通知，无需填写参数；通知显示在运行脚本的电脑上，关闭网页后仍可接收。',
-          )}
-        </p>
-      {:else}
+      {#if channel.provider !== 'system'}
         {#each requiredKeys(channel.provider) as key (key)}
           <div class="form-field">
             <label class="form-field-label" for={`push-${index}-${key}`}>
@@ -346,7 +347,7 @@
   {/each}
   {#if channels.length === 0}<p class="hint empty">{$t('尚未配置推送渠道')}</p>{/if}
   {#if editor.validationError}
-    <p class="hint" role="status">{editor.validationError}</p>
+    <p class="hint validation-error" role="status">{editor.validationError}</p>
   {/if}
   <div class="push-actions">
     <button
@@ -423,6 +424,9 @@
     max-width: 100%;
     font-family: monospace;
     resize: vertical;
+  }
+  .validation-error {
+    margin-bottom: 8px;
   }
   .empty {
     padding: 12px 0;

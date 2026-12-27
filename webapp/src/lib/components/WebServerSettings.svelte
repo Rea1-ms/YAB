@@ -103,26 +103,28 @@
   anchorId={webSettingsEntry.id}
   bind:open
 >
-  <div class="address" id={addressGroup.id} tabindex="-1">
-    <span class="hint">{$t(addressGroup.label)}</span>
-    <div class="address-row">
-      <a class="mono" href={address} bind:this={addressLink} target="_blank" rel="noreferrer">
-        {address}
-      </a>
-      <button
-        class="btn copy"
-        type="button"
-        title={$t('复制地址')}
-        aria-label={$t('复制地址')}
-        onclick={copyAddress}
-      >
-        <Icon name="copy" />
-      </button>
+  <div class="address form-field" id={addressGroup.id} tabindex="-1">
+    <span class="form-field-label">{$t(addressGroup.label)}</span>
+    <div class="form-field-control">
+      <div class="address-row input">
+        <a class="mono" href={address} bind:this={addressLink} target="_blank" rel="noreferrer">
+          {address}
+        </a>
+        <button
+          class="btn copy"
+          type="button"
+          title={$t('复制地址')}
+          aria-label={$t('复制地址')}
+          onclick={copyAddress}
+        >
+          <Icon name="copy" />
+        </button>
+      </div>
+      {#if info?.active}
+        <p class="hint">{$t('当前监听：')}{info.active.host}:{info.active.port}</p>
+      {/if}
     </div>
   </div>
-  {#if info?.active}
-    <p class="hint">{$t('当前监听：')}{info.active.host}:{info.active.port}</p>
-  {/if}
   <div class="form-field" id={listenerGroup.id} tabindex="-1">
     <label class="form-field-label" for="web-listen-host">{$t(listenerGroup.label)}</label>
     <div class="form-field-control">
@@ -170,19 +172,12 @@
 </AccordionCard>
 
 <style>
-  .address {
-    margin: 14px 0 8px;
-  }
   .address-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-top: 6px;
-    padding: 4px 5px 4px 11px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
+    padding: 0 5px 0 10px;
   }
   a {
     color: var(--accent);

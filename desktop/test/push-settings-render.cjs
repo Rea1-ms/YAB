@@ -107,6 +107,11 @@ async function main() {
   await section('global-settings');
   await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
   assert.equal(await run('document.querySelector("#web-listen-port").value'), '24467');
+  assert.equal(await run(`(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return box('.address .copy').right <= box('.address-row').right &&
+      box('.address-row').bottom < box('.address .hint').top;
+  })()`), true);
   assert.equal(await run('getComputedStyle(document.querySelector(".address a")).textDecorationLine'), 'none');
   await run('navigator.clipboard.writeText = async text => { window.copiedAddress = text; }; document.querySelector(".address .copy").click()');
   await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已复制地址"))');
@@ -182,6 +187,11 @@ async function main() {
         controlsContained: controls.every(item => { const bounds = item.getBoundingClientRect(); return bounds.left >= rect.left && bounds.right <= rect.right + 1; }) };
     })()`);
     assert.ok(measured.overflow <= 1 && measured.pageOverflow <= 1, JSON.stringify(measured));
+    assert.equal(await run(`(() => {
+      const channel = document.querySelector('#push-provider-2').closest('.push-channel');
+      return channel.querySelector('.hint').getBoundingClientRect().bottom <
+        channel.querySelector(':scope > button').getBoundingClientRect().top;
+    })()`), true);
     assert.ok(measured.sectionVisible && measured.cardWidth <= 920, JSON.stringify(measured));
     assert.ok(measured.controlsContained, JSON.stringify(measured));
     measurements.push(measured);
@@ -365,6 +375,8 @@ async function main() {
   await waitFor('document.querySelector(".desktop-settings .head")');
   await run('document.querySelector(".desktop-settings .head").click()');
   await waitFor('document.querySelector("#desktop-close-action:enabled")?.value === "仅关闭窗口"');
+  assert.equal(await run(`document.querySelector('.desktop-settings .tip').getBoundingClientRect().bottom <
+    document.querySelector('#desktop-close-action').getBoundingClientRect().top`), true);
   await section('profile-settings');
   await waitFor(shortcutReady);
   assert.equal(keys.size, 0);
