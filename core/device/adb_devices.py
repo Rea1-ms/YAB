@@ -2,6 +2,10 @@
 
 from adbutils import adb
 
+from core.device.adb_path import ensure_adb_path
+
+ensure_adb_path()
+
 
 def split_serial(serial):
     host, separator, port = serial.rpartition(':')

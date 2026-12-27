@@ -380,7 +380,20 @@ DEFAULT_CONFIG = """
     "final_restriction_rls_employ_formation_method": "default",
     "final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count": 0,
     "final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count": 10,
+    "totalForceFightMode": "manual_only",
     "totalForceFightDifficulty": "NORMAL",
+    "totalForceFightManualDifficulty": "INSANE",
+    "totalForceFightReserveTickets": 3,
+    "totalForceFightUnfinishedAction": "pause",
+    "totalForceFightCollectAccumulatedReward": true,
+    "totalForceFightCollectSeasonReward": true,
+    "total_assault": {
+        "open": "",
+        "start_time": -1,
+        "end_time": -1,
+        "rank_reward_claim_time": -1,
+        "next_open_time": -1
+    },
     "hardPriority": "1-1-1",
     "unfinished_hard_tasks": [],
     "mainlinePriority": "5-1-1",
@@ -424,10 +437,12 @@ DEFAULT_CONFIG = """
     "cafe_reward_allow_exchange_student": false,
     "cafe_reward_interaction_shot_delay": 1.0,
     "server": "官服",
+    "android_global_ocr_language": "auto",
     "control_method" : "uiautomator2",
     "screenshot_method" : "uiautomator2",
     "adbIP": "127.0.0.1",
     "adbPort": "5555",
+    "lesson_region_catalog": [],
     "lesson_times": [
         1,
         1,
@@ -440,6 +455,7 @@ DEFAULT_CONFIG = """
     "lesson_favorStudent": ["Aris (Maid)", "Aris"],
     "lesson_relationship_first": false,
     "lesson_each_region_object_priority": [
+        ["primary","normal","advanced","superior"],
         ["primary","normal","advanced","superior"],
         ["primary","normal","advanced","superior"],
         ["primary","normal","advanced","superior"],
@@ -620,7 +636,7 @@ SWITCH_DEFAULT_CONFIG = '''
         "config": "totalForceFightPriority",
         "name": "总力战",
         "sort": 13,
-        "tip": "总力战期间自动打总力战",
+        "tip": "默认只领奖，开启自动挑战后会消耗挑战券。",
         "type": "BasicSettingCard"
     },
     {
@@ -3535,7 +3551,8 @@ STATIC_DEFAULT_CONFIG = '''
           "百鬼夜行中心",
           "D.U.白鸟区",
           "山海经中央特区",
-          "春叶原"
+          "春叶原",
+          "狂猎综合艺术地区"
           ],
       "Global_en-us": [
           "Schale Office",
@@ -3621,9 +3638,9 @@ STATIC_DEFAULT_CONFIG = '''
         "日服": "com.yostarjp.bluearchive.MxUnityPlayerActivity"
     },
     "total_assault_difficulties": {
-        "CN": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE"],
-        "Global": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE", "TORMENT" ],
-        "JP": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME" , "INSANE", "TORMENT" ]
+        "CN": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE", "TORMENT", "LUNATIC" ],
+        "Global": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE", "TORMENT", "LUNATIC" ],
+        "JP": [ "NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE", "TORMENT", "LUNATIC" ]
     },
     "hard_task_student_material" : [
         ["1-1", "优香"] , ["1-2", "铃美"] , ["1-3", "芹香"] ,

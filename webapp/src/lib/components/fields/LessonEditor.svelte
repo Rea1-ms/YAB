@@ -7,6 +7,7 @@
     levelLabels = [],
     times,
     priorities,
+    catalog,
     onChange,
   }: {
     regions: string[];
@@ -14,56 +15,64 @@
     levelLabels: string[];
     times: unknown; // lesson_times 现值（int[]）
     priorities: unknown; // lesson_each_region_object_priority 现值（string[][]）
+    catalog: unknown;
     onChange: (times: number[], priorities: string[][]) => void;
   } = $props();
 
-  const timesList = $derived(
-    Array.isArray(times) ? times.map((x) => Number(x) || 0) : ([] as number[]),
+  const names = $derived(Array.isArray(catalog) ? catalog : []);
+  const counts = $derived(Array.isArray(times) ? times : []);
+  const tiers = $derived(Array.isArray(priorities) ? priorities : []);
+  const validCount = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 99;
+  const validRow = (row: unknown): row is string[] =>
+    Array.isArray(row) && row.every((level) => levels.includes(level));
+  const review = $derived(
+    names.length !== regions.length ||
+      counts.length !== regions.length ||
+      tiers.length !== regions.length ||
+      regions.some(
+        (region, i) => names[i] !== region || !validCount(counts[i]) || !validRow(tiers[i]),
+      ),
   );
-  const priList = $derived(
-    Array.isArray(priorities)
-      ? priorities.map((r) => (Array.isArray(r) ? r.map(String) : []))
-      : ([] as string[][]),
+  const indices = $derived(
+    regions.map((region) => {
+      const i = names.indexOf(region);
+      return names.lastIndexOf(region) === i ? i : -1;
+    }),
   );
-
-  // 现值长度与区域数不符时，按默认全选初始化该行
-  function effPri(i: number): string[] {
-    if (priList.length === regions.length) return priList[i] ?? [];
-    return [...levels];
-  }
-
-  function effTime(i: number): number {
-    return timesList[i] ?? 0;
-  }
-
-  function allTimes(): number[] {
-    return regions.map((_, idx) => timesList[idx] ?? 0);
-  }
-
-  function allPriorities(): string[][] {
-    return regions.map((_, idx) => [...effPri(idx)]);
-  }
+  const timesList: number[] = $derived(indices.map((i) => (validCount(counts[i]) ? counts[i] : 0)));
+  const priList: string[][] = $derived(
+    indices.map((i) => (validRow(tiers[i]) ? tiers[i] : [...levels])),
+  );
 
   function toggleLevel(i: number, level: string): void {
-    const cur = effPri(i);
+    const cur = priList[i];
     // 勾选集合保持 levels 的固定顺序
     const next = cur.includes(level)
       ? cur.filter((x) => x !== level)
       : levels.filter((l) => cur.includes(l) || l === level);
-    const pri = allPriorities();
+    const pri = [...priList];
     pri[i] = next;
-    onChange(allTimes(), pri);
+    onChange(timesList, pri);
   }
 
   function commitTime(i: number, raw: string): void {
-    const n = raw.trim() === '' ? 0 : Math.max(0, Math.trunc(Number(raw) || 0));
-    const next = allTimes();
-    next[i] = n;
-    onChange(next, allPriorities());
+    const next = [...timesList];
+    next[i] = Math.min(99, Math.max(0, Math.trunc(Number(raw) || 0)));
+    onChange(next, priList);
   }
 </script>
 
 <div class="wrap">
+  {#if review && regions.length}
+    <p>{$t('日程已暂停。请核对下方按区域名称匹配的设置，未匹配或无效的次数已置零。')}</p>
+    <details>
+      <summary>{$t('查看原日程设置')}</summary>
+      {#each Array(Math.max(names.length, counts.length, tiers.length)).keys() as i (i)}
+        <div>{names[i] ?? `#${i + 1}`} · {counts[i] ?? '—'} · {JSON.stringify(tiers[i])}</div>
+      {/each}
+    </details>
+  {/if}
   <div class="head">
     <span class="hregion">{$t('区域')}</span>
     {#each levelLabels as lab, i (lab + i)}
@@ -78,7 +87,8 @@
         <span class="lv">
           <input
             type="checkbox"
-            checked={effPri(i).includes(level)}
+            disabled={review}
+            checked={priList[i].includes(level)}
             onchange={() => toggleLevel(i, level)}
           />
         </span>
@@ -87,13 +97,19 @@
         class="input times"
         type="number"
         min="0"
-        value={effTime(i)}
+        max="99"
+        disabled={review}
+        value={timesList[i]}
         onchange={(e) => commitTime(i, (e.currentTarget as HTMLInputElement).value)}
       />
     </div>
   {/each}
   {#if regions.length === 0}
     <span class="dim">{$t('暂无区域数据')}</span>
+  {:else if review}
+    <button type="button" onclick={() => onChange(timesList, priList)}>
+      {$t('确认并保存日程设置')}
+    </button>
   {/if}
 </div>
 

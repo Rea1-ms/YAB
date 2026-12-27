@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from requests.exceptions import RequestException
 
-from core import color, image
+from core import color, image, position
 from core.color import match_rgb_feature
 from core.exception import GameUnderMaintenance, FunctionCallTimeout, OcrInternalError, PackageIncorrect, RequestHumanTakeOver
 
@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from core.Baas_thread import Baas_thread
 
 _BLACK_SCREEN_TIMEOUT = 60
+AUTH_TIMEOUT_NOTICE_FEATURE = 'main_page_auth-timeout-notice'
+AUTH_TIMEOUT_NOTICE_CLICK = (640, 504)
 
 
 def co_detect(
@@ -33,6 +35,7 @@ def co_detect(
     check_pkg_interval=20,
     img_errors: dict = None,
     before_reaction: typing.Callable = None,
+    recover_on_auth_timeout=True,
 ):
     """
         Detects specific RGB or image features on the screen and performs actions based on the detection.
@@ -55,6 +58,8 @@ def co_detect(
             img_errors (dict, optional): Image features that stop the task with an explanatory message.
             before_reaction (callable, optional): Called with the feature and click position before
                 a stage reaction or main-page overlay click is dispatched.
+            recover_on_auth_timeout (bool): Restart the task on CN session expiry. Lobby
+                navigation dismisses the notice in place and continues through login.
 
         Raises:
             FunctionCallTimeout: If the detection process times out.
@@ -142,6 +147,13 @@ def co_detect(
             for feature, message in img_errors.items():
                 if match_img_feature(self, feature):
                     raise RequestHumanTakeOver(message)
+
+        if (recover_on_auth_timeout and self.server == 'CN'
+                and AUTH_TIMEOUT_NOTICE_FEATURE in position.image_dic.get(getattr(self, 'identifier', None), {})
+                and match_img_feature(self, AUTH_TIMEOUT_NOTICE_FEATURE)):
+            self.logger.warning('国服登录已超时，确认后请求恢复任务。')
+            self.click(*AUTH_TIMEOUT_NOTICE_CLICK)
+            raise FunctionCallTimeout('国服登录已超时。')
 
         # These overlays can cover a screen whose normal end/reaction features
         # are still visible. Close them before accepting the underlying screen.
@@ -387,6 +399,7 @@ GAME_ONE_TIME_POP_UPS = {
         'main_page_news': (1142, 104),
         'main_page_news2': (1142, 104),
         'main_page_item-expire': (925, 119),
+        'main_page_event-ending-notice': (925, 119),
         'main_page_renewal-month-card': (927, 109),
         'main_page_draw-card-point-exchange-to-stone-piece-notice': (933, 155)
     },

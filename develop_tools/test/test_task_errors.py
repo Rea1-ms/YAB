@@ -181,6 +181,15 @@ class TaskErrorTests(unittest.TestCase):
                         self.assertIn('check client', worker.logger.warning.call_args.args[0])
                 restart.assert_called_once_with(worker)
 
+    def test_timeout_without_foreground_package_cannot_stop_another_app(self):
+        worker = self.worker()
+        worker.connection.get_current_package.side_effect = OSError('device offline')
+        with patch.dict('core.Baas_thread.func_dict', {'restart': Mock()}) as tasks:
+            self.assertFalse(worker.deal_with_func_call_timeout())
+            tasks['restart'].assert_not_called()
+        worker.connection.close_current_app.assert_not_called()
+        self.assertIn('device offline', worker.logger.warning.call_args.args[0])
+
     def test_stop_after_close_does_not_launch_game_again(self):
         worker = self.worker()
         worker.connection.close_current_app.side_effect = lambda pkg: worker.signal_stop()

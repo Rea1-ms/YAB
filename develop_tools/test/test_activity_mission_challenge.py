@@ -181,6 +181,7 @@ class ActivityMissionChallengeTests(unittest.TestCase):
                 "get_stage_data",
                 return_value={"total_story": 1, "mission": ["burst", "pierce", "mystic"]},
             ),
+            patch.object(activity_utils, "_open_activity_from_lobby", return_value=True),
             patch.object(activity_utils, "to_activity", return_value=True),
             patch.object(activity_utils, "to_mission_task_info", side_effect=fake_to_mission_task_info),
             patch.object(
@@ -228,6 +229,7 @@ class ActivityMissionChallengeTests(unittest.TestCase):
                 "get_stage_data",
                 return_value={"total_story": 0, "mission": ["burst", "pierce", "mystic"]},
             ),
+            patch.object(activity_utils, "_open_activity_from_lobby", return_value=True),
             patch.object(activity_utils, "to_activity", return_value=True),
             patch.object(
                 activity_utils,
@@ -276,6 +278,7 @@ class ActivityMissionChallengeTests(unittest.TestCase):
                     "challenge4_task": {"action": []},
                 },
             ),
+            patch.object(activity_utils, "_open_activity_from_lobby", return_value=True),
             patch.object(activity_utils, "to_activity", return_value=True),
             patch.object(
                 activity_utils,

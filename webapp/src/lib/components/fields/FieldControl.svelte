@@ -43,12 +43,13 @@
 
   const shopRows = $derived<ShopRow[]>((field.options ?? []).filter(isShopRow));
 
-  /** lesson_editor：同时保存 lesson_times 与 lesson_each_region_object_priority */
+  /** 区域名称、次数和等级必须在同一版本中保存。 */
   async function saveLesson(times: number[], priorities: string[][]): Promise<void> {
     if (!field.key) return;
     await setConfigFields(dir, {
       [field.key]: times,
       lesson_each_region_object_priority: priorities,
+      lesson_region_catalog: toPlainStrings(field.options),
     });
   }
 
@@ -145,6 +146,7 @@
     levelLabels={field.level_labels ?? field.levels ?? []}
     times={field.key ? args[field.key] : undefined}
     priorities={args['lesson_each_region_object_priority']}
+    catalog={args['lesson_region_catalog']}
     onChange={(t, p) => void saveLesson(t, p)}
   />
 {:else if field.type === 'sweep_editor'}

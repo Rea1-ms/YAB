@@ -32,7 +32,7 @@ def _prepare_user_config(path, static, *, add_create_entries=False):
     except FileNotFoundError:
         original, raw, version = {}, None, 0
     data = prepare_config(path, original, static['tactical_challenge_shop_price_list'],
-                          static['common_shop_price_list'])
+                          static['common_shop_price_list'], static['lesson_region_name'])
     if add_create_entries:
         server = ConfigSet.get_server_mode(data['server'])
         for group in static['create_item_order'][server]['basic'].values():

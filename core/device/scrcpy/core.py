@@ -105,7 +105,7 @@ class Client:
 
         # Available if start with threaded or daemon_threaded
         self.stream_loop_thread = None
-        self.last_frame_time = 0
+        self._frame_cond = threading.Condition()
 
     def __init_server_connection(self) -> None:
         """
@@ -216,7 +216,9 @@ class Client:
         """
         Stop listening (both threaded and blocked)
         """
-        self.alive = False
+        with self._frame_cond:
+            self.alive = False
+            self._frame_cond.notify_all()
         if self.__server_stream is not None:
             try:
                 self.__server_stream.close()
@@ -239,6 +241,18 @@ class Client:
         """
         Core loop for video parsing
         """
+        try:
+            self._decode_stream()
+        finally:
+            self.stop()
+
+    def _publish_frame(self, frame):
+        with self._frame_cond:
+            self.last_frame = frame
+            self.resolution = (frame.shape[1], frame.shape[0])
+            self._frame_cond.notify_all()
+
+    def _decode_stream(self):
         from av.codec import CodecContext
         from av.error import InvalidDataError
         codec = CodecContext.create("h264", "r")
@@ -254,16 +268,13 @@ class Client:
                         frame = frame.to_ndarray(format="bgr24")
                         if self.flip:
                             frame = frame[:, ::-1, :]
-                        self.last_frame = frame
-                        self.resolution = (frame.shape[1], frame.shape[0])
-                        self.last_frame_time = time.time()
+                        self._publish_frame(frame)
             except (BlockingIOError, InvalidDataError):
                 time.sleep(0.01)
-            except (ConnectionError, OSError) as e:  # Socket Closed
+            except (ConnectionError, OSError):  # Socket Closed
                 if self.alive:
                     self.__send_to_listeners(EVENT_DISCONNECT)
-                    self.stop()
-                    raise e
+                    raise
 
     def add_listener(self, cls: str, listener: Callable[..., Any]) -> None:
         """

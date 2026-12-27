@@ -144,7 +144,11 @@ class Baas_ocr:
 
     def create_shared_memory(self, baas, size):
         baas.logger.info("Ocr Create Shared Memory [ " + baas.shared_memory_name + " ]")
-        self.client.create_shared_memory(baas.shared_memory_name, size)
+        response = self.client.create_shared_memory(baas.shared_memory_name, size)
+        if response is None or response.status_code != 200:
+            detail = 'no response' if response is None else f'HTTP {response.status_code}'
+            baas.logger.error('Create Shared Memory Error: ' + detail)
+            raise OcrInternalError('Create Shared Memory Error: ' + detail)
 
     def release_shared_memory(self, name):
         self.logger.info("Ocr Release Shared Memory [ " + name + " ]")
