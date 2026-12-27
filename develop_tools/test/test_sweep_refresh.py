@@ -47,6 +47,15 @@ class SweepRefreshTests(unittest.TestCase):
                 worker.config_set.set.assert_called_once_with(target, expected)
                 self.assertEqual(worker.logger.error.call_count, error_count)
 
+    def test_global_hard_areas_preserve_order(self):
+        worker = self.worker('30-3-3,30-2-3,30-1-3,29-3-3,29-2-3,29-1-3,28-3-3')
+        worker.server = 'Global'
+        worker.refresh_hard_tasks()
+        self.assertEqual(worker.config.unfinished_hard_tasks,
+                         [(30, 3, 3), (30, 2, 3), (30, 1, 3),
+                          (29, 3, 3), (29, 2, 3), (29, 1, 3), (28, 3, 3)])
+        worker.logger.error.assert_not_called()
+
     def test_game_day_persists_once_across_midnight_and_restart(self):
         for server, hour in [('CN', 4), ('JP', 3), ('Global', 3)]:
             for day in (datetime(2026, 5, 12), datetime(2026, 6, 1), datetime(2027, 1, 1)):
@@ -269,13 +278,14 @@ class SweepStorageTests(unittest.TestCase):
         guard = patch.object(svc, '_usable_profile')
         guard.start()
         self.addCleanup(guard.stop)
-        for server, last in [('国际服', 28), ('官服', 29), ('日服', 30)]:
+        last = 30
+        for server in ('国际服', '官服', '日服'):
             ConfigSet('test').set('server', server)
             for key in ('mainlinePriority', 'hardPriority'):
                 result = svc.set_sweep('test', dict(key=key, value=f'{last}-1-max', revision=ConfigSet('test').revision))
                 self.assertEqual(result['type'], 'ack')
                 before = self.path.read_bytes()
-                for bad in (f'{last+1}-1-1,1-1-0', '1-1-0', '1-1-2,1-1-0'):
+                for bad in (f'{last+1}-1-1', '1-1-0', '1-1-2,1-1-0'):
                     with self.assertRaises(ValueError):
                         svc.set_sweep('test', dict(key=key, value=bad))
                     with self.assertRaises(ValueError):

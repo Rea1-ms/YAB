@@ -661,7 +661,7 @@ STATIC_DEFAULT_CONFIG = '''
     },
     "max_region": {
         "CN": 29,
-        "Global": 28,
+        "Global": 30,
         "JP": 30
     },
     "explore_normal_task_region_range": [4, 30],

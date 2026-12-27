@@ -666,7 +666,7 @@ class BaasService:
     def set_sweep(self, config, params):
         """Set mainlinePriority / hardPriority and refresh the companion
         unfinished task lists, replicating the old GUI panel logic."""
-        from module.explore_tasks.sweep_task import read_task
+        from module.explore_tasks.sweep_task import read_task, sweep_limit
         self._usable_profile(config)
         key = params.get('key')
         if key not in ('mainlinePriority', 'hardPriority'):
@@ -677,7 +677,7 @@ class BaasService:
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
         from core.config.config_set import ConfigSet
         cs = ConfigSet(config)
-        maximum = cs.static_config.max_region[cs.server_mode]
+        maximum = sweep_limit(cs.static_config, is_normal)
         tasks = [list(read_task(item, is_normal, maximum)) for item in content.split(',')] if content else []
         return self._write_fields(config, {key: content, companion: tasks}, params.get('revision'))
 

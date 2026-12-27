@@ -16,16 +16,17 @@ class RegionTests(unittest.TestCase):
         self.static = SimpleNamespace(**json.loads(STATIC_DEFAULT_CONFIG))
 
     def test_limits_and_student_options(self):
-        for server, last in [('CN', 29), ('Global', 28), ('JP', 30)]:
+        for server, last in [('CN', 29), ('Global', 30), ('JP', 30)]:
             worker = SimpleNamespace(server=server, static_config=self.static, server_mode=server)
             stages = _resolve_options('hard_student_stages', worker)
             self.assertEqual(self.static.max_region[server], last)
-            self.assertEqual(any('29-3-3' in row['stages'] for row in stages), last >= 29)
+            self.assertTrue({'29-1-3', '29-2-3', '29-3-3'}.issubset(
+                stage for row in stages for stage in row['stages']))
             for normal, count in [(True, 5), (False, 3)]:
                 tasks = []
                 result, _ = explore_task.validate_and_add_task(worker, '29', tasks, normal)
-                self.assertEqual(result, last >= 29)
-                self.assertEqual(len(tasks), count if last >= 29 else 0)
+                self.assertTrue(result)
+                self.assertEqual(len(tasks), count)
                 self.assertFalse(explore_task.validate_and_add_task(worker, str(last + 1), [], normal)[0])
 
     def test_detail_close_button(self):
@@ -43,7 +44,7 @@ class RegionTests(unittest.TestCase):
         return worker
 
     def test_empty_queue_rebuilt_once_per_run_not_on_retry(self):
-        worker = self.worker(' 29-1-1, invalid, 29-2-max, 1-3-0, 30-1-1 ', [])
+        worker = self.worker(' 29-1-1, invalid, 29-2-max, 1-3-0, 31-1-1 ', [])
         seen = []
 
         def run(obj):
@@ -101,7 +102,8 @@ class RegionTests(unittest.TestCase):
 
     def test_priority_daily_recovery_and_bounded_plugin_share_limits(self):
         from server.plugins import automation
-        for server, last in [('Global', 28), ('CN', 29), ('JP', 30)]:
+        last = 30
+        for server in ('Global', 'CN', 'JP'):
             for normal in (True, False):
                 name = 'unfinished_normal_tasks' if normal else 'unfinished_hard_tasks'
                 refresh = Baas_thread.Baas_thread.refresh_common_tasks if normal else Baas_thread.Baas_thread.refresh_hard_tasks
