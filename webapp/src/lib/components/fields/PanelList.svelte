@@ -19,16 +19,21 @@
 
 <script lang="ts">
   import type { ComponentProps } from 'svelte';
+  import type { Review } from '../../notices.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { useAutoSaveScope } from '../../auto-save';
   import PanelAccordion from './PanelAccordion.svelte';
 
-  type Props = Omit<ComponentProps<typeof PanelAccordion>, 'panel' | 'open' | 'anchorId'> & {
+  type Props = Omit<
+    ComponentProps<typeof PanelAccordion>,
+    'panel' | 'open' | 'anchorId' | 'review'
+  > & {
+    reviews?: ReadonlyMap<string, Review>;
     panels: Panel[];
     expanded?: SvelteMap<string, boolean>;
     anchorPrefix?: string;
   };
-  let { panels, expanded = new SvelteMap(), anchorPrefix, ...cardProps }: Props = $props();
+  let { panels, expanded = new SvelteMap(), anchorPrefix, reviews, ...cardProps }: Props = $props();
   useAutoSaveScope();
 </script>
 
@@ -39,6 +44,7 @@
     {...cardProps}
     {panel}
     {anchorId}
+    review={reviews?.get(panel.id)}
     bind:open={() => expanded.get(openKey) ?? index === 0, (value) => expanded.set(openKey, value)}
   />
 {/each}

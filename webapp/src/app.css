@@ -65,6 +65,19 @@ body {
   background: transparent;
 }
 
+.unread::after {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: 6px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #ff5864;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
 /* —— 表单基础 —— */
 .input {
   background: var(--panel2);

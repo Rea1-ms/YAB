@@ -4,6 +4,7 @@
   import FieldControl from './FieldControl.svelte';
   import { t } from '../../i18n';
   import type { ConfigArgs, Panel } from '../../types';
+  import { readWhenVisible, type Review } from '../../notices.svelte';
 
   let {
     dir,
@@ -12,6 +13,7 @@
     collapsible = true,
     open = $bindable(false),
     anchorId,
+    review,
   }: {
     dir: string;
     panel: Panel;
@@ -19,6 +21,7 @@
     collapsible?: boolean;
     open?: boolean;
     anchorId?: string;
+    review?: Review;
   } = $props();
 
   const id = $props.id();
@@ -61,6 +64,7 @@
           </div>
           <div
             class="form-field-control"
+            {@attach review && review.field === f.key ? readWhenVisible(review) : undefined}
             role={fieldId ? undefined : 'group'}
             aria-labelledby={fieldId ? undefined : key + '-label'}
             aria-describedby={fieldId ? undefined : descriptionId}
@@ -73,7 +77,14 @@
   {/each}
 {/snippet}
 
-<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {anchorId} bind:open>
+<AccordionCard
+  title={panel.name}
+  tip={panel.tip}
+  {collapsible}
+  {anchorId}
+  unread={!!review}
+  bind:open
+>
   {@render fields()}
 </AccordionCard>
 

@@ -13,6 +13,7 @@
     defaultOpen = false,
     open = $bindable(defaultOpen),
     anchorId,
+    unread = false,
     children,
   }: {
     title: string;
@@ -22,6 +23,7 @@
     defaultOpen?: boolean;
     open?: boolean;
     anchorId?: string;
+    unread?: boolean;
     children: Snippet;
   } = $props();
 
@@ -70,10 +72,11 @@
       type="button"
       onclick={(event) => toggle(event.currentTarget)}
       aria-expanded={open}
+      aria-describedby={unread ? 'review-notice' : undefined}
       aria-controls={open ? id : undefined}
     >
       <span class="heading">
-        <span class="name">{$t(title)}</span>
+        <span class="name" class:unread>{$t(title)}</span>
         {#if tip}<span class="tip">{$t(tip)}</span>{/if}
       </span>
       <span class="chevron" class:open><Icon name="chevron" /></span>

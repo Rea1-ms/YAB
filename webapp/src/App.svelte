@@ -1,7 +1,8 @@
 <script lang="ts">
   import Sidebar from './lib/components/Sidebar.svelte';
   import ConfigConflict from './lib/components/ConfigConflict.svelte';
-  import { connected, editor, configScan, setActiveDir } from './lib/stores';
+  import { connected, editor, configScan, getDirStores, setActiveDir } from './lib/stores';
+  import { pendingReviews, type Review } from './lib/notices.svelte';
   import { navigate, pendingNavDir, route } from './lib/router';
   import { t } from './lib/i18n';
   import ToastHost from './lib/components/ToastHost.svelte';
@@ -41,6 +42,14 @@
 
   const active = $derived(routeDir && !configError ? editor(dir) : null);
   const generation = $derived(active?.generation);
+  const profile = $derived(active ? getDirStores(dir) : undefined);
+  const panels = $derived(profile?.panels);
+  const args = $derived(profile?.args);
+  let reviews = $state.raw(new Map<string, Review>());
+  $effect(() => {
+    if ($panels && $args) reviews = pendingReviews(dir, $panels.panels, $args);
+    else if (!globalPage) reviews = new Map();
+  });
   function editing(event: Event) {
     if (!active || !['advanced', 'settings', 'config', 'schedule'].includes(page)) return;
     const el = event.target;
@@ -81,8 +90,18 @@
   });
 </script>
 
+<span hidden id="review-notice">{$t('有待核对的变更')}</span>
+<span hidden id="release-notice">{$t('有新版本可用')}</span>
 <div class="shell">
-  <Sidebar {scan} {dir} {page} {globalPage} {currentName} {configError} />
+  <Sidebar
+    {scan}
+    {dir}
+    {page}
+    {globalPage}
+    {currentName}
+    {configError}
+    hasReviews={reviews.size > 0}
+  />
 
   <main class="main" oninputcapture={editing}>
     {#if globalPage === 'update'}
@@ -104,7 +123,7 @@
         {:else if page === 'schedule'}
           <Schedule dir={profileDir} />
         {:else if page === 'config'}
-          <ConfigPage dir={profileDir} />
+          <ConfigPage dir={profileDir} {reviews} />
         {:else if page === 'plugins'}
           <Plugins dir={profileDir} />
         {:else}

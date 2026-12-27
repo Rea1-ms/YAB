@@ -1,5 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
+  import { onMount } from 'svelte';
+  import { updates } from '../notices.svelte';
   import { fullText } from '../full-text';
   import { LOCALES, locale, t } from '../i18n';
   import { GLOBAL_PAGES, PAGES, type GlobalPageId, type PageId } from '../router';
@@ -17,6 +19,7 @@
     globalPage,
     currentName,
     configError,
+    hasReviews,
   }: {
     scan: ConfigEntry[];
     dir: string;
@@ -24,8 +27,10 @@
     globalPage: GlobalPageId | null;
     currentName: string;
     configError?: string;
+    hasReviews: boolean;
   } = $props();
 
+  onMount(() => updates.listen());
   const iconsOnly = new MediaQuery('(max-width: 620px)');
   const languages = LOCALES.map(({ code, label }) => ({ value: code, label }));
   type StatusTone = 'ok' | 'warning' | 'error' | 'unknown';
@@ -74,6 +79,8 @@
         class:active={page === p.id && !globalPage}
         aria-current={page === p.id && !globalPage ? 'page' : undefined}
         aria-label={$t(p.label)}
+        class:unread={p.id === 'config' && hasReviews}
+        aria-describedby={p.id === 'config' && hasReviews ? 'review-notice' : undefined}
         {@attach iconsOnly.current ? fullText($t(p.label)) : undefined}
       >
         <Icon name={p.id} />
@@ -90,6 +97,8 @@
           class:active={globalPage === g.id}
           aria-current={globalPage === g.id ? 'page' : undefined}
           aria-label={$t(g.label)}
+          class:unread={g.id === 'update' && updates.unread}
+          aria-describedby={g.id === 'update' && updates.unread ? 'release-notice' : undefined}
           {@attach iconsOnly.current ? fullText($t(g.label)) : undefined}
         >
           <Icon name={g.id} />
@@ -166,6 +175,19 @@
     border-radius: 7px;
     font-size: 14px;
     border: 1px solid transparent;
+  }
+  .nav a.unread {
+    position: relative;
+  }
+  .nav a.unread::after {
+    position: absolute;
+    inset-inline-end: 9px;
+    inset-block-start: calc(50% - 4px);
+  }
+  @media (min-width: 621px) {
+    .nav a.unread {
+      padding-inline-end: 22px;
+    }
   }
   .nav a :global(svg) {
     flex: none;
@@ -264,6 +286,10 @@
     }
     .nav a {
       padding: 7px var(--nav-inline-padding);
+    }
+    .nav a.unread::after {
+      inset-inline-end: 2px;
+      inset-block-start: 1px;
     }
     .nav a span {
       display: none;

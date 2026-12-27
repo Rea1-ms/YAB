@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { t } from '../i18n';
   import type { DesktopUpdateState } from '../desktop';
+  import { updates } from '../notices.svelte';
   import type { UpdateInfo } from '../types';
   import DateTimePicker from './DateTimePicker.svelte';
   import Switch from './Switch.svelte';
@@ -16,6 +17,10 @@
   let scheduleEnabled = $state(false);
   let scheduleTime = $state('08:00');
   const bridge = window.yabDesktop;
+  $effect(() => {
+    if (updateState?.enabled && updateState.latestVersion)
+      updates.viewed(updateState.latestVersion);
+  });
   const busy = $derived(
     !!updateState &&
       ['checking', 'downloading', 'preparing', 'installing'].includes(updateState.phase),
