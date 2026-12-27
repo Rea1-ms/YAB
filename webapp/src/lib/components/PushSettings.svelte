@@ -210,13 +210,15 @@
     {$t(channelsGroup.label)}
   </h3>
   {#each channels as channel, index (index)}
-    <div class="push-channel">
+    {@const channelId = id + '-channel-' + index}
+    <div class="push-channel" role="group" aria-labelledby={channelId}>
       <div class="channel-head">
-        <strong>{$t(channelsGroup.label)} {index + 1}</strong>
+        <strong id={channelId}>{$t(channelsGroup.label)} {index + 1}</strong>
         <Switch
           checked={channel.enabled}
           disabled={busy}
           label="启用渠道"
+          descriptionId={channelId}
           onchange={(value) => {
             editChannels().channels[index].enabled = value;
             requestSave();
@@ -226,6 +228,7 @@
           class="btn small"
           type="button"
           disabled={busy}
+          aria-describedby={channelId}
           onclick={() => removeChannel(index)}
         >
           {$t('移除渠道')}
@@ -340,7 +343,13 @@
           {/if}
         </div>
       {/if}
-      <button class="btn small" type="button" disabled={busy} onclick={() => testChannel(index)}>
+      <button
+        class="btn small"
+        type="button"
+        aria-describedby={channelId}
+        disabled={busy}
+        onclick={() => testChannel(index)}
+      >
         {testing === index ? $t('发送中…') : $t('发送测试通知')}
       </button>
     </div>

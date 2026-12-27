@@ -155,6 +155,12 @@ async function main() {
   await click('添加渠道');
   await input('#push-proxy-2', 'http://127.0.0.1:1080');
   await input('#push-provider-2', 'system', 'change');
+  assert.equal(await run(`Array.from(document.querySelectorAll('.push-channel')).every((channel, i) => {
+    const title = document.getElementById(channel.getAttribute('aria-labelledby'));
+    return title?.textContent.trim().endsWith(String(i + 1)) && channel.contains(title)
+      && [...channel.querySelectorAll('.channel-head button, :scope > button')].every(button =>
+        button.getAttribute('aria-describedby') === title.id);
+  })`), true, 'each repeated channel action identifies its own channel');
   assert.equal(await run('document.querySelectorAll(".push-channel")[2].querySelectorAll("input, textarea").length'), 0);
   assert.equal(await run('document.querySelector("#push-proxy-2")'), null);
   await run('document.querySelectorAll(".push-channel")[2].querySelector(".channel-head [role=switch]").click()');

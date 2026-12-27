@@ -11,6 +11,7 @@
   // svelte-ignore state_referenced_locally
   const { args: argsStore } = getDirStores(dir);
 
+  const prefix = $props.id();
   let filter = $state('');
   let jsonDrafts = $state<Record<string, string>>({});
 
@@ -94,23 +95,26 @@
 
     <div class="card adv-list">
       {#each entries as [k, v] (k)}
-        <div class="adv-row" data-config-key={k}>
+        {@const id = prefix + '-' + k}
+        <div class="adv-row" class:toggle={kindOf(v) === 'bool'} data-config-key={k}>
           <div class="k mono">
-            {k}
+            <label for={id}>{k}</label>
             <span class="type">{kindOf(v)}</span>
           </div>
           <div class="v">
             {#if kindOf(v) === 'bool'}
-              <Switch label={k} checked={v === true} onchange={(b) => saveBool(k, b)} />
+              <Switch {id} label={k} checked={v === true} onchange={(b) => saveBool(k, b)} />
             {:else if kindOf(v) === 'num'}
               <input
                 class="input"
+                {id}
                 type="number"
                 value={Number(v)}
                 onchange={(e) => saveNum(k, e.currentTarget.value)}
               />
             {:else if kindOf(v) === 'str'}
               <TextField
+                {id}
                 value={v}
                 onEdit={(raw) => editor(dir).trackText(k, raw)}
                 onSave={(raw) => setConfigValue(dir, k, raw)}
@@ -118,11 +122,19 @@
             {:else}
               <div class="v-with-btn">
                 <textarea
+                  {id}
                   class="input"
                   rows="3"
                   value={jsonDraft(k, v)}
                   oninput={(e) => onJsonInput(k, e.currentTarget.value)}></textarea>
-                <button class="btn" type="button" onclick={() => applyJson(k)}>{$t('应用')}</button>
+                <button
+                  class="btn"
+                  type="button"
+                  aria-label={`${$t('应用')} ${k}`}
+                  onclick={() => applyJson(k)}
+                >
+                  {$t('应用')}
+                </button>
               </div>
             {/if}
           </div>
@@ -171,6 +183,19 @@
     padding: 10px 16px;
     border-bottom: 1px solid var(--border);
     align-items: flex-start;
+  }
+  .adv-row.toggle {
+    align-items: center;
+  }
+  .adv-row.toggle .k {
+    padding-top: 0;
+    width: auto;
+    flex: 1;
+    min-width: 0;
+  }
+  .adv-row.toggle .v {
+    flex: none;
+    width: auto;
   }
   .adv-row:last-child {
     border-bottom: none;
@@ -222,7 +247,7 @@
     padding: 24px;
   }
   @container (max-width: 440px) {
-    .adv-row {
+    .adv-row:not(.toggle) {
       flex-direction: column;
       gap: 8px;
     }

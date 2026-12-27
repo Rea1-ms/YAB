@@ -90,6 +90,11 @@
     font-weight: 650;
     line-height: 28px;
   }
+  @media (max-height: 440px) {
+    .section-header {
+      position: static;
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
     .page-layout {
       animation: page-enter 180ms cubic-bezier(0.2, 0.65, 0.3, 1);

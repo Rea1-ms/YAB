@@ -105,6 +105,7 @@
         : '—'}
     </p>
     <button
+      class="btn"
       type="button"
       onclick={() =>
         void saveFieldValue(
@@ -126,6 +127,8 @@
   />
 {:else if field.type === 'student_text'}
   <StudentText
+    {id}
+    {descriptionId}
     options={toPlainStrings(field.options)}
     {value}
     onchange={(v) => saveFieldValue(dir, field, v)}
@@ -138,7 +141,7 @@
     onchange={(v) => void saveFieldValue(dir, field, v)}
   />
 {:else if field.type === 'tag_list'}
-  <TagList {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
+  <TagList {id} {descriptionId} {value} onchange={(v) => void saveFieldValue(dir, field, v)} />
 {:else if field.type === 'lesson_editor'}
   <LessonEditor
     regions={toPlainStrings(field.options)}
@@ -151,6 +154,8 @@
   />
 {:else if field.type === 'sweep_editor'}
   <SweepEditor
+    {id}
+    {descriptionId}
     {dir}
     configKey={field.sweep_key ?? field.key ?? ''}
     {value}

@@ -33,10 +33,19 @@
         </h3>
       {/if}
       {#each g.fields as f, fi (fi)}
-        {@const fieldId = ['switch', 'text', 'number', 'select'].includes(f.type)
-          ? id + '-' + gi + '-' + fi
+        {@const key = id + '-' + gi + '-' + fi}
+        {@const fieldId = [
+          'switch',
+          'text',
+          'number',
+          'select',
+          'student_text',
+          'sweep_editor',
+          'tag_list',
+        ].includes(f.type)
+          ? key
           : undefined}
-        {@const descriptionId = fieldId && f.help ? fieldId + '-help' : undefined}
+        {@const descriptionId = f.help ? key + '-help' : undefined}
         <div
           class="form-field"
           class:switch-field={f.type === 'switch'}
@@ -46,11 +55,16 @@
             {#if fieldId}
               <label class="form-field-label" for={fieldId}>{$t(f.label)}</label>
             {:else}
-              <div class="form-field-label">{$t(f.label)}</div>
+              <div class="form-field-label" id={key + '-label'}>{$t(f.label)}</div>
             {/if}
             {#if f.help}<div class="hint" id={descriptionId}>{$t(f.help)}</div>{/if}
           </div>
-          <div class="form-field-control">
+          <div
+            class="form-field-control"
+            role={fieldId ? undefined : 'group'}
+            aria-labelledby={fieldId ? undefined : key + '-label'}
+            aria-describedby={fieldId ? undefined : descriptionId}
+          >
             <FieldControl {dir} field={f} {args} id={fieldId} {descriptionId} />
           </div>
         </div>

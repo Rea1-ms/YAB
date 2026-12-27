@@ -3,10 +3,14 @@
   import { t } from '../../i18n';
 
   let {
+    id,
+    descriptionId,
     value,
     placeholder = '输入后回车添加',
     onchange,
   }: {
+    id?: string;
+    descriptionId?: string;
     value: unknown;
     placeholder?: string;
     onchange: (v: string[]) => void;
@@ -32,7 +36,15 @@
     {#each items as item, i (item + i)}
       <span class="chip static">
         {item}
-        <button class="op" type="button" title={$t('移除')} onclick={() => remove(i)}>×</button>
+        <button
+          class="op"
+          type="button"
+          title={$t('移除')}
+          aria-label={`${$t('移除')} ${item}`}
+          onclick={() => remove(i)}
+        >
+          ×
+        </button>
       </span>
     {/each}
     {#if items.length === 0}
@@ -41,9 +53,11 @@
   </div>
   <input
     class="input"
+    {id}
+    aria-describedby={descriptionId}
     placeholder={$t(placeholder)}
     bind:value={input}
-    onkeydown={(e) => e.key === 'Enter' && add()}
+    onkeydown={(e) => e.key === 'Enter' && !e.isComposing && add()}
   />
 </div>
 
@@ -58,24 +72,5 @@
     flex-wrap: wrap;
     gap: 6px;
     align-items: center;
-  }
-  .chip.static {
-    cursor: default;
-    gap: 4px;
-  }
-  .op {
-    background: none;
-    border: none;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-    line-height: 1;
-  }
-  .op:hover {
-    color: var(--danger);
-  }
-  .wrap .input {
-    max-width: 280px;
   }
 </style>

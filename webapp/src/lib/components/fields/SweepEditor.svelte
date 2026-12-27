@@ -6,6 +6,8 @@
   import type { StudentStages } from '../../types';
 
   let {
+    id,
+    descriptionId,
     dir,
     configKey,
     value,
@@ -13,6 +15,8 @@
     studentStages = [],
     onSave,
   }: {
+    id?: string;
+    descriptionId?: string;
     dir: string;
     configKey: string;
     value: unknown; // 逗号分隔字符串 "1-1-1,1-2-3"
@@ -104,7 +108,13 @@
     {#each tokens as token, i (token + i)}
       <span class="chip static">
         {token}
-        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>
+        <button
+          class="op"
+          type="button"
+          title={$t('移除')}
+          aria-label={`${$t('移除')} ${token}`}
+          onclick={() => void removeToken(i)}
+        >
           ×
         </button>
       </span>
@@ -144,6 +154,8 @@
 
   <input
     class="input text"
+    {id}
+    aria-describedby={descriptionId}
     data-config-key={configKey}
     placeholder={$t('自由编辑，格式 关卡-次数，如 1-1-1,1-2-3')}
     value={draft}
@@ -166,21 +178,7 @@
     align-items: center;
   }
   .chip.static {
-    cursor: default;
-    gap: 4px;
     font-family: var(--mono);
-  }
-  .op {
-    background: none;
-    border: none;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-    line-height: 1;
-  }
-  .op:hover {
-    color: var(--danger);
   }
   .add-row {
     display: flex;

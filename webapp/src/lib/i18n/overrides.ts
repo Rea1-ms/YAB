@@ -346,6 +346,10 @@ export default {
     分: 'm',
     秒: 's',
     添加时间点: 'Add time',
+    每日重置: 'Daily reset',
+    禁用时段: 'Disabled period',
+    开始时间: 'Start time',
+    结束时间: 'End time',
     '禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）':
       'Disabled time range disabled_time_range (start — end, h / m / s)',
     添加时段: 'Add range',
@@ -837,6 +841,10 @@ export default {
     分: '分',
     秒: '秒',
     添加时间点: '時刻を追加',
+    每日重置: '毎日のリセット',
+    禁用时段: '無効時間帯',
+    开始时间: '開始時刻',
+    结束时间: '終了時刻',
     '禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）':
       '無効時間帯 disabled_time_range（開始 — 終了、時 / 分 / 秒）',
     添加时段: '時間帯を追加',
@@ -1315,6 +1323,10 @@ export default {
     分: '분',
     秒: '초',
     添加时间点: '시각 추가',
+    每日重置: '일일 초기화',
+    禁用时段: '비활성 시간대',
+    开始时间: '시작 시간',
+    结束时间: '종료 시간',
     '禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）':
       '비활성 시간대 disabled_time_range(시작 — 종료, 시 / 분 / 초)',
     添加时段: '시간대 추가',

@@ -198,7 +198,18 @@ async function checkNavigation() {
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
     assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+    const advancedControls = `(() => {
+      const rows = [...document.querySelectorAll('.adv-row')];
+      const switches = rows.filter(row => row.querySelector('[role=switch]'));
+      const edge = rows.find(row => row.querySelector('input')).querySelector('input').getBoundingClientRect().right;
+      return rows.every(row => row.querySelector('label')?.control === row.querySelector('input, textarea, [role=switch]'))
+        && switches.length > 0 && switches.every(row => {
+          const toggle = row.querySelector('[role=switch]').getBoundingClientRect();
+          return Math.abs(toggle.right - edge) <= 1 && row.querySelector('.k').getBoundingClientRect().right < toggle.left;
+        });
+    })()`;
     await setViewport(1920);
+    assert.equal(await run(advancedControls), true, 'advanced fields are labelled and switches align on wide screens');
     assert.equal(await run(`(() => {
       const page = document.querySelector('.advanced-page .page-layout');
       const row = [...page.querySelectorAll('.adv-row')].find(item => item.querySelector('textarea'));
@@ -208,6 +219,7 @@ async function checkNavigation() {
         && row.querySelector('textarea').getBoundingClientRect().width > 650;
     })()`), true);
     await setViewport(360, 640);
+    assert.equal(await run(advancedControls), true, 'long advanced keys leave room for their switches');
     assert.equal(await run(`(() => {
       const page = document.querySelector('.advanced-page');
       const row = [...page.querySelectorAll('.adv-row')].find(item => item.textContent.includes('create_phase_1_select_item_rule'));
@@ -297,6 +309,36 @@ async function checkNavigation() {
     await until('!!document.querySelector(".editor-motion")');
     assert.equal(await run('document.querySelector(".editor-cell").colSpan'), 6);
     assert.equal(await run('document.querySelector(".editor-motion").getAnimations().length'), 0);
+    assert.equal(await run(`Array.from(document.querySelectorAll('.schedule-page tbody [role=switch]')).every(toggle =>
+      toggle.getAttribute('aria-label').includes(toggle.closest('tr').cells[1].textContent.trim()))`), true);
+    await click('.editor > div:nth-child(2) > button');
+    const range = '.editor .range-row:last-of-type';
+    await until(`document.querySelectorAll('${range} input').length === 6`);
+    assert.deepEqual(await run(`Array.from(document.querySelectorAll('${range} input'), input =>
+      input.getAttribute('aria-label').split(' · ').slice(-2).join(' '))`),
+      ['开始时间 时', '开始时间 分', '开始时间 秒', '结束时间 时', '结束时间 分', '结束时间 秒']);
+    for (const width of [360, 520, 900]) {
+      await setViewport(width);
+      assert.equal(await run(dailyTableFits), true, `editing time ranges fits at ${width}px`);
+      if (width <= 520) {
+        assert.equal(await run(`Array.from(document.querySelectorAll('#schedule-daily .editor-toggle')).every(button => {
+          const toggle = button.closest('tr').querySelector('[role=switch]');
+          return Math.abs(toggle.getBoundingClientRect().right - button.getBoundingClientRect().right) <= 1;
+        })`), true, `compact schedule switches align at ${width}px`);
+      }
+      assert.equal(await run(`(() => {
+        const table = document.querySelector('#schedule-daily .table-wrap').getBoundingClientRect();
+        const controls = document.querySelectorAll('#schedule-daily .editor input[type=number], #schedule-daily .editor-toggle, #schedule-daily .date-time-trigger');
+        return [...controls].every(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= table.left && rect.right <= table.right;
+        });
+      })()`), true, `schedule actions stay in view at ${width}px`);
+    }
+    await setViewport(1180);
+    await run(`document.querySelector('${range} input').focus()`);
+    await key('Tab', 9);
+    await until(`document.activeElement === document.querySelectorAll('${range} input')[1] && getComputedStyle(document.activeElement).outlineStyle === 'solid'`);
     await click('.editor-toggle');
     await until('!document.querySelector(".editor-motion")');
     await motion('no-preference');
@@ -429,6 +471,44 @@ async function checkNavigation() {
     assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
     await click(collapsedPanel + ' .head');
     await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length > 0`);
+    await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length === 0`);
+    assert.equal(await run(`(() => {
+      const inputs = [...document.querySelectorAll('#config-daily input[list]')];
+      return inputs.length > 1 && new Set(inputs.map(input => input.list)).size === inputs.length
+        && inputs.every(input => input.list && input.closest('.form-field').contains(input.list));
+    })()`), true, 'student fields have independent suggestion lists');
+    for (const width of [1920, 520, 360]) {
+      await setViewport(width);
+      await until(`document.querySelector('#config-daily-tab').parentElement.getAttribute('aria-orientation') === '${width >= 1280 ? 'vertical' : 'horizontal'}'`);
+      const lessonLayout = await run(`(() => {
+        const rows = [...document.querySelectorAll('${collapsedPanel} .row:has(.times)')];
+        return rows.map(row => {
+          const region = row.querySelector('.region').textContent.trim();
+          const controls = [...row.querySelectorAll('input')];
+          const names = controls.map(input => input.getAttribute('aria-label'));
+          const edge = row.closest('.form-field-control').getBoundingClientRect().right;
+          return { region, count: controls.length, named: new Set(names).size === 5 && names.every(name => name.includes(region)),
+            offset: row.querySelector('.times').getBoundingClientRect().right - edge,
+            overflow: row.scrollWidth - row.clientWidth,
+            clipped: row.querySelector('.region').scrollWidth - row.querySelector('.region').clientWidth };
+        });
+      })()`);
+      assert.ok(lessonLayout.length > 0);
+      for (const row of lessonLayout) {
+        assert.ok(row.named && row.count === 5 && Math.abs(row.offset) <= 1 && row.overflow <= 1 && row.clipped <= 1,
+          `lesson at ${width}px: ${JSON.stringify(row)}`);
+      }
+    }
+    await setViewport(390, 280);
+    await run(`document.querySelector('${collapsedPanel} .times').focus()`);
+    await key('Tab', 9);
+    await until(`(() => {
+      const input = document.activeElement;
+      const rect = input.getBoundingClientRect();
+      return input.matches('${collapsedPanel} input[type=checkbox]') &&
+        document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === input;
+    })()`);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await click(collapsedPanel + ' .head');
     await until(`!document.querySelector('${collapsedPanel} .body')`);
     for (const [id, expected] of [

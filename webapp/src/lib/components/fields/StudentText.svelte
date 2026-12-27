@@ -4,11 +4,16 @@
   import { toStringArray } from './shared';
   import { t } from '../../i18n';
 
+  const listId = $props.id();
   let {
+    id,
+    descriptionId,
     options = [],
     value,
     onchange,
   }: {
+    id?: string;
+    descriptionId?: string;
     options: string[];
     value: unknown;
     onchange: (v: string[]) => Promise<boolean>;
@@ -62,6 +67,8 @@
 <div class="wrap">
   <input
     class="input"
+    {id}
+    aria-describedby={descriptionId}
     placeholder={$t('学生名，逗号分隔')}
     value={draft}
     oninput={(event) => edit(event.currentTarget.value)}
@@ -72,11 +79,12 @@
     <input
       class="input"
       placeholder={$t('从列表选择或输入学生名…')}
-      list="student-options"
+      aria-label={$t('从列表选择或输入学生名…')}
+      list={listId}
       bind:value={addName}
-      onkeydown={(e) => e.key === 'Enter' && void addStudent()}
+      onkeydown={(e) => e.key === 'Enter' && !e.isComposing && void addStudent()}
     />
-    <datalist id="student-options">
+    <datalist id={listId}>
       {#each studentOptions as s (s)}
         <option value={s}></option>
       {/each}
@@ -101,7 +109,6 @@
   }
   .add-row .input {
     width: 100%;
-    max-width: 360px;
     min-width: 0;
   }
   .add-row .btn {

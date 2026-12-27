@@ -147,4 +147,10 @@
     position: sticky;
     top: var(--page-title-height);
   }
+  @media (max-height: 440px) {
+    .section-navigation,
+    .section-auxiliary {
+      position: static;
+    }
+  }
 </style>

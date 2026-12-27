@@ -38,7 +38,7 @@
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+    if (e.key === 'Enter' && !e.isComposing) (e.currentTarget as HTMLInputElement).blur();
   }
 </script>
 
