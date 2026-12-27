@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { fullText } from '../full-text';
   import { LOCALES, locale, t } from '../i18n';
   import { GLOBAL_PAGES, PAGES, type GlobalPageId, type PageId } from '../router';
@@ -25,6 +26,7 @@
     configError?: string;
   } = $props();
 
+  const iconsOnly = new MediaQuery('(max-width: 620px)');
   const languages = LOCALES.map(({ code, label }) => ({ value: code, label }));
   type StatusTone = 'ok' | 'warning' | 'error' | 'unknown';
   const ocrTone = $derived<StatusTone>(
@@ -72,7 +74,7 @@
         class:active={page === p.id && !globalPage}
         aria-current={page === p.id && !globalPage ? 'page' : undefined}
         aria-label={$t(p.label)}
-        {@attach fullText($t(p.label))}
+        {@attach iconsOnly.current ? fullText($t(p.label)) : undefined}
       >
         <Icon name={p.id} />
         <span>{$t(p.label)}</span>
@@ -88,7 +90,7 @@
           class:active={globalPage === g.id}
           aria-current={globalPage === g.id ? 'page' : undefined}
           aria-label={$t(g.label)}
-          {@attach fullText($t(g.label))}
+          {@attach iconsOnly.current ? fullText($t(g.label)) : undefined}
         >
           <Icon name={g.id} />
           <span>{$t(g.label)}</span>
