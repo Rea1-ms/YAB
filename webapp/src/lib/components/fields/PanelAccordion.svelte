@@ -4,7 +4,7 @@
   import FieldControl from './FieldControl.svelte';
   import { t } from '../../i18n';
   import type { ConfigArgs, Panel } from '../../types';
-  import { readWhenVisible, type Review } from '../../notices.svelte';
+  import { readWhenVisible, type PanelBadge } from '../../notices.svelte';
 
   let {
     dir,
@@ -13,7 +13,7 @@
     collapsible = true,
     open = $bindable(false),
     anchorId,
-    review,
+    badge,
   }: {
     dir: string;
     panel: Panel;
@@ -21,10 +21,14 @@
     collapsible?: boolean;
     open?: boolean;
     anchorId?: string;
-    review?: Review;
+    badge?: PanelBadge;
   } = $props();
 
   const id = $props.id();
+  let activityChanged = $state(false);
+  $effect(() => {
+    if (badge?.fields.get('__activity_actions')?.kind === 'activity') activityChanged = true;
+  });
 </script>
 
 {#snippet fields()}
@@ -49,22 +53,38 @@
           ? key
           : undefined}
         {@const descriptionId = f.help ? key + '-help' : undefined}
+        {@const notice = f.key ? badge?.fields.get(f.key) : undefined}
         <div
           class="form-field"
           class:switch-field={f.type === 'switch'}
           class:short-number-field={f.type === 'number'}
         >
-          <div class="field-heading">
+          <div
+            class="field-heading"
+            {@attach notice && notice.kind !== 'review' ? readWhenVisible(notice) : undefined}
+          >
             {#if fieldId}
-              <label class="form-field-label" for={fieldId}>{$t(f.label)}</label>
+              <label class="form-field-label" class:unread={!!notice} for={fieldId}>
+                {$t(f.label)}
+              </label>
             {:else}
-              <div class="form-field-label" id={key + '-label'}>{$t(f.label)}</div>
+              <div
+                class="form-field-label"
+                class:unread={!!notice}
+                class:attention={!!f.key && badge?.pendingField === f.key}
+                id={key + '-label'}
+              >
+                {$t(f.label)}
+              </div>
             {/if}
             {#if f.help}<div class="hint" id={descriptionId}>{$t(f.help)}</div>{/if}
+            {#if activityChanged && f.key === '__activity_actions'}
+              <div class="hint" role="status">{$t('当前区服的活动支持已更新。')}</div>
+            {/if}
           </div>
           <div
             class="form-field-control"
-            {@attach review && review.field === f.key ? readWhenVisible(review) : undefined}
+            {@attach notice?.kind === 'review' ? readWhenVisible(notice) : undefined}
             role={fieldId ? undefined : 'group'}
             aria-labelledby={fieldId ? undefined : key + '-label'}
             aria-describedby={fieldId ? undefined : descriptionId}
@@ -82,7 +102,8 @@
   tip={panel.tip}
   {collapsible}
   {anchorId}
-  unread={!!review}
+  unread={badge?.unread}
+  attention={badge?.attention}
   bind:open
 >
   {@render fields()}

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { pluginProfile } from '../plugin-notices.svelte';
   import { createAutoSave } from '../auto-save';
   import SaveStatus from '../components/SaveStatus.svelte';
   import { toast } from '../toast';
@@ -13,19 +14,18 @@
     pluginRequest,
     readFields,
     selectedTool,
-    type Catalog,
     type Job,
     type Plugin,
     type Settings,
     type Values,
   } from '../plugins';
   let { dir }: { dir: string } = $props();
-  let catalog = $state<Catalog>({ plugins: [], errors: [] }),
-    tool = $state<Plugin>(),
+  const profile = untrack(() => pluginProfile(dir));
+  const catalog = $derived(profile.catalog);
+  let tool = $state<Plugin>(),
     settings = $state<Settings>(),
     actionId = $state('');
-  let jobs = $state<Job[]>([]),
-    error = $state(''),
+  let error = $state(''),
     busy = $state(false);
   let saves = $state.raw(createAutoSave());
   let settingsForm = $state<HTMLFormElement>();
@@ -57,31 +57,15 @@
       settings = await request<Settings>('settings', { plugin_id: p.id });
   }
   async function reload(id?: string, desired?: string) {
-    catalog = await request<Catalog>('catalog');
+    void profile.refreshJobs();
+    const catalog = await profile.loadCatalog();
     await select(catalog.plugins.find((p) => p.id === id) ?? catalog.plugins[0], desired);
   }
-  async function history() {
-    jobs = await request<Job[]>('jobs');
-  }
   onMount(() => {
-    let stopped = false,
-      timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      if (stopped) return;
-      try {
-        await history();
-      } catch (e) {
-        if (!stopped) error = String(e);
-      }
-      if (!stopped) timer = setTimeout(poll, jobs.some(active) ? 1200 : 5000);
-    }
     const target = $selectedTool?.dir === dir ? $selectedTool : null;
     void guarded(() => reload(target?.plugin, target?.action));
-    void poll();
     return () => {
       void saves.flush();
-      stopped = true;
-      clearTimeout(timer);
     };
   });
   async function enable(p: Plugin) {
@@ -97,7 +81,7 @@
       trust_code: trust,
     });
     tool = updated;
-    catalog.plugins = catalog.plugins.map((item) => (item.id === updated.id ? updated : item));
+    profile.update(updated);
   }
   async function install(file?: File) {
     if (!file) return;
@@ -108,6 +92,7 @@
     if (!window.confirm($t('卸载会移除此插件及所有配置中的插件设置。继续？'))) return;
     await saves.flush();
     await request('uninstall', { plugin_id: p.id });
+    profile.removed(p.id);
     await reload();
   }
   function runId() {
@@ -147,13 +132,13 @@
     const form = e.currentTarget as HTMLFormElement;
     void guarded(async () => {
       if (!tool || !action || !(await saves.flush(true))) return;
-      await request('run', {
+      const job = await request<Job>('run', {
         plugin_id: tool.id,
         action_id: action.id,
         request_id: runId(),
         input: readFields(form),
       });
-      await history();
+      await profile.refreshJobs(job);
     });
   }
 </script>
@@ -182,6 +167,7 @@
     </div>
   {/snippet}
   {#if error}<p role="alert">{error}</p>{/if}
+  {#if profile.error}<p role="alert">{profile.error}</p>{/if}
   {#each catalog.errors as problem (problem)}<p role="alert">
       {problem.plugin_id ?? ''}
       {problem.message}
@@ -189,8 +175,11 @@
   <div class="workspace">
     <nav class="card" aria-label={$t('插件')}>
       {#each catalog.plugins as p (p.id)}
+        {@const attention = profile.issues.has(p.id)}
         <button
           class="btn tool"
+          class:attention
+          aria-describedby={attention ? 'attention-notice' : undefined}
           aria-current={tool?.id === p.id ? 'true' : undefined}
           disabled={busy}
           onclick={() => tool?.id !== p.id && guarded(() => select(p))}
@@ -273,13 +262,17 @@
         {/if}
       </section>
     {/if}
-    {#if jobs.length}
+    {#if profile.history.length}
       <section class="card settings-card history">
         <h2>{$t('插件任务')}</h2>
-        {#each jobs as job (job.id)}
+        {#each profile.history as job (job.id)}
           {@const p = catalog.plugins.find((p) => p.id === job.plugin_id)}
+          {@const failure = profile.pending.find((f) => f.id === job.id)}
           <details open={active(job)}>
-            <summary>
+            <summary
+              class:attention={!!failure}
+              aria-describedby={failure ? 'attention-notice' : undefined}
+            >
               {label(p?.name, $locale) || job.plugin_id} · {label(
                 p?.actions.find((a) => a.id === job.action_id)?.name,
                 $locale,
@@ -288,7 +281,8 @@
                   queued: '等待中',
                   running: '运行中',
                   succeeded: '已完成',
-                  failed: '失败',
+                  failed:
+                    failure?.timeout || job.error?.code === 'ACTION_TIMEOUT' ? '超时' : '失败',
                   cancelled: '已取消',
                 }[job.state] ?? job.state,
               )}
@@ -298,8 +292,8 @@
                 disabled={busy}
                 onclick={() =>
                   guarded(async () => {
-                    await request('cancel', { job_id: job.id });
-                    await history();
+                    const cancelled = await request<Job>('cancel', { job_id: job.id });
+                    await profile.refreshJobs(cancelled);
                   })}
               >
                 {$t('取消')}
@@ -341,6 +335,9 @@
     background: transparent;
     border: 1px solid transparent;
     padding: 9px 10px;
+  }
+  .tool.attention {
+    grid-template-columns: auto 1fr auto auto;
   }
   .tool strong {
     overflow-wrap: anywhere;

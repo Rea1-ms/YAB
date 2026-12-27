@@ -5,9 +5,9 @@
   import SectionPage from '../components/SectionPage.svelte';
   import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
 
-  import type { Review } from '../notices.svelte';
+  import type { PanelNotices } from '../notices.svelte';
 
-  let { dir, reviews }: { dir: string; reviews: ReadonlyMap<string, Review> } = $props();
+  let { dir, notices }: { dir: string; notices: PanelNotices } = $props();
   // svelte-ignore state_referenced_locally
   const { args, panels } = getDirStores(dir);
 
@@ -45,11 +45,9 @@
       .filter((group) => group.panels.length > 0)
       .map((group) => ({
         ...group,
-        unread: group.panels.some((panel) => reviews.has(panel.id)),
-        directory: panelDirectory(group.panels, anchorPrefix).map((entry, i) => ({
-          ...entry,
-          unread: reviews.has(group.panels[i].id),
-        })),
+        unread: group.panels.some((panel) => notices.get(panel.id)?.unread),
+        attention: group.panels.some((panel) => notices.get(panel.id)?.attention),
+        directory: panelDirectory(group.panels, anchorPrefix, notices),
       }));
   });
 </script>
@@ -65,7 +63,7 @@
       args={$args ?? {}}
       {expanded}
       {anchorPrefix}
-      {reviews}
+      {notices}
     />
   {/snippet}
 </SectionPage>

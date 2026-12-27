@@ -8,7 +8,7 @@
     vertical,
     onselect,
   }: {
-    sections: readonly { id: Id; label: string; unread?: boolean }[];
+    sections: readonly { id: Id; label: string; unread?: boolean; attention?: boolean }[];
     active: Id | '';
     label: string;
     vertical: boolean;
@@ -53,7 +53,12 @@
       type="button"
       role="tab"
       class:unread={section.unread}
-      aria-describedby={section.unread ? 'review-notice' : undefined}
+      class:attention={!section.unread && section.attention}
+      aria-describedby={section.unread
+        ? 'new-notice'
+        : section.attention
+          ? 'attention-notice'
+          : undefined}
       id={section.id + '-tab'}
       aria-controls={section.id}
       aria-selected={active === section.id}

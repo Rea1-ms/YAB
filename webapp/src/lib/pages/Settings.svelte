@@ -6,6 +6,7 @@
   import { connected, getDirStores, meta, setConfigFields, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { getProfileDraft } from '../settings-drafts.svelte';
+  import { shortcutSettings, webSettings } from '../settings-notices.svelte';
   import { t, tNow } from '../i18n';
   import AccordionCard from '../components/AccordionCard.svelte';
   import SectionPage from '../components/SectionPage.svelte';
@@ -18,7 +19,9 @@
   import PushSettings, { pushSettingsEntry } from '../components/PushSettings.svelte';
   import type { Meta } from '../types';
 
-  let { dir, configError }: { dir: string; configError?: string } = $props();
+  import type { PanelNotices } from '../notices.svelte';
+  let { dir, configError, notices }: { dir: string; configError?: string; notices: PanelNotices } =
+    $props();
   const empty = readable(null);
   const profileStores = $derived(configError ? null : getDirStores(dir));
   const argsStore = $derived(profileStores?.args ?? empty);
@@ -223,11 +226,16 @@
   );
   const anchorPrefix = 'settings-panel-';
   const hasDesktopSettings = !!window.yabDesktop?.getCloseAction;
-  const globalDirectory = hasDesktopSettings
-    ? [webSettingsEntry, desktopSettingsEntry]
-    : [webSettingsEntry];
+  const globalDirectory = $derived([
+    { ...webSettingsEntry, attention: webSettings.pending },
+    ...(hasDesktopSettings ? [desktopSettingsEntry] : []),
+  ]);
   const sections = $derived([
-    { id: 'profile-settings', label: '设备与运行' },
+    {
+      id: 'profile-settings',
+      label: '设备与运行',
+      attention: !configError && !!shortcutSettings(dir)?.error,
+    },
     {
       id: 'push-settings',
       label: pushSettingsEntry.label,
@@ -236,9 +244,15 @@
     {
       id: 'task-settings',
       label: '任务与功能',
-      directory: configError ? undefined : panelDirectory(settingsPanels, anchorPrefix),
+      unread: settingsPanels.some((p) => notices.get(p.id)?.unread),
+      directory: configError ? undefined : panelDirectory(settingsPanels, anchorPrefix, notices),
     },
-    { id: 'global-settings', label: '应用全局设置', directory: globalDirectory },
+    {
+      id: 'global-settings',
+      label: '应用全局设置',
+      directory: globalDirectory,
+      attention: webSettings.pending,
+    },
   ] as const);
 </script>
 
@@ -295,7 +309,7 @@
             }
           />
         {:else}
-          <PanelList {dir} {args} panels={settingsPanels} {expanded} {anchorPrefix} />
+          <PanelList {dir} {args} panels={settingsPanels} {expanded} {anchorPrefix} {notices} />
         {/if}
       </fieldset>
     {/if}

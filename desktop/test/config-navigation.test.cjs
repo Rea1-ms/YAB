@@ -1228,7 +1228,8 @@ async function checkNavigation() {
     await until(`!${taskSwitch}.disabled && ${taskSwitch}.getAttribute('aria-checked') === '${checked}'`);
     // 隔离配置模拟两个商店的旧勾选及日程区域变化，查看不应确认或改写配置。
     const reviewFile = path.join(scratch, 'config', 'account', 'config.json');
-    const oldProfile = JSON.parse(await fs.readFile(reviewFile, 'utf8'));
+    const baseline = await fs.readFile(reviewFile, 'utf8');
+    const oldProfile = JSON.parse(baseline);
     Object.assign(oldProfile, { CommonShopList: [1], TacticalChallengeShopList: [1], lesson_region_catalog: ['旧区域'] });
     await fs.writeFile(reviewFile, JSON.stringify(oldProfile));
     await open('#/account/home');
@@ -1249,7 +1250,7 @@ async function checkNavigation() {
     window.webContents.debugger.attach('1.3');
     await setViewport(390, 620);
     await until(`!${badge}.querySelector('span').offsetWidth && getComputedStyle(${badge}, '::after').width === '8px'`);
-    assert.equal(await run(`document.getElementById(${badge}.getAttribute('aria-describedby')).textContent`), '有待核对的变更');
+    assert.equal(await run(`document.getElementById(${badge}.getAttribute('aria-describedby')).textContent`), '有新内容');
     await setViewport(1600, 900);
     await until(`!!document.querySelector('.section-directory button.unread')`);
     const original = await profileFiles();
@@ -1261,14 +1262,105 @@ async function checkNavigation() {
     await click('#config-daily-tab');
     await click('#config-panel-schedulePriority > .head');
     await until(`!${lesson} && !${badge}`);
+    const pendingReviews = `document.querySelector('.nav a[href="#/account/config"].attention')`;
+    await until(`!!${pendingReviews} && !!document.querySelector('#config-shops-tab.attention') && !!document.querySelector('#config-daily-tab.attention')`);
     assert.deepEqual(await profileFiles(), original, 'reading notices leaves all pending reviews intact');
     await open('#/account/config');
     await until(`!!document.querySelector('#config-shops-tab') && !!document.querySelector('#config-panel-shopPriority [role=status]')`);
     assert.equal(await run(`!!${badge}`), false, 'reopening does not revive read notices');
+    await until(`!!${pendingReviews}`);
     oldProfile.CommonShopList = [0, 1];
     await fs.writeFile(reviewFile, JSON.stringify(oldProfile));
     await open('#/account/config');
     await until(`!!${regular} && !${arena} && !${lesson} && !!${badge}`);
+    await fs.writeFile(reviewFile, baseline);
+    await open('#/account/home');
+    await until(`!!document.querySelector('.run-toggle') && !${pendingReviews} && !${badge}`);
+
+    // Simulate a previous release's catalog in this isolated browser profile.
+    await until(`['fields', 'tasks', 'activity.CN'].every(key => localStorage.getItem('yab.seen.account.' + key))`);
+    const scheduleDot = `document.querySelector('.nav a[href="#/account/schedule"].unread')`;
+    assert.equal(await run(`!!${scheduleDot}`), false);
+    await run(`(() => {
+      for (const [key, id] of [['tasks', 'restart'], ['fields', 'cafe_reward_collect_hour_reward']]) {
+        const name = 'yab.seen.account.' + key;
+        const ids = JSON.parse(localStorage.getItem(name));
+        if (!ids.includes(id)) throw Error(id);
+        localStorage.setItem(name, JSON.stringify(ids.filter(value => value !== id)));
+      }
+      localStorage.setItem('yab.seen.account.activity.JP', 'other-server');
+    })()`);
+    await open('#/account/home');
+    await until(`!!${scheduleDot} && !!${badge}`);
+    await click('.nav a[href="#/account/schedule"]');
+    await until(`!!document.querySelector('#schedule-daily-tab.unread') && !!document.querySelector('.task-name .unread')`);
+    assert.equal(await run(`!!document.querySelector('#schedule-story-tab.unread')`), false);
+    await until(`!${scheduleDot} && !!${badge}`);
+    await click('.nav a[href="#/account/config"]');
+    await until(`!!document.querySelector('#config-panel-cafeInvite .form-field-label.unread')`);
+    await until(`!${badge} && !${pendingReviews}`);
+    const activity = await run(`JSON.parse(localStorage.getItem('yab.seen.account.activity.CN'))[0]`);
+    const stageDir = path.join(scratch, 'src', 'explore_task_data', 'activities');
+    await fs.mkdir(stageDir, { recursive: true });
+    await fs.writeFile(path.join(stageDir, activity + '.json'), '{}');
+    await open('#/account/schedule');
+    await until(`!!${scheduleDot} && !!document.querySelector('#schedule-story-tab.unread')`);
+    assert.equal(await run(`!!document.querySelector('#schedule-daily-tab.unread')`), false);
+    await click('#schedule-story-tab');
+    await until(`document.querySelector('#schedule-panel-eventMap')?.innerText.includes('活动支持已更新') && !${scheduleDot}`);
+    assert.equal(await run(`localStorage.getItem('yab.seen.account.activity.JP')`), 'other-server');
+
+    const helpDir = path.join(scratch, 'src', 'descriptions', 'zh_CN');
+    const firstDoc = (await fs.readdir(helpDir)).filter(file => file.endsWith('.html')).sort()[0];
+    await fs.appendFile(path.join(helpDir, firstDoc), '<p>新版说明</p>');
+    await fs.writeFile(path.join(helpDir, '新增文档.html'), '<p>新说明</p>');
+    const helpDot = `document.querySelector('.global-nav a.unread')`;
+    await open('#/account/home');
+    await until(`!!${helpDot}`);
+    await click('.global-nav a');
+    await until(`!!document.querySelector('.doc-frame') && document.querySelectorAll('.help-files .unread').length === 2`);
+    await selectLanguage('English');
+    await until(`!${helpDot} && !document.querySelector('.help-files .unread')`);
+    await selectLanguage('简体中文');
+    await until(`!!${helpDot} && !!document.querySelector('.help-files button.unread[aria-current=true]')`);
+    await click('.help-files button[aria-current=true]');
+    await until(`document.querySelectorAll('.help-files .unread').length === 1 && !!${helpDot}`);
+    await click('.help-files button.unread');
+    await until(`!${helpDot} && !document.querySelector('.help-files .unread')`);
+
+    const pluginDot = `document.querySelector('.nav a[href="#/account/plugins"].attention')`;
+    const plugin = 'baas.inventory-calculator';
+    const external = 'fixture.calculator';
+    const pluginDir = path.join(scratch, 'plugins', external);
+    await fs.mkdir(pluginDir, { recursive: true });
+    const manifest = JSON.parse(await fs.readFile(path.join(root, 'server/plugins/bundled', plugin, 'plugin.json'), 'utf8'));
+    await fs.writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify({ ...manifest, id: external }));
+    const pluginFile = path.join(scratch, 'config/account/plugins.json');
+    const pluginState = { schema_version: 1, plugins: { [plugin]: { enabled: true }, [external]: { enabled: true } } };
+    await fs.writeFile(pluginFile, JSON.stringify(pluginState));
+    await open('#/account/home');
+    await until(`!!${pluginDot}`);
+    await click('.nav a[href="#/account/plugins"]');
+    await until(`!!document.querySelector('.tool.attention') && !!${pluginDot}`);
+    pluginState.plugins[external].enabled = false;
+    await fs.writeFile(pluginFile, JSON.stringify(pluginState));
+    await open('#/account/plugins');
+    await until(`document.querySelectorAll('.tool').length > 1 && !${pluginDot}`);
+    async function calculate(empty_cells) {
+      const job = await run(`fetch('/api/plugins/run', {method: 'POST',
+        headers: {'X-YAB-Plugin': '1', 'Content-Type': 'application/json'},
+        body: JSON.stringify({config_id:'account', plugin_id:'${plugin}', action_id:'solve',
+          request_id:crypto.randomUUID(), input:{empty_cells:${JSON.stringify(empty_cells)}}})
+      }).then(r => r.json())`);
+      assert.ok(job.id, JSON.stringify(job));
+      await open('#/account/plugins');
+    }
+    await calculate([1, 1]);
+    await until(`!!${pluginDot} && !!document.querySelector('.history summary.attention')`);
+    await open('#/second/plugins');
+    await until(`!!document.querySelector('.tool') && !document.querySelector('.tool.attention')`);
+    await calculate([1]);
+    await until(`!${pluginDot} && document.querySelector('.history')?.innerText.includes('已完成') && !document.querySelector('.history summary.attention')`);
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

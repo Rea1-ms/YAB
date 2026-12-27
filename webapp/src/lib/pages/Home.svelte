@@ -2,14 +2,8 @@
   import { onMount } from 'svelte';
   import { fullText } from '../full-text';
   import { navigate } from '../router';
-  import {
-    label,
-    pluginRequest,
-    selectedTool,
-    type Catalog,
-    type Plugin,
-    type Settings,
-  } from '../plugins';
+  import { label, pluginRequest, selectedTool, type Plugin, type Settings } from '../plugins';
+  import { pluginProfile } from '../plugin-notices.svelte';
   import { locale } from '../i18n';
   import { api } from '../api';
   import { desktopBackend } from '../backend';
@@ -70,11 +64,8 @@
   onMount(() => {
     const controller = new AbortController();
     async function loadLayout() {
-      const catalog = await pluginRequest<Catalog>(
-        'catalog',
-        { config_id: dir },
-        controller.signal,
-      );
+      const catalog = await pluginProfile(dir).loadCatalog();
+      if (controller.signal.aborted) return;
       tools = catalog.plugins.filter((p) => p.enabled);
       if (!tools.some((p) => p.id === 'baas.home-editor')) return;
       const { values } = await pluginRequest<Settings>(

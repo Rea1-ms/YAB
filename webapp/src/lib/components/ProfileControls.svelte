@@ -110,18 +110,22 @@
       showDelete = false;
     }
   }
+  const hasError = $derived(scan.some((profile) => !!profile.error));
 </script>
 
-<div class="cfg-block">
+<div class="cfg-block" class:attention={hasError}>
   <select
     class="input"
     value={dir}
     aria-label={$t('当前配置')}
+    aria-describedby={hasError ? 'attention-notice' : undefined}
     onchange={onConfigChange}
     disabled={scan.length === 0}
   >
     {#each scan as c (c.dir)}
-      <option value={c.dir}>{c.name}{c.name !== c.dir ? `（${c.dir}）` : ''}</option>
+      <option value={c.dir}>
+        {c.name}{c.name !== c.dir ? `（${c.dir}）` : ''}{c.error ? ` · ${$t('配置异常')}` : ''}
+      </option>
     {/each}
   </select>
   <PopupMenu
@@ -180,6 +184,15 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
+  }
+  .cfg-block.attention {
+    position: relative;
+  }
+  .cfg-block.attention::after {
+    position: absolute;
+    top: -2px;
+    inset-inline-start: -8px;
+    pointer-events: none;
   }
   .cfg-block select {
     min-width: 0;

@@ -50,11 +50,13 @@ export interface Settings {
 }
 export interface Job {
   id: string;
+  config_id: string;
   plugin_id: string;
   action_id: string;
   state: string;
+  updated_at: number;
   result?: unknown;
-  error?: { message: string };
+  error?: { code: string; message: string };
 }
 export function label(text: Label | undefined, lang: string) {
   if (!text || typeof text === 'string') return text ?? '';

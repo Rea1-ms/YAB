@@ -73,7 +73,8 @@ export const api = {
       request<{ serial: string }>('Meta', 'connect_adb', { host, port }),
   },
   web: {
-    get: () => request<WebSettings>('Meta', 'webui_get'),
+    // 侧栏也会读取，失败时由网页设置页提供重试入口。
+    get: () => ws.rpc<WebSettings>('Meta', 'webui_get'),
     save: (host: string, port: number) =>
       request<WebSettings>('Meta', 'webui_save', { host, port }),
   },

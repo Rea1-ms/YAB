@@ -12,8 +12,8 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { api } from '../api';
+  import { webSettings } from '../settings-notices.svelte';
   import { useAutoSave } from '../auto-save';
   import { connected } from '../stores';
   import { toast } from '../toast';
@@ -21,7 +21,6 @@
   import AccordionCard from './AccordionCard.svelte';
   import SaveStatus from './SaveStatus.svelte';
   import Icon from './Icon.svelte';
-  import type { WebSettings } from '../types';
 
   let { open = $bindable(webSettingsEntry.defaultOpen) }: { open?: boolean } = $props();
 
@@ -31,7 +30,8 @@
   }
 
   let draft = $state<AddressDraft>();
-  let info = $state<WebSettings>();
+  const info = $derived(webSettings.info);
+  const disabled = $derived(!info || !$connected || webSettings.error !== undefined);
   const autoSave = useAutoSave();
   const host = $derived(draft?.host ?? info?.saved.host ?? '127.0.0.1');
   const port = $derived(draft?.port ?? String(info?.saved.port ?? 22267));
@@ -41,22 +41,6 @@
   function edit(host: string, port: string): void {
     draft = { host, port };
   }
-  const pending = $derived(
-    info?.active && (info.saved.host !== info.active.host || info.saved.port !== info.active.port),
-  );
-
-  $effect(() => {
-    if (!$connected) return;
-    const previous = untrack(() => info);
-    let cancelled = false;
-    void api.web.get().then((result) => {
-      if (result && !cancelled && info === previous) info = result;
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
-
   function commit(): void {
     if (!draft || !info) return;
     if (invalidPort) return;
@@ -68,7 +52,7 @@
       if (host !== info?.saved.host || port !== info.saved.port) {
         const result = await api.web.save(host, port);
         if (!result) return false;
-        info = result;
+        webSettings.accept(result);
       }
       if (draft === current) draft = undefined;
       return true;
@@ -100,8 +84,23 @@
   tip="适用于所有配置，修改自动保存，重启应用后生效。"
   className="web-settings"
   anchorId={webSettingsEntry.id}
+  attention={webSettings.pending}
   bind:open
 >
+  {#if webSettings.error !== undefined}
+    <div role="status">
+      {$t('无法读取网页服务设置，请刷新。')}
+      {webSettings.error}
+      <button
+        class="btn"
+        type="button"
+        disabled={!$connected || webSettings.loading}
+        onclick={() => webSettings.refresh()}
+      >
+        {$t('刷新')}
+      </button>
+    </div>
+  {/if}
   <div class="address form-field" id={addressGroup.id} tabindex="-1">
     <span class="form-field-label">{$t(addressGroup.label)}</span>
     <div class="form-field-control">
@@ -137,7 +136,7 @@
         onkeydown={(event) => {
           if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
-        disabled={!info || !$connected}
+        {disabled}
       />
       <p class="hint">{$t('127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。')}</p>
       <p class="hint">{$t('局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。')}</p>
@@ -159,7 +158,7 @@
         onkeydown={(event) => {
           if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
-        disabled={!info || !$connected}
+        {disabled}
       />
       {#if invalidPort}
         <p class="hint" id="web-port-error" role="status" style:color="var(--danger)">
@@ -170,7 +169,8 @@
         <p class="notice">
           {$t('当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。')}
         </p>
-      {:else if pending}
+      {/if}
+      {#if webSettings.pending}
         <p class="notice">{$t('设置已更改，重启应用后生效。')}</p>
       {/if}
     </div>

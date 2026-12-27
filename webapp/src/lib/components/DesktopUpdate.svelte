@@ -161,7 +161,11 @@
           </button>
         {/if}
         {#if updateState.phase === 'downloaded'}
-          <button class="btn primary" onclick={() => void run('installUpdate')}>
+          <button
+            class="btn primary attention"
+            aria-describedby="attention-notice"
+            onclick={() => void run('installUpdate')}
+          >
             {$t('重启并更新')}
           </button>
         {/if}

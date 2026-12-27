@@ -10,7 +10,8 @@
   import { collapse } from '../motion';
   import type { EventItem, Hms } from '../types';
 
-  let { dir }: { dir: string } = $props();
+  import { readWhenVisible, type ItemNotice } from '../notices.svelte';
+  let { dir, tasks }: { dir: string; tasks: ReadonlyMap<string, ItemNotice> } = $props();
   // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
   // svelte-ignore state_referenced_locally
   const { events: eventStore } = getDirStores(dir);
@@ -200,6 +201,7 @@
         {@const toggleId = scheduleId + '-toggle-' + it.func_name}
         {@const editorId = scheduleId + '-editor-' + it.func_name}
         {@const task = $t(it.event_name || it.func_name)}
+        {@const notice = tasks.get(it.func_name)}
         <tr>
           <td>
             <Switch
@@ -211,7 +213,14 @@
             />
           </td>
           <td class="task-name">
-            <label class="switch-label" for={toggleId + '-enabled'}>{task}</label>
+            <label
+              class="switch-label"
+              class:unread={!!notice}
+              {@attach notice ? readWhenVisible(notice) : undefined}
+              for={toggleId + '-enabled'}
+            >
+              {task}
+            </label>
           </td>
           {#if showFunction.current}
             <td class="function-name mono">{it.func_name}</td>

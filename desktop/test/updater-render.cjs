@@ -227,6 +227,10 @@ async function main() {
   corrupt = false;
   await click('下载更新');
   await until('document.querySelector(".desktop-update .status")?.textContent === "更新已下载"');
+  const pendingInstall = `document.querySelector('.global-nav a[href="#/update"].attention')`;
+  await until(`!!${pendingInstall} && !!document.querySelector('.desktop-update .attention')`);
+  await enterUpdate();
+  await until(`!!${pendingInstall} && !${updateDot}`);
   const files = await native.downloadUpdate();
   assert.deepEqual(await fs.readFile(files[0]), payload);
   assert.equal(installed.length, 0);
@@ -239,6 +243,7 @@ async function main() {
   await window.webContents.reload();
   await until('document.querySelector(".desktop-update .status")?.textContent === "更新已下载"');
   assert.equal(manifestRequests(), 3, 'Reloading the page preserves a downloaded update');
+  await until(`!!${pendingInstall}`);
   window.setSize(960, 640);
   assert.equal(await run('document.querySelector(".desktop-update").scrollWidth <= document.querySelector(".desktop-update").clientWidth'), true);
   await click('重启并更新');

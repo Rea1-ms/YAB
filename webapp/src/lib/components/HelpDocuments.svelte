@@ -1,60 +1,64 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api } from '../api';
   import { styleHelpDocument } from '../help-document';
+  import { helpCatalog, refreshHelp, unreadDocument, viewedDocument } from '../help-notices.svelte';
   import { locale, t } from '../i18n';
   import { connected } from '../stores';
   import type { HelpLangEntry } from '../types';
 
-  let helpList = $state<HelpLangEntry[]>([]);
-  let helpLang = $state('');
-  let helpName = $state('');
-  let helpHtml = $state('');
-  let loadingList = $state(true);
-  let loadingDocument = $state(false);
-  let listFailed = $state(false);
-  let refresh = $state(0);
-  let requestId = 0;
+  let current = $state<{
+    lang: string;
+    name: string;
+    revision?: string;
+    html?: string;
+    selected: boolean;
+  }>();
+  let frameLoaded = $state(false);
 
-  const langEntry = $derived(helpList.find((entry) => entry.lang === $locale));
-  const styledHtml = $derived(helpLang === $locale ? styleHelpDocument(helpHtml) : '');
+  const langEntry = $derived(helpCatalog.entry($locale));
+  const loadingDocument = $derived(current?.lang !== $locale || current.html === undefined);
+  const styledHtml = $derived(
+    current?.lang === $locale && current.html ? styleHelpDocument(current.html) : '',
+  );
 
-  async function openHelp(lang: string, name: string): Promise<void> {
-    if (lang === helpLang && name === helpName && (loadingDocument || helpHtml)) return;
-    const id = ++requestId;
-    helpLang = lang;
-    helpName = name;
-    helpHtml = '';
-    loadingDocument = true;
+  async function openHelp(entry: HelpLangEntry, name: string, selected: boolean): Promise<void> {
+    const { lang } = entry;
+    const revision = entry.revisions?.[name];
+    if (
+      current?.lang === lang &&
+      current.name === name &&
+      current.revision === revision &&
+      current.html !== ''
+    ) {
+      if (selected) current.selected = true;
+      return;
+    }
+    frameLoaded = false;
+    current = { lang, name, revision, selected };
+    const request = current;
     const result = await api.help.open(lang, name);
-    if (id !== requestId) return;
-    helpHtml = result?.html ?? '';
-    loadingDocument = false;
+    if (current === request) current.html = result?.html ?? '';
   }
 
-  $effect(() => {
-    if (!$connected) return;
-    void refresh;
-    let active = true;
-    loadingList = true;
-    void api.help.list().then((result) => {
-      if (!active) return;
-      loadingList = false;
-      listFailed = !result;
-      if (result) helpList = result.filter((entry) => entry.files.length > 0);
-    });
-    return () => {
-      active = false;
-    };
+  onMount(() => {
+    if ($connected) void refreshHelp();
   });
 
   $effect(() => {
-    if (!$connected || !langEntry) return;
+    if (!$connected || !langEntry || helpCatalog.loading) return;
     const { lang, files } = langEntry;
     untrack(() => {
-      const name = lang === helpLang && files.includes(helpName) ? helpName : files[0];
-      void openHelp(lang, name);
+      const name = current?.lang === lang && files.includes(current.name) ? current.name : files[0];
+      void openHelp(langEntry, name, false);
     });
+  });
+
+  // 默认预览不消除红点。主动选择对应版本且阅读区加载成功后才记为已读。
+  $effect(() => {
+    if (!current?.selected || !frameLoaded || langEntry?.lang !== current.lang) return;
+    if (langEntry.revisions?.[current.name] === current.revision)
+      viewedDocument(langEntry, current.name);
   });
 </script>
 
@@ -65,19 +69,23 @@
     <div class="help-body">
       <nav class="help-files" aria-label={$t('文档目录')}>
         {#each langEntry.files as file (file)}
+          {@const unread = unreadDocument(langEntry, file)}
           <button
             type="button"
-            aria-current={helpLang === $locale && helpName === file ? 'true' : undefined}
-            onclick={() => void openHelp(langEntry.lang, file)}
+            class:unread
+            aria-describedby={unread ? 'new-notice' : undefined}
+            aria-current={current?.lang === $locale && current.name === file ? 'true' : undefined}
+            onclick={() => void openHelp(langEntry, file, true)}
           >
             {file.replace(/\.html$/, '')}
           </button>
         {/each}
       </nav>
       <div class="help-reader" aria-busy={loadingDocument}>
-        {#if styledHtml}
+        {#if styledHtml && current}
           <iframe
-            title={helpName.replace(/\.html$/, '')}
+            title={current.name.replace(/\.html$/, '')}
+            onload={() => (frameLoaded = true)}
             class="doc-frame"
             sandbox="allow-popups allow-popups-to-escape-sandbox"
             srcdoc={styledHtml}
@@ -85,8 +93,9 @@
         {:else}
           <p class="dim" role="status">
             {loadingDocument ? $t('正在加载文档…') : $t('文档加载失败，请重试')}
-            {#if !loadingDocument && $connected}
-              <button class="mini" type="button" onclick={() => openHelp(helpLang, helpName)}>
+            {#if !loadingDocument && $connected && current}
+              {@const name = current.name}
+              <button class="mini" type="button" onclick={() => openHelp(langEntry, name, true)}>
                 {$t('重试')}
               </button>
             {/if}
@@ -96,9 +105,13 @@
     </div>
   {:else}
     <p class="dim" role="status">
-      {loadingList ? $t('正在加载文档…') : listFailed ? $t('无法加载文档目录') : $t('暂无帮助文档')}
-      {#if !loadingList && $connected}
-        <button class="mini" type="button" onclick={() => refresh++}>{$t('刷新')}</button>
+      {helpCatalog.loading
+        ? $t('正在加载文档…')
+        : helpCatalog.failed
+          ? $t('无法加载文档目录')
+          : $t('暂无帮助文档')}
+      {#if !helpCatalog.loading && $connected}
+        <button class="mini" type="button" onclick={refreshHelp}>{$t('刷新')}</button>
       {/if}
     </p>
   {/if}

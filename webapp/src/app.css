@@ -65,7 +65,8 @@ body {
   background: transparent;
 }
 
-.unread::after {
+.unread::after,
+.attention::after {
   content: '';
   display: inline-block;
   flex: none;
@@ -76,6 +77,9 @@ body {
   border-radius: 50%;
   background: #ff5864;
   box-shadow: 0 0 0 2px var(--panel);
+}
+.attention::after {
+  background: #ffa53d;
 }
 
 /* —— 表单基础 —— */

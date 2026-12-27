@@ -8,6 +8,7 @@
     groups?: DirectoryLink[];
     defaultOpen?: boolean;
     unread?: boolean;
+    attention?: boolean;
   }
 </script>
 
@@ -83,7 +84,8 @@
   async function locate(entry: DirectoryEntry, group?: DirectoryLink): Promise<void> {
     const request = ++navigation;
     const opening =
-      (group || openOnSelect || entry.unread) && !(expanded.get(entry.id) ?? entry.defaultOpen);
+      (group || openOnSelect || entry.unread || entry.attention) &&
+      !(expanded.get(entry.id) ?? entry.defaultOpen);
     if (opening) {
       expanded.set(entry.id, true);
       await tick();
@@ -114,7 +116,12 @@
           type="button"
           aria-current={currentAnchor === entry.id ? 'location' : undefined}
           class:unread={entry.unread}
-          aria-describedby={entry.unread ? 'review-notice' : undefined}
+          class:attention={!entry.unread && entry.attention}
+          aria-describedby={entry.unread
+            ? 'new-notice'
+            : entry.attention
+              ? 'attention-notice'
+              : undefined}
           onclick={() => locate(entry)}
         >
           {$t(entry.label)}

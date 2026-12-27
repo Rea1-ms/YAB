@@ -2,6 +2,9 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { onMount } from 'svelte';
   import { updates } from '../notices.svelte';
+  import { settingsAttention } from '../settings-notices.svelte';
+  import { hasPluginIssues } from '../plugin-notices.svelte';
+  import { hasUnreadHelp } from '../help-notices.svelte';
   import { fullText } from '../full-text';
   import { LOCALES, locale, t } from '../i18n';
   import { GLOBAL_PAGES, PAGES, type GlobalPageId, type PageId } from '../router';
@@ -19,7 +22,8 @@
     globalPage,
     currentName,
     configError,
-    hasReviews,
+    pages,
+    newTasks,
   }: {
     scan: ConfigEntry[];
     dir: string;
@@ -27,7 +31,8 @@
     globalPage: GlobalPageId | null;
     currentName: string;
     configError?: string;
-    hasReviews: boolean;
+    pages: Record<string, { unread: boolean; attention: boolean }>;
+    newTasks: boolean;
   } = $props();
 
   onMount(() => updates.listen());
@@ -74,13 +79,19 @@
 
   <nav class="nav" aria-label={$t('主导航')}>
     {#each PAGES as p (p.id)}
+      {@const unread = pages[p.id]?.unread || (p.id === 'schedule' && newTasks)}
+      {@const attention =
+        pages[p.id]?.attention ||
+        (p.id === 'settings' && settingsAttention(dir)) ||
+        (p.id === 'plugins' && hasPluginIssues(dir))}
       <a
         href={`#/${encodeURIComponent(dir)}/${p.id}`}
         class:active={page === p.id && !globalPage}
         aria-current={page === p.id && !globalPage ? 'page' : undefined}
         aria-label={$t(p.label)}
-        class:unread={p.id === 'config' && hasReviews}
-        aria-describedby={p.id === 'config' && hasReviews ? 'review-notice' : undefined}
+        class:unread
+        class:attention={!unread && attention}
+        aria-describedby={unread ? 'new-notice' : attention ? 'attention-notice' : undefined}
         {@attach iconsOnly.current ? fullText($t(p.label)) : undefined}
       >
         <Icon name={p.id} />
@@ -92,13 +103,21 @@
   <div class="side-footer">
     <nav class="nav global-nav" aria-label={$t('更新与帮助')}>
       {#each GLOBAL_PAGES as g (g.id)}
+        {@const unread = updates.unread || hasUnreadHelp($locale)}
         <a
           href={`#/${g.id}`}
           class:active={globalPage === g.id}
           aria-current={globalPage === g.id ? 'page' : undefined}
           aria-label={$t(g.label)}
-          class:unread={g.id === 'update' && updates.unread}
-          aria-describedby={g.id === 'update' && updates.unread ? 'release-notice' : undefined}
+          class:unread
+          class:attention={!unread && updates.downloaded}
+          aria-describedby={updates.unread
+            ? 'release-notice'
+            : unread
+              ? 'new-notice'
+              : updates.downloaded
+                ? 'attention-notice'
+                : undefined}
           {@attach iconsOnly.current ? fullText($t(g.label)) : undefined}
         >
           <Icon name={g.id} />
@@ -176,16 +195,16 @@
     font-size: 14px;
     border: 1px solid transparent;
   }
-  .nav a.unread {
+  .nav a:is(.unread, .attention) {
     position: relative;
   }
-  .nav a.unread::after {
+  .nav a:is(.unread, .attention)::after {
     position: absolute;
     inset-inline-end: 9px;
     inset-block-start: calc(50% - 4px);
   }
   @media (min-width: 621px) {
-    .nav a.unread {
+    .nav a:is(.unread, .attention) {
       padding-inline-end: 22px;
     }
   }
@@ -287,7 +306,7 @@
     .nav a {
       padding: 7px var(--nav-inline-padding);
     }
-    .nav a.unread::after {
+    .nav a:is(.unread, .attention)::after {
       inset-inline-end: 2px;
       inset-block-start: 1px;
     }
