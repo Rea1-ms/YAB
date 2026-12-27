@@ -10,6 +10,7 @@
     panel,
     args,
     collapsible = true,
+    revealOnOpen = false,
     open = $bindable(false),
     anchorId,
   }: {
@@ -17,6 +18,7 @@
     panel: Panel;
     args: ConfigArgs;
     collapsible?: boolean;
+    revealOnOpen?: boolean;
     open?: boolean;
     anchorId?: string;
   } = $props();
@@ -73,7 +75,7 @@
   {/each}
 {/snippet}
 
-<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {anchorId} bind:open>
+<AccordionCard title={panel.name} tip={panel.tip} {collapsible} {anchorId} {revealOnOpen} bind:open>
   {@render fields()}
 </AccordionCard>
 

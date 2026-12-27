@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '../i18n';
-  import { collapse } from '../motion';
+  import { collapse, motionDuration } from '../motion';
   import Icon from './Icon.svelte';
 
   let {
@@ -9,6 +9,7 @@
     tip,
     className = '',
     collapsible = true,
+    revealOnOpen = false,
     defaultOpen = false,
     open = $bindable(defaultOpen),
     anchorId,
@@ -18,6 +19,7 @@
     tip?: string;
     className?: string;
     collapsible?: boolean;
+    revealOnOpen?: boolean;
     defaultOpen?: boolean;
     open?: boolean;
     anchorId?: string;
@@ -25,6 +27,47 @@
   } = $props();
 
   const id = $props.id();
+  let openingTop: number | undefined;
+  let returnTop: number | undefined;
+
+  function scrollPage(page: Element, top: number): void {
+    page.scrollTo({ top, behavior: motionDuration() ? 'smooth' : 'instant' });
+  }
+
+  function toggle(button: HTMLButtonElement): void {
+    const page = revealOnOpen && button.closest('.page-viewport');
+    if (page) {
+      openingTop = open ? undefined : page.scrollTop;
+      if (open && returnTop !== undefined) scrollPage(page, returnTop);
+      returnTop = undefined;
+    }
+    open = !open;
+  }
+
+  function reveal(body: HTMLElement): void {
+    const before = openingTop;
+    openingTop = undefined;
+    const card = body.parentElement;
+    if (before === undefined || !card?.getClientRects().length) return;
+    const page = card.closest('.page-viewport');
+    // 展开动画期间用户已滚动时，保留用户选择的位置。
+    if (!page || page.scrollTop !== before) return;
+    const bounds = card.getBoundingClientRect();
+    const viewport = page.getBoundingClientRect();
+    if (bounds.bottom <= viewport.bottom) return;
+
+    const bar =
+      page.querySelector('.section-layout:not(.vertical) .section-navigation') ??
+      page.querySelector('.section-header');
+    const top =
+      bar && getComputedStyle(bar).position === 'sticky'
+        ? bar.getBoundingClientRect().bottom
+        : viewport.top;
+    const distance = Math.min(bounds.bottom - viewport.bottom + 12, bounds.top - top);
+    if (distance <= 0) return;
+    returnTop = before;
+    scrollPage(page, before + distance);
+  }
 </script>
 
 <div class="acc card {className}" id={anchorId} tabindex="-1">
@@ -32,7 +75,7 @@
     <button
       class="head"
       type="button"
-      onclick={() => (open = !open)}
+      onclick={(event) => toggle(event.currentTarget)}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
     >
@@ -43,7 +86,12 @@
       <span class="chevron" class:open><Icon name="chevron" /></span>
     </button>
     {#if open}
-      <div class="body" {id} transition:collapse>
+      <div
+        class="body"
+        {id}
+        transition:collapse
+        onintroend={(event) => reveal(event.currentTarget)}
+      >
         {@render children()}
       </div>
     {/if}
