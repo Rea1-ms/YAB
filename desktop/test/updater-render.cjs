@@ -159,7 +159,7 @@ async function main() {
     await sleep(40);
     await assertInlineStatus();
   }
-  assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), false);
+  assert.equal(await run('document.querySelector("#update-schedule-enabled").getAttribute("aria-checked")'), 'false');
   assert.equal(await run('document.querySelector("#update-schedule-time") === null'), true);
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.textContent.trim() === "08:00"');
@@ -181,7 +181,7 @@ async function main() {
   controller.setSchedule = async () => { throw new Error('private-fixture-value'); };
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('document.querySelector(".desktop-update .schedule-error")?.textContent === "更新检查设置保存失败，请重试"');
-  assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), true);
+  assert.equal(await run('document.querySelector("#update-schedule-enabled").getAttribute("aria-checked")'), 'true');
   assert.equal(await run('document.querySelector("#update-schedule-time")?.textContent.trim()'), '09:45');
   controller.setSchedule = setSchedule;
   await run('document.querySelector("#update-schedule-enabled").click()');

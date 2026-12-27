@@ -4,6 +4,7 @@
   import type { DesktopUpdateState } from '../desktop';
   import type { UpdateInfo } from '../types';
   import DateTimePicker from './DateTimePicker.svelte';
+  import Switch from './Switch.svelte';
   import UpdateVersionBar from './UpdateVersionBar.svelte';
 
   let { upstream }: { upstream?: UpdateInfo['upstream'] } = $props();
@@ -126,58 +127,58 @@
   });
 </script>
 
+<UpdateVersionBar {upstream}>
+  {#snippet current()}
+    {$t('当前版本：')}{updateState?.currentVersion ?? '…'}{#if updateState?.enabled}
+      · {$t(variant)}{/if}
+  {/snippet}
+</UpdateVersionBar>
 <section class="card settings-card desktop-update" aria-busy={busy}>
-  <UpdateVersionBar {upstream}>
-    {#snippet current()}
-      YAB {updateState?.currentVersion ?? '…'}{#if updateState}
-        · {$t(variant)}{/if}
-    {/snippet}
-    {#snippet actions()}
-      <div class="actions">
-        {#if updateState?.enabled}
-          <button
-            class="btn"
-            disabled={busy || updateState.phase === 'downloaded'}
-            onclick={() => void run('checkUpdate')}
-          >
-            {$t('检查更新')}
+  <div class="update-heading">
+    <h2>{$t('版本与更新')}</h2>
+    <div class="actions">
+      {#if updateState?.enabled}
+        <button
+          class="btn"
+          disabled={busy || updateState.phase === 'downloaded'}
+          onclick={() => void run('checkUpdate')}
+        >
+          {$t('检查更新')}
+        </button>
+      {/if}
+      <span class="status" class:error={!!error} role="status" aria-live="polite">
+        {$t(message)}
+      </span>
+      {#if updateState?.enabled}
+        {#if updateState.phase === 'available' || (updateState.phase === 'error' && updateState.latestVersion)}
+          <button class="btn primary" onclick={() => void run('downloadUpdate')}>
+            {$t('下载更新')}
           </button>
         {/if}
-        <span class="status" class:error={!!error} role="status" aria-live="polite">
-          {$t(message)}
-        </span>
-        {#if updateState?.enabled}
-          {#if updateState.phase === 'available' || (updateState.phase === 'error' && updateState.latestVersion)}
-            <button class="btn primary" onclick={() => void run('downloadUpdate')}>
-              {$t('下载更新')}
-            </button>
-          {/if}
-          {#if updateState.phase === 'downloaded'}
-            <button class="btn primary" onclick={() => void run('installUpdate')}>
-              {$t('重启并更新')}
-            </button>
-          {/if}
+        {#if updateState.phase === 'downloaded'}
+          <button class="btn primary" onclick={() => void run('installUpdate')}>
+            {$t('重启并更新')}
+          </button>
         {/if}
-      </div>
-    {/snippet}
-  </UpdateVersionBar>
+      {/if}
+    </div>
+  </div>
   {#if updateState?.latestVersion}
     <p class="latest-version">{$t('新版本：')}{updateState.latestVersion}</p>
   {/if}
   {#if updateState?.lastResult}<p class="result">{$t(updateState.lastResult)}</p>{/if}
   {#if updateState?.enabled}
     <div class="schedule">
-      <label class="schedule-toggle">
-        <input
-          type="checkbox"
+      <div class="form-field switch-field">
+        <label class="form-field-label" for="update-schedule-enabled">{$t('定时检查更新')}</label>
+        <Switch
           id="update-schedule-enabled"
+          label="定时检查更新"
           checked={scheduleEnabled}
           disabled={savingSchedule}
-          onchange={(e) =>
-            void saveSchedule({ enabled: e.currentTarget.checked, time: scheduleTime })}
+          onchange={(enabled) => void saveSchedule({ enabled, time: scheduleTime })}
         />
-        {$t('定时检查更新')}
-      </label>
+      </div>
       {#if scheduleEnabled}
         <DateTimePicker
           id="update-schedule-time"
@@ -214,31 +215,26 @@
 </section>
 
 <style>
+  .update-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+  }
+  .update-heading h2 {
+    margin: 0;
+  }
   .actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
   }
-  .schedule,
-  .schedule-toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .schedule {
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    margin-top: 8px;
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .schedule-toggle {
-    cursor: pointer;
-  }
-  .schedule-toggle input {
-    margin: 0;
-    accent-color: var(--accent);
+    margin-top: 12px;
+    border-top: 1px solid var(--border);
+    padding-top: 4px;
   }
   .schedule-error {
     color: var(--danger);
@@ -250,8 +246,7 @@
     overflow-wrap: anywhere;
   }
   .schedule .hint {
-    flex: 1 1 250px;
-    margin: 0;
+    margin: 6px 0 0;
   }
   .latest-version {
     margin-block: 8px 0;
