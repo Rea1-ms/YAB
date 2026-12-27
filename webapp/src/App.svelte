@@ -1,7 +1,7 @@
 <script lang="ts">
   import Sidebar from './lib/components/Sidebar.svelte';
   import ConfigConflict from './lib/components/ConfigConflict.svelte';
-  import { editor, configScan, setActiveDir } from './lib/stores';
+  import { connected, editor, configScan, setActiveDir } from './lib/stores';
   import { navigate, pendingNavDir, route } from './lib/router';
   import { t } from './lib/i18n';
   import ToastHost from './lib/components/ToastHost.svelte';
@@ -88,7 +88,9 @@
     {#if globalPage === 'update'}
       <UpdatePage />
     {:else if !routeDir}
-      <div class="placeholder">{scan.length === 0 ? $t('等待后端连接…') : $t('暂无配置')}</div>
+      <div class="placeholder" role="status">
+        {!$connected ? $t('等待后端连接…') : $t('暂无配置，请从配置操作中选择「新建」。')}
+      </div>
     {:else if page === 'settings'}
       {#each [dir] as profileDir (profileDir + ':' + $generation)}
         <Settings dir={profileDir} {configError} />

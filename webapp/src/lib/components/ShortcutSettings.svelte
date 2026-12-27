@@ -3,7 +3,7 @@
   import { t } from '../i18n';
   import AccordionCard from './AccordionCard.svelte';
 
-  let { dir }: { dir: string } = $props();
+  let { dir, open = $bindable(true) }: { dir: string; open?: boolean } = $props();
   const shortcut = window.yabDesktop?.shortcut;
   let id = $state<string>();
   let saved = $state('');
@@ -36,7 +36,7 @@
     title="全局启停快捷键"
     tip="仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。"
     className="shortcut-settings"
-    defaultOpen
+    bind:open
   >
     <div class="form-field">
       <div class="keys">

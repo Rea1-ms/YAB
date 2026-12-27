@@ -189,7 +189,23 @@
   </div>
   <div class="log-body" bind:this={logEl} bind:clientHeight={logHeight} onscroll={onScroll}>
     {#if !visible.length}
-      <p class="log-empty dim">{$t('暂无日志')}</p>
+      <p class="log-empty dim">
+        {#if keyword || level}
+          {$t('没有匹配的日志')}
+          <button
+            class="mini"
+            type="button"
+            onclick={() => {
+              query = '';
+              level = 0;
+            }}
+          >
+            {$t('清除筛选')}
+          </button>
+        {:else}
+          {$t('暂无日志')}
+        {/if}
+      </p>
     {/if}
     {#each visible as entry, i (i)}
       <div class="log-line {logTone(entry)}">

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { readable } from 'svelte/store';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, type SvelteMap } from 'svelte/reactivity';
   import { useAutoSaveScope, useFlushAutoSaves } from '../auto-save';
   import { api } from '../api';
   import { connected, getDirStores, meta, setConfigFields, setConfigValue } from '../stores';
@@ -275,9 +275,14 @@
     {:else}
       <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
         {#if section.id === 'profile-settings'}
-          {@render deviceCards()}
+          {@render deviceCards(expanded)}
           {#key dir}
-            <ShortcutSettings {dir} />
+            <ShortcutSettings
+              {dir}
+              bind:open={
+                () => expanded.get('shortcut') ?? true, (open) => expanded.set('shortcut', open)
+              }
+            />
           {/key}
         {:else if section.id === 'push-settings'}
           <PushSettings
@@ -297,9 +302,15 @@
   {/snippet}
 </SectionPage>
 
-{#snippet deviceCards()}
+{#snippet deviceCards(expanded: SvelteMap<string, boolean>)}
   {#each SECTIONS as sec, index (sec.title)}
-    <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
+    <AccordionCard
+      title={sec.title}
+      tip={sec.hint}
+      bind:open={
+        () => expanded.get(sec.title) ?? index === 0, (open) => expanded.set(sec.title, open)
+      }
+    >
       {#each sec.fields as f (f.key)}
         {#if f.key !== 'android_global_ocr_language' || ['国际服', '国际服青少年', '韩国ONE'].includes(String(args.server))}
           {@render deviceField(f)}

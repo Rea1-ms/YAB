@@ -13,6 +13,7 @@
   let loadingList = $state(true);
   let loadingDocument = $state(false);
   let listFailed = $state(false);
+  let refresh = $state(0);
   let requestId = 0;
 
   const langEntry = $derived(helpList.find((entry) => entry.lang === $locale));
@@ -33,6 +34,7 @@
 
   $effect(() => {
     if (!$connected) return;
+    void refresh;
     let active = true;
     loadingList = true;
     void api.help.list().then((result) => {
@@ -83,6 +85,11 @@
         {:else}
           <p class="dim" role="status">
             {loadingDocument ? $t('正在加载文档…') : $t('文档加载失败，请重试')}
+            {#if !loadingDocument && $connected}
+              <button class="mini" type="button" onclick={() => openHelp(helpLang, helpName)}>
+                {$t('重试')}
+              </button>
+            {/if}
           </p>
         {/if}
       </div>
@@ -90,6 +97,9 @@
   {:else}
     <p class="dim" role="status">
       {loadingList ? $t('正在加载文档…') : listFailed ? $t('无法加载文档目录') : $t('暂无帮助文档')}
+      {#if !loadingList && $connected}
+        <button class="mini" type="button" onclick={() => refresh++}>{$t('刷新')}</button>
+      {/if}
     </p>
   {/if}
 </section>

@@ -5,6 +5,7 @@
   import { t, tNow } from '../i18n';
   import { navigate, pendingNavDir, type GlobalPageId, type PageId } from '../router';
   import { forgetProfileDraft } from '../settings-drafts.svelte';
+  import { forgetPageMemory } from '../page-memory';
   import { toast } from '../toast';
   import type { ConfigEntry } from '../types';
   import Icon from './Icon.svelte';
@@ -105,6 +106,7 @@
     const r = await api.profiles.remove(target);
     if (r !== undefined) {
       forgetProfileDraft(target);
+      forgetPageMemory(target);
       showDelete = false;
     }
   }
@@ -139,7 +141,7 @@
     onselect={openConfigDialog}
   >
     {#snippet trigger()}
-      <Icon name="more" />
+      {#if scan.length === 0}{$t('配置操作')}{:else}<Icon name="more" />{/if}
     {/snippet}
   </PopupMenu>
 </div>

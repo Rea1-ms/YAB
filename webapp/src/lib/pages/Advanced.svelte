@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import { editor, getDirStores, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import PageLayout from '../components/PageLayout.svelte';
   import Switch from '../components/Switch.svelte';
   import TextField from '../components/TextField.svelte';
+  import NumberField from '../components/fields/NumberField.svelte';
 
   let { dir }: { dir: string } = $props();
   // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
@@ -13,6 +15,8 @@
 
   const prefix = $props.id();
   let filter = $state('');
+  let searchInput: HTMLInputElement;
+  const saving = new SvelteSet<string>();
   let jsonDrafts = $state<Record<string, string>>({});
 
   // 日程的三个字段只能在日程面板一起确认和保存。
@@ -46,7 +50,7 @@
 
   async function applyJson(k: string): Promise<void> {
     const raw = jsonDrafts[k];
-    if (raw === undefined) return;
+    if (raw === undefined || saving.has(k)) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -57,25 +61,29 @@
       );
       return;
     }
-    if (await setConfigValue(dir, k, parsed)) {
-      delete jsonDrafts[k];
-    }
+    if ((await applyValue(k, parsed)) && jsonDrafts[k] === raw) delete jsonDrafts[k];
   }
 
-  async function saveNum(k: string, raw: string): Promise<void> {
+  async function saveNum(k: string, raw: string): Promise<boolean> {
     const n = Number(raw);
-    if (Number.isNaN(n)) {
+    if (!raw.trim() || !Number.isFinite(n)) {
       toast(
         'error',
         tNow()('{0}：不是有效数字').replace('{0}', () => k),
       );
-      return;
+      return false;
     }
-    await setConfigValue(dir, k, n);
+    return setConfigValue(dir, k, n);
   }
 
-  async function saveBool(k: string, v: boolean): Promise<void> {
-    await setConfigValue(dir, k, v);
+  async function applyValue(k: string, v: unknown): Promise<boolean> {
+    if (saving.has(k)) return false;
+    saving.add(k);
+    try {
+      return await setConfigValue(dir, k, v);
+    } finally {
+      saving.delete(k);
+    }
   }
 </script>
 
@@ -88,6 +96,7 @@
         class="input"
         aria-label={$t('搜索键名')}
         placeholder={$t('搜索键名…')}
+        bind:this={searchInput}
         bind:value={filter}
       />
       <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
@@ -103,15 +112,15 @@
           </div>
           <div class="v">
             {#if kindOf(v) === 'bool'}
-              <Switch {id} label={k} checked={v === true} onchange={(b) => saveBool(k, b)} />
-            {:else if kindOf(v) === 'num'}
-              <input
-                class="input"
+              <Switch
                 {id}
-                type="number"
-                value={Number(v)}
-                onchange={(e) => saveNum(k, e.currentTarget.value)}
+                label={k}
+                checked={v === true}
+                disabled={saving.has(k)}
+                onchange={(b) => applyValue(k, b)}
               />
+            {:else if kindOf(v) === 'num'}
+              <NumberField {id} value={v} onSave={(raw) => saveNum(k, raw)} />
             {:else if kindOf(v) === 'str'}
               <TextField
                 {id}
@@ -131,6 +140,8 @@
                   class="btn"
                   type="button"
                   aria-label={`${$t('应用')} ${k}`}
+                  disabled={saving.has(k) || jsonDrafts[k] === undefined}
+                  aria-busy={saving.has(k)}
                   onclick={() => applyJson(k)}
                 >
                   {$t('应用')}
@@ -141,7 +152,21 @@
         </div>
       {/each}
       {#if entries.length === 0}
-        <div class="empty dim">{$t('无匹配配置项')}</div>
+        <div class="empty dim">
+          {$t('无匹配配置项')}
+          {#if filter.trim()}
+            <button
+              class="mini"
+              type="button"
+              onclick={() => {
+                filter = '';
+                searchInput.focus();
+              }}
+            >
+              {$t('清空搜索')}
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>

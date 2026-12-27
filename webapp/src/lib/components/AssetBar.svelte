@@ -8,6 +8,7 @@
   import pieceIcon from '../assets/resources/item_icon_craftitem_0.webp';
   import keystoneIcon from '../assets/resources/item_icon_craftitem_1.webp';
   import passIcon from '../assets/resources/item_icon_pass.webp';
+  import { fullText } from '../full-text';
   import { locale, t } from '../i18n';
   import { collapse } from '../motion';
   import { getDirStores } from '../stores';
@@ -115,6 +116,30 @@
     }
     return list;
   });
+
+  // Skip assets with no extra information in the keyboard tab order.
+  function focusForDetails(hasTimestamp: boolean) {
+    return (asset: HTMLElement) => {
+      if (hasTimestamp) {
+        asset.tabIndex = 0;
+        return;
+      }
+      const observer = new ResizeObserver(() => {
+        const values = asset.querySelectorAll<HTMLElement>(
+          '.asset-label span, .amount, .full-value',
+        );
+        for (const value of values) {
+          if (value.clientWidth && value.scrollWidth > value.clientWidth) {
+            asset.tabIndex = 0;
+            return;
+          }
+        }
+        asset.removeAttribute('tabindex');
+      });
+      observer.observe(asset);
+      return () => observer.disconnect();
+    };
+  }
 </script>
 
 {#if visible}
@@ -129,19 +154,22 @@
             : undefined}
         {@const updated =
           amount !== undefined && time && time > 0 && time <= 8.64e12 ? age(time) : undefined}
-        <div class="asset">
+        {@const valueText =
+          fullValue === undefined
+            ? $t('未知')
+            : fullValue + (limit === undefined ? '' : ' / ' + numberFormat.format(limit))}
+        <div
+          class="asset"
+          {@attach focusForDetails(Boolean(updated))}
+          {@attach fullText(`${heading} · ${valueText}${updated ? '\n' + updated.title : ''}`)}
+        >
           <dt>
-            <span class="asset-label" title={heading}>
+            <span class="asset-label">
               <img src={icon} alt="" width="16" height="16" />
               <span>{heading}</span>
             </span>
             {#if updated}
-              <time
-                class="asset-age"
-                datetime={updated.datetime}
-                aria-label={updated.relative}
-                title={updated.title}
-              >
+              <time class="asset-age" datetime={updated.datetime} aria-label={updated.relative}>
                 {updated.short}
               </time>
             {/if}
@@ -149,9 +177,6 @@
           <dd
             class:unknown={fullValue === undefined}
             class:has-compact={compactValue !== undefined}
-            title={fullValue === undefined
-              ? $t('未知')
-              : fullValue + (limit === undefined ? '' : ' / ' + numberFormat.format(limit))}
           >
             {#if fullValue !== undefined}
               <span

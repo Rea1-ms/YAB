@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { createAutoSave } from '../auto-save';
+  import SaveStatus from '../components/SaveStatus.svelte';
   import { toast } from '../toast';
   import Switch from '../components/Switch.svelte';
   import PageLayout from '../components/PageLayout.svelte';
@@ -26,9 +27,10 @@
   let jobs = $state<Job[]>([]),
     error = $state(''),
     busy = $state(false);
-  let saves = createAutoSave();
+  let saves = $state.raw(createAutoSave());
   let settingsForm = $state<HTMLFormElement>();
   let fileInput: HTMLInputElement;
+  const enabledId = $props.id();
   const action = $derived(tool?.actions.find((a) => a.id === actionId));
   function request<T>(cmd: string, data: Values = {}) {
     return pluginRequest<T>(cmd, { ...data, config_id: dir });
@@ -199,6 +201,8 @@
             {p.enabled ? $t('已启用') : $t('未启用')}
           </small>
         </button>
+      {:else}
+        {#if !busy && !error}<p class="dim">{$t('暂无插件，可点击上方「安装插件包」。')}</p>{/if}
       {/each}
     </nav>
     {#if tool}
@@ -207,7 +211,7 @@
         <header class="detail-head">
           <div class="intro">
             <div class="identity">
-              <h2>{label(p.name, $locale)}</h2>
+              <h2><label class="switch-label" for={enabledId}>{label(p.name, $locale)}</label></h2>
               <span class="tag">{p.version}</span>
               <span class="tag">{p.source === 'builtin' ? $t('内置') : $t('外部')}</span>
             </div>
@@ -216,7 +220,8 @@
           </div>
           <div class="tools">
             <Switch
-              label="启用"
+              id={enabledId}
+              label={`${$t('启用')} · ${label(p.name, $locale)}`}
               checked={p.enabled}
               disabled={busy || p.state === 'error'}
               onchange={() => guarded(() => enable(p))}
@@ -243,6 +248,7 @@
               <h3>{$t('插件设置')}</h3>
               <div inert={busy}>
                 <PluginFields schema={p.settings_schema} values={settings.values} onedit={save} />
+                <SaveStatus queue={saves} />
               </div>
             </form>{/key}
         {/if}

@@ -93,9 +93,13 @@ async function main() {
   await waitForConfig('adbPort', port => String(port) === '6550');
   await section('global-settings');
   await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
+  await input('#web-listen-port', '65536');
+  await input('#web-listen-port', '65536', 'change');
+  await waitFor(`document.querySelector('#web-listen-port[aria-invalid=true]') && document.querySelector('#web-port-error')?.textContent.includes('65535')`);
   await input('#web-listen-port', '24467');
   await input('#web-listen-port', '24467', 'change');
   await waitForSaved('webui_save', values => values.port === 24467);
+  assert.equal(await run(`document.querySelector('#web-port-error')`), null);
   assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'config/webui.json'), 'utf8')).port, 24467);
 
   await run('location.hash = "#/account/home"');
@@ -147,8 +151,8 @@ async function main() {
   await section('push-settings');
   await input('.push-channel .extra-content textarea', '{"title":"offline"}');
   await waitForConfig('push_onepush', channels => channels[1]?.params.title === 'offline');
-  await waitFor('!document.querySelector(".push-settings [role=status]")');
-  assert.equal(await run('document.querySelector(".push-settings [role=status]")'), null);
+  await waitFor(`Array.from(document.querySelectorAll('.push-settings [role=status]')).every(status => !status.textContent.trim())`);
+  assert.equal(await run('document.querySelector(".push-settings .validation-error")'), null);
 
   // Native notifications have no credential or proxy controls. Test a disabled
   // channel with the task triggers still off, and preserve it across a reload.

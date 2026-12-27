@@ -145,6 +145,7 @@ export interface PanelField {
   type: PanelFieldType;
   label: string;
   help?: string;
+  min?: number;
   max?: number;
   coerce?: 'int' | 'int[]';
   options?: OptionItem[] | ShopRow[];

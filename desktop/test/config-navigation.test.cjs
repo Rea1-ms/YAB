@@ -181,6 +181,17 @@ async function checkNavigation() {
     await key('Escape', 27);
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
+    const homeLink = await run('document.querySelector(".nav a").getBoundingClientRect().toJSON()');
+    await hover(homeLink.x + homeLink.width / 2, homeLink.y + homeLink.height / 2);
+    const navTip = `document.querySelector('.popover-surface[role=tooltip]:popover-open')`;
+    await until(`${navTip}?.textContent === '主页'`);
+    await hover(0, 0);
+    await until('!' + navTip);
+    await run('document.querySelector(".nav a").focus()');
+    await key('Tab', 9);
+    await until(`${navTip}?.textContent === '调度'`);
+    await key('Escape', 27);
+    await until('!' + navTip);
     const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
     const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
     const logBottom = 'document.querySelector(".log-card").getBoundingClientRect().bottom';
@@ -225,6 +236,14 @@ async function checkNavigation() {
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
     assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+    await run(`(() => {
+      const search = document.querySelector('.adv-tools input');
+      search.value = 'no-such-key-1234';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until('!!document.querySelector(".advanced-page .empty button")');
+    await click('.advanced-page .empty button');
+    await until('document.activeElement.matches(".adv-tools input") && !document.activeElement.value && !!document.querySelector(".adv-row")');
     const advancedControls = `(() => {
       const rows = [...document.querySelectorAll('.adv-row')];
       const switches = rows.filter(row => row.querySelector('[role=switch]'));
@@ -683,6 +702,21 @@ async function checkNavigation() {
     })()`);
     await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("模拟章节保存失败"))');
     await until(`document.querySelector('${startStory}')?.matches(':enabled')`);
+    const failedField = `document.querySelector('${chapterInput}').closest('.form-field')`;
+    await until(`${failedField}.textContent.includes('保存失败') && ${failedField}.querySelector('button')?.textContent.trim() === '重试'`);
+    const retryRequest = new Promise(resolve => {
+      function sent(_event, method, { response }) {
+        if (method !== 'Network.webSocketFrameSent' || response.opcode !== 1) return;
+        const frame = JSON.parse(response.payloadData);
+        if (frame.f !== 'set' || frame.v.key !== 'main_story_regions' || frame.v.value !== 'reject') return;
+        window.webContents.debugger.off('message', sent);
+        resolve(true);
+      }
+      window.webContents.debugger.on('message', sent);
+    });
+    await run(`${failedField}.querySelector('button').click()`);
+    assert.equal(await Promise.race([retryRequest, sleep(3000).then(() => false)]), true, 'retry sends the failed draft');
+    await until(`${failedField}.textContent.includes('保存失败')`);
     await assert.rejects(fs.access(taskRequest), { code: 'ENOENT' });
     assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
 
@@ -696,6 +730,7 @@ async function checkNavigation() {
     await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已提交任务"))');
     assert.deepEqual(JSON.parse(await fs.readFile(taskRequest, 'utf8')),
       { config: 'account', task: 'main_story', chapters: '1,2' });
+    assert.equal(await run(`${failedField}.textContent.includes('保存失败')`), false);
 
     await click('.nav a[href="#/account/settings"]');
     await until('document.querySelector(".settings-page .page-layout")?.getAnimations().length === 0 && document.querySelector("#adbIP:enabled")');
@@ -728,10 +763,7 @@ async function checkNavigation() {
     await checkFormLayout(1280, true);
     await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await click('.nav a[href="#/account/schedule"]');
-    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
-    await click('#schedule-story-tab');
-    await until(`!!document.querySelector('${storyCard} .head:enabled')`);
-    await click(storyCard + ' .head');
+    await until('document.querySelector("#schedule-story")?.offsetWidth > 0');
     await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelector('${startStory}:enabled') && !document.querySelector('#schedule-story .actions button:disabled')`);
     const enabledActions = await run('Array.from(document.querySelectorAll("#schedule-story .actions button:enabled"), button => button.textContent.trim())');
     for (const label of ['推活动剧情', '推活动任务', '推活动挑战', '开始推主线剧情', '开始推小组剧情', '开始推支线剧情', '开始推活动回顾剧情']) {
@@ -795,6 +827,8 @@ async function checkNavigation() {
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     await click('.nav a[href="#/account/settings"]');
+    await until('document.querySelector("#global-settings")?.offsetWidth > 0');
+    await click('#profile-settings-tab');
     await until('!!document.querySelector("#adbPort")');
     assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
     await setViewport(1440);
@@ -1093,6 +1127,78 @@ async function checkNavigation() {
     } finally {
       peer.destroy();
     }
+    await setViewport(390, 620);
+    await motion('reduce');
+    await click('#config-shops-tab');
+    const shopNumber = '#config-panel-shopPriority input[type=number]';
+    await until(`!!document.querySelector('${shopNumber}:enabled')`);
+    await click('#config-panel-arenaShopPriority > .head');
+    await until('!!document.querySelector("#config-panel-arenaShopPriority .body")');
+    await run(`(() => {
+      const input = document.querySelector('${shopNumber}');
+      const page = input.closest('.page-viewport');
+      page.scrollTop += input.getBoundingClientRect().top - page.getBoundingClientRect().top - 12;
+      input.focus({preventScroll: true});
+    })()`);
+    await until(`document.activeElement.matches('${shopNumber}') && document.activeElement.getBoundingClientRect().top >= document.querySelector('.section-navigation').getBoundingClientRect().bottom`);
+    const number = await run(`(() => {
+      const input = document.activeElement;
+      const rect = input.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, value: input.value,
+        top: input.closest('.page-viewport').scrollTop, selection: getSelection().toString() };
+    })()`);
+    assert.ok(number.value && number.selection === number.value, 'focus selects the current number');
+    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: number.x, y: number.y, deltaX: 0, deltaY: 60,
+    });
+    await until(`document.querySelector('.config-page').scrollTop > ${number.top}`);
+    assert.equal(await run('document.activeElement.value'), number.value);
+    const shopOffset = await run('document.querySelector(".config-page").scrollTop');
+    await click('#config-battle-tab');
+    await until('document.querySelector(".config-page").scrollTop === 0');
+    await click('#config-shops-tab');
+    const restoredShop = `document.querySelector('#config-shops')?.offsetWidth > 0 && document.querySelector('#config-panel-arenaShopPriority .body') && Math.abs(document.querySelector('.config-page').scrollTop - ${shopOffset}) <= 1`;
+    await until(restoredShop);
+    await run('location.hash = "#/second/config"');
+    await until('document.querySelector("#config-daily")?.offsetWidth > 0');
+    await run('location.hash = "#/account/config"');
+    await until(restoredShop);
+    await click('.nav a[href="#/account/home"]');
+    await until('!!document.querySelector(".log-search") && !!document.querySelector(".task-run button:enabled")');
+    await run(`(() => {
+      const search = document.querySelector('.log-search');
+      search.value = 'no-such-entry-1234';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until('!!document.querySelector(".log-empty button")');
+    await click('.log-empty button');
+    assert.equal(await run('document.querySelector(".log-search").value'), '');
+    let launches = 0;
+    window.webContents.debugger.on('message', (_event, method, { response }) => {
+      if (method === 'Network.webSocketFrameSent' && response.opcode === 1 && JSON.parse(response.payloadData).f === 'run_task') launches++;
+    });
+    await run(`(() => {
+      const task = document.querySelector('.task-run input');
+      task.value = 'main_story';
+      task.dispatchEvent(new Event('input', { bubbles: true }));
+      task.form.requestSubmit();
+      task.form.requestSubmit();
+    })()`);
+    await until('!!document.querySelector(".task-run button:enabled") && [...document.querySelectorAll(".toast")].some(el => el.textContent.includes("已提交任务"))');
+    assert.equal(launches, 1, 'duplicate task submissions send one request');
+    await click('.nav a[href="#/account/schedule"]');
+    await until('!!document.querySelector("#schedule-daily-tab")');
+    await click('#schedule-daily-tab');
+    const taskLabel = '#schedule-daily .task-name label';
+    await until(`!!document.querySelector('${taskLabel}')?.control`);
+    const taskSwitch = `document.querySelector('${taskLabel}').control`;
+    const checked = await run(`${taskSwitch}.getAttribute('aria-checked')`);
+    await click(taskLabel);
+    await until(`!${taskSwitch}.disabled && ${taskSwitch}.getAttribute('aria-checked') !== '${checked}'`);
+    await run(`${taskSwitch}.focus()`);
+    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await until(`!${taskSwitch}.disabled && ${taskSwitch}.getAttribute('aria-checked') === '${checked}'`);
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

@@ -19,6 +19,7 @@
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import AccordionCard from './AccordionCard.svelte';
+  import SaveStatus from './SaveStatus.svelte';
   import Icon from './Icon.svelte';
   import type { WebSettings } from '../types';
 
@@ -34,6 +35,7 @@
   const autoSave = useAutoSave();
   const host = $derived(draft?.host ?? info?.saved.host ?? '127.0.0.1');
   const port = $derived(draft?.port ?? String(info?.saved.port ?? 22267));
+  const invalidPort = $derived(!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535);
   const address = window.location.origin;
   let addressLink: HTMLAnchorElement;
   function edit(host: string, port: string): void {
@@ -57,10 +59,7 @@
 
   function commit(): void {
     if (!draft || !info) return;
-    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-      toast('error', tNow()('端口需要填写 1 至 65535 的整数'));
-      return;
-    }
+    if (invalidPort) return;
 
     const current = draft;
     void autoSave.commit(async () => {
@@ -136,7 +135,7 @@
         placeholder="127.0.0.1"
         onchange={commit}
         onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
         disabled={!info || !$connected}
       />
@@ -152,14 +151,21 @@
         class="input"
         type="text"
         inputmode="numeric"
+        aria-invalid={invalidPort}
+        aria-describedby={invalidPort ? 'web-port-error' : undefined}
         value={port}
         oninput={(event) => edit(host, event.currentTarget.value)}
         onchange={commit}
         onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
         disabled={!info || !$connected}
       />
+      {#if invalidPort}
+        <p class="hint" id="web-port-error" role="status" style:color="var(--danger)">
+          {$t('端口需要填写 1 至 65535 的整数')}
+        </p>
+      {/if}
       {#if info?.port_override}
         <p class="notice">
           {$t('当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。')}
@@ -169,6 +175,7 @@
       {/if}
     </div>
   </div>
+  {#if !invalidPort}<SaveStatus queue={autoSave} />{/if}
 </AccordionCard>
 
 <style>

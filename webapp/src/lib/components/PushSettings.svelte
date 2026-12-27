@@ -19,6 +19,7 @@
   import { toast } from '../toast';
   import { collapse } from '../motion';
   import AccordionCard from './AccordionCard.svelte';
+  import SaveStatus from './SaveStatus.svelte';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
   import type { ConfigArgs, PushChannel } from '../types';
@@ -213,8 +214,14 @@
     {@const channelId = id + '-channel-' + index}
     <div class="push-channel" role="group" aria-labelledby={channelId}>
       <div class="channel-head">
-        <strong id={channelId}>{$t(channelsGroup.label)} {index + 1}</strong>
+        <strong id={channelId}>
+          <label class="switch-label" for={channelId + '-enabled'}>
+            {$t(channelsGroup.label)}
+            {index + 1}
+          </label>
+        </strong>
         <Switch
+          id={channelId + '-enabled'}
           checked={channel.enabled}
           disabled={busy}
           label="启用渠道"
@@ -357,6 +364,8 @@
   {#if channels.length === 0}<p class="hint empty">{$t('尚未配置推送渠道')}</p>{/if}
   {#if editor.validationError}
     <p class="hint validation-error" role="status">{editor.validationError}</p>
+  {:else}
+    <SaveStatus queue={editor.autoSave} />
   {/if}
   <div class="push-actions">
     <button

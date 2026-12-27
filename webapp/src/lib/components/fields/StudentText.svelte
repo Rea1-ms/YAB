@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { useAutoSave } from '../../auto-save';
+  import SaveStatus from '../SaveStatus.svelte';
   import { toStringArray } from './shared';
   import { t } from '../../i18n';
 
@@ -22,6 +22,8 @@
   let draft = $state('');
   let addName = $state('');
   let focused = $state(false);
+  let edited = $state(false);
+  let revision = 0;
   const autoSave = useAutoSave();
 
   // 远端值用逗号连接显示（参考旧 GUI）
@@ -29,12 +31,9 @@
   // 兼容含重名学生的候选列表，避免重复键导致整个配置页渲染失败。
   const studentOptions = $derived([...new Set(options)]);
 
-  // 仅在远端值变化且未在编辑时同步草稿
   $effect(() => {
     const r = remote;
-    untrack(() => {
-      if (!focused) draft = r;
-    });
+    if (!focused && !edited) draft = r;
   });
 
   function parseDraft(s: string): string[] {
@@ -46,7 +45,13 @@
 
   function edit(raw: string): void {
     draft = raw;
-    autoSave.schedule(async () => raw === remote || (await onchange(parseDraft(raw))));
+    const current = ++revision;
+    edited = true;
+    autoSave.schedule(async () => {
+      const saved = raw === remote || (await onchange(parseDraft(raw)));
+      if (saved && current === revision) edited = false;
+      return saved;
+    });
   }
 
   function onBlur(): void {
@@ -60,7 +65,7 @@
     if (!(await autoSave.flush(true))) return;
     if (addName.trim() === name) addName = '';
     const cur = toStringArray(value);
-    if (!cur.includes(name)) await onchange([...cur, name]);
+    if (!cur.includes(name)) await autoSave.commit(() => onchange([...cur, name]));
   }
 </script>
 
@@ -75,6 +80,7 @@
     onfocus={() => (focused = true)}
     onblur={onBlur}
   />
+  <SaveStatus queue={autoSave} />
   <div class="add-row">
     <input
       class="input"

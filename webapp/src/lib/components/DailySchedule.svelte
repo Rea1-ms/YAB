@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { api } from '../api';
   import { getDirStores, meta, setEventEnabled } from '../stores';
   import { toast } from '../toast';
@@ -24,6 +24,19 @@
 
   let expanded = $state<string | null>(null);
   let drafts = $state<Record<string, EventDraft>>({});
+  const pending = new SvelteSet<string>();
+  let batching = $state(false);
+  const batchDisabled = $derived(batching || pending.size > 0 || !$eventStore?.length);
+
+  async function updateRow(fn: string, request: () => Promise<unknown>): Promise<void> {
+    if (batching || pending.has(fn)) return;
+    pending.add(fn);
+    try {
+      await request();
+    } finally {
+      pending.delete(fn);
+    }
+  }
 
   const scheduleId = $props.id();
   const eventNames = $derived($meta?.event_names ?? {});
@@ -60,15 +73,20 @@
     return Number.isFinite(n) ? Math.max(0, n) : 0;
   }
 
-  function closeEditor(fn: string): void {
-    if (expanded !== fn) return;
+  function focusToggle(fn: string): void {
     const editor = document.getElementById(scheduleId + '-editor-' + fn);
     if (editor?.contains(document.activeElement))
       document.getElementById(scheduleId + '-toggle-' + fn)?.focus();
+  }
+
+  function closeEditor(fn: string): void {
+    if (expanded !== fn) return;
+    focusToggle(fn);
     expanded = null;
   }
 
   async function saveDraft(fn: string, draft: EventDraft): Promise<void> {
+    focusToggle(fn);
     const r = await api.schedule.set(dir, fn, {
       daily_reset: draft.daily_reset.map((t) => [toInt(t[0]), toInt(t[1]), toInt(t[2])] as Hms),
       disabled_time_range: draft.disabled_time_range.map(
@@ -96,12 +114,15 @@
     if (!on && i >= 0) arr.splice(i, 1);
   }
 
-  function enableAll(enabled: boolean): void {
-    void api.schedule.enableAll(dir, enabled);
-  }
-
-  function refreshAll(): void {
-    void api.schedule.refreshAll(dir);
+  async function runBatch(action: 'enable' | 'disable' | 'refresh'): Promise<void> {
+    if (batchDisabled) return;
+    batching = true;
+    try {
+      if (action === 'refresh') await api.schedule.refreshAll(dir);
+      else await api.schedule.enableAll(dir, action === 'enable');
+    } finally {
+      batching = false;
+    }
   }
 
   function pad(n: number): string {
@@ -142,9 +163,15 @@
 {/snippet}
 
 <div class="toolbar">
-  <button class="btn" type="button" onclick={() => enableAll(true)}>{$t('全部启用')}</button>
-  <button class="btn" type="button" onclick={() => enableAll(false)}>{$t('全部禁用')}</button>
-  <button class="btn" type="button" onclick={refreshAll}>{$t('刷新执行时间')}</button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('enable')}>
+    {$t('全部启用')}
+  </button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('disable')}>
+    {$t('全部禁用')}
+  </button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('refresh')}>
+    {$t('刷新执行时间')}
+  </button>
   <span class="dim">
     {$t('共 {0} 个事件').replace('{0}', () => String($eventStore?.length ?? 0))}
   </span>
@@ -168,6 +195,7 @@
     <tbody>
       {#each $eventStore ?? [] as it (it.func_name)}
         {@const draft = drafts[it.func_name]}
+        {@const busy = batching || pending.has(it.func_name)}
         {@const isOpen = expanded === it.func_name}
         {@const toggleId = scheduleId + '-toggle-' + it.func_name}
         {@const editorId = scheduleId + '-editor-' + it.func_name}
@@ -175,12 +203,16 @@
         <tr>
           <td>
             <Switch
+              id={toggleId + '-enabled'}
               label={`${$t('启用')} · ${task}`}
               checked={it.enabled}
-              onchange={(v) => setEventEnabled(dir, it.func_name, v)}
+              disabled={busy}
+              onchange={(v) => updateRow(it.func_name, () => setEventEnabled(dir, it.func_name, v))}
             />
           </td>
-          <td class="task-name">{task}</td>
+          <td class="task-name">
+            <label class="switch-label" for={toggleId + '-enabled'}>{task}</label>
+          </td>
           {#if showFunction.current}
             <td class="function-name mono">{it.func_name}</td>
           {/if}
@@ -189,7 +221,8 @@
             <DateTimePicker
               label={`${$t('下次执行')} · ${task}`}
               value={toLocalInput(it.next_tick)}
-              oncommit={(value) => saveNextTick(it, value)}
+              disabled={busy}
+              oncommit={(value) => updateRow(it.func_name, () => saveNextTick(it, value))}
             />
           </td>
           <td class="numeric">
@@ -217,7 +250,7 @@
           <tr>
             <td colspan={columnCount} class="editor-cell">
               <div id={editorId} class="editor-motion" transition:collapse>
-                <div class="editor">
+                <div class="editor" inert={pending.has(it.func_name)}>
                   <div>
                     <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
                     {#each draft.daily_reset as tm, i (i)}
@@ -309,7 +342,8 @@
                     <button
                       class="btn primary"
                       type="button"
-                      onclick={() => saveDraft(it.func_name, draft)}
+                      disabled={busy}
+                      onclick={() => updateRow(it.func_name, () => saveDraft(it.func_name, draft))}
                     >
                       {$t('保存')}
                     </button>

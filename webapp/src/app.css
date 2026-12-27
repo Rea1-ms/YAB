@@ -122,6 +122,17 @@ select.input:disabled {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.popover-surface[role='tooltip'] {
+  inset: auto;
+  margin: 0;
+  position-area: none;
+  position-try-fallbacks: none;
+  max-inline-size: min(32rem, 100vw - 16px);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  padding: 6px 10px;
+}
 .popover-surface[role='menu'] {
   min-inline-size: 120px;
 }

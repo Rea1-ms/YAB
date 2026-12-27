@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fullText } from '../full-text';
   import { LOCALES, locale, t } from '../i18n';
   import { GLOBAL_PAGES, PAGES, type GlobalPageId, type PageId } from '../router';
   import { connected, meta } from '../stores';
@@ -71,7 +72,7 @@
         class:active={page === p.id && !globalPage}
         aria-current={page === p.id && !globalPage ? 'page' : undefined}
         aria-label={$t(p.label)}
-        title={$t(p.label)}
+        {@attach fullText($t(p.label))}
       >
         <Icon name={p.id} />
         <span>{$t(p.label)}</span>
@@ -87,7 +88,7 @@
           class:active={globalPage === g.id}
           aria-current={globalPage === g.id ? 'page' : undefined}
           aria-label={$t(g.label)}
-          title={$t(g.label)}
+          {@attach fullText($t(g.label))}
         >
           <Icon name={g.id} />
           <span>{$t(g.label)}</span>
@@ -190,7 +191,7 @@
     min-width: 0;
     padding-inline-end: 4px;
   }
-  .global-nav a span {
+  .nav a span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

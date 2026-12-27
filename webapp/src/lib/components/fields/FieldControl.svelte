@@ -74,7 +74,9 @@
     {id}
     {descriptionId}
     {value}
+    min={field.min}
     max={field.max}
+    integer={field.coerce === 'int'}
     onSave={(raw) => saveNumberValue(dir, field, raw, value)}
   />
 {:else if field.type === 'select'}

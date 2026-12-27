@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { t } from '../i18n';
   import { collapse, motionDuration } from '../motion';
+  import { visiblePageTop } from '../input-behavior';
   import Icon from './Icon.svelte';
 
   let {
@@ -54,13 +55,7 @@
     const viewport = page.getBoundingClientRect();
     if (bounds.bottom <= viewport.bottom) return;
 
-    const bar =
-      page.querySelector('.section-layout:not(.vertical) .section-navigation') ??
-      page.querySelector('.section-header');
-    const top =
-      bar && getComputedStyle(bar).position === 'sticky'
-        ? bar.getBoundingClientRect().bottom
-        : viewport.top;
+    const top = visiblePageTop(page, viewport);
     const distance = Math.min(bounds.bottom - viewport.bottom + 12, bounds.top - top);
     if (distance <= 0) return;
     returnTop = before;

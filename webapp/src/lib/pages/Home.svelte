@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { fullText } from '../full-text';
   import { navigate } from '../router';
   import {
     label,
@@ -32,6 +33,8 @@
   const assetsStorageKey = 'baas.assetsHidden';
   let assetsHidden = $state(readAssetsHidden());
   let taskInput = $state('');
+  let toggling = $state(false);
+  let submittingTask = $state(false);
   let queueExpanded = $state(false);
 
   const running = $derived($stateStore?.running ?? false);
@@ -111,26 +114,36 @@
     }
   }
 
-  function toggleRun(): void {
-    if (unavailable) return;
-    if (running) void api.tasks.stop(dir);
-    else void api.tasks.start(dir);
+  async function toggleRun(): Promise<void> {
+    if (unavailable || toggling) return;
+    toggling = true;
+    try {
+      if (running) await api.tasks.stop(dir);
+      else await api.tasks.start(dir);
+    } finally {
+      toggling = false;
+    }
   }
 
   async function runTask(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (unavailable) return;
+    if (unavailable || submittingTask) return;
     const task = taskInput.trim();
     if (!task) {
       toast('info', tNow()('请输入任务名'));
       return;
     }
-    if ((await api.tasks.run(dir, task)) !== undefined) {
-      const translate = tNow();
-      toast(
-        'success',
-        translate('已提交任务：{0}').replace('{0}', () => translate(task)),
-      );
+    submittingTask = true;
+    try {
+      if ((await api.tasks.run(dir, task)) !== undefined) {
+        const translate = tNow();
+        toast(
+          'success',
+          translate('已提交任务：{0}').replace('{0}', () => translate(task)),
+        );
+      }
+    } finally {
+      submittingTask = false;
     }
   }
 </script>
@@ -142,7 +155,8 @@
         <button
           class="mini queue-item"
           type="button"
-          title={$t(task) + ' · ' + $t('点击填入运行任务')}
+          aria-label={$t(task) + ' · ' + $t('点击填入运行任务')}
+          {@attach fullText($t(task) + ' · ' + $t('点击填入运行任务'))}
           onclick={() => (taskInput = task)}
         >
           {$t(task)}
@@ -181,7 +195,8 @@
           class:danger={running}
           type="button"
           onclick={toggleRun}
-          disabled={unavailable}
+          disabled={unavailable || toggling}
+          aria-busy={toggling}
         >
           <Icon name={running ? 'stop' : 'play'} />
           {buttonLabel}
@@ -209,7 +224,7 @@
         {#if preview.length}
           {@render queueItems(preview)}
         {:else}
-          <p class="queue-empty dim">{$t('空')}</p>
+          <p class="queue-empty dim">{$t('队列为空，可在下方输入任务名')}</p>
         {/if}
         <div id={queueId} inert={!queueExpanded}>
           {#if queueExpanded && remaining.length}
@@ -229,7 +244,12 @@
           placeholder={$t('输入任务名，单独运行一个任务')}
           bind:value={taskInput}
         />
-        <button class="btn" type="submit" disabled={unavailable}>
+        <button
+          class="btn"
+          type="submit"
+          disabled={unavailable || submittingTask}
+          aria-busy={submittingTask}
+        >
           {$t('运行任务')}
         </button>
       </form>
@@ -395,6 +415,7 @@
     }
   }
   .queue-item {
+    display: block;
     width: 100%;
     padding-block: 5px;
     color: var(--l1);
