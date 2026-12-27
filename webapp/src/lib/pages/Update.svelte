@@ -73,17 +73,16 @@
     {#if window.yabDesktop?.getUpdateState}
       <DesktopUpdate upstream={info?.upstream} />
     {:else}
+      <UpdateVersionBar upstream={info?.upstream}>
+        {#snippet current()}
+          {$t('当前版本：')}{info?.current_version ?? '…'}
+        {/snippet}
+      </UpdateVersionBar>
       <section class="card settings-card web-update">
-        <UpdateVersionBar upstream={info?.upstream}>
-          {#snippet current()}
-            {$t('当前版本：')}{info?.current_version ?? '…'}
-          {/snippet}
-          {#snippet actions()}
-            {#if info && !editable}
-              <span class="warn">{$t('开发环境，更新设置不可用')}</span>
-            {/if}
-          {/snippet}
-        </UpdateVersionBar>
+        <h2>{$t('版本与更新')}</h2>
+        {#if info && !editable}
+          <p class="hint">{$t('未找到 setup.toml，网页端无法配置更新仓库。')}</p>
+        {/if}
         {#if editable}
           <div class="form-field">
             <label class="form-field-label" for="upd-repo">{$t('Git 更新仓库')}</label>
@@ -166,10 +165,6 @@
   }
   .form-field {
     max-inline-size: 420px;
-  }
-  .warn {
-    color: var(--l2);
-    font-size: 12px;
   }
   .row {
     display: flex;

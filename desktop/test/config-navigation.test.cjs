@@ -235,6 +235,8 @@ async function checkNavigation() {
     await until('document.querySelector(".update-page .page-layout")?.getAnimations().some(animation => animation.animationName.endsWith("page-enter"))');
     await until('!!document.querySelector(".doc-frame") && !!document.querySelector(".version-bar .upstream a")');
     assert.equal(await run('document.querySelector(".update-page h1").textContent'), '更新与帮助');
+    assert.equal(await run('document.querySelector(".web-update .hint").textContent.includes("setup.toml")'), true);
+    assert.equal(await run('document.querySelector("#upd-repo")'), null);
     assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') >= advancedWidth);
     assert.equal(await run(`(() => {
       const first = document.querySelector('.help-files button');
@@ -801,7 +803,10 @@ async function checkNavigation() {
         const page = document.querySelector('.update-page');
         const titles = Array.from(document.querySelectorAll('.settings-card h2'));
         const fields = Array.from(document.querySelectorAll('.settings-card .form-field'));
-        return page.scrollWidth <= page.clientWidth && titles.length === 2 && fields.length === 2
+        const about = page.querySelector('.version-bar');
+        return about.getBoundingClientRect().bottom < page.querySelector('.web-update').getBoundingClientRect().top
+          && about.scrollWidth <= about.clientWidth && page.scrollWidth <= page.clientWidth
+          && titles.length === 2 && fields.length === 2
           && !document.querySelector('#upd-cdk')
           && !Array.from(document.querySelectorAll('#upd-sha option')).some(option => /mirror/i.test(option.value))
           && titles.every(title => getComputedStyle(title).color === getComputedStyle(title.closest('.settings-card')).color && getComputedStyle(title).fontSize === '15px')
