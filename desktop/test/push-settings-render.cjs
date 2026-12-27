@@ -334,6 +334,26 @@ async function main() {
   });
   await window.loadURL(url + '/#/account/settings');
   const shortcutReady = 'document.querySelector(".shortcut-settings input")?.matches(":enabled")';
+  await waitFor(shortcutReady);
+  const originalSize = window.getSize();
+  for (const width of [1200, 380]) {
+    window.setSize(width, 900);
+    await waitFor(width === 380 ? 'innerWidth < 500' : 'innerWidth > 900');
+    const layout = await run(`(() => {
+      const card = document.querySelector('.shortcut-settings');
+      const box = selector => card.querySelector(selector).getBoundingClientRect();
+      const input = box('input');
+      const actions = box('.actions');
+      return {
+        hintAbove: box('.tip').bottom < input.top,
+        statusBelow: box('[role=status]').top > Math.max(input.bottom, actions.bottom),
+        wrapped: actions.top >= input.bottom,
+        fits: card.scrollWidth <= card.clientWidth,
+      };
+    })()`);
+    assert.deepEqual(layout, { hintAbove: true, statusBelow: true, wrapped: width === 380, fits: true });
+  }
+  window.setSize(...originalSize);
   const bind = async key => {
     await waitFor(shortcutReady);
     await input('.shortcut-settings input', key);
@@ -359,7 +379,7 @@ async function main() {
   await bind('Alt+F6');
   await bind('Alt+F9');
   assert.deepEqual([...keys.keys()], ['Ctrl+F7', 'Alt+F9']);
-  await run('document.querySelector(".shortcut-settings button:not(.primary)").click()');
+  await run('document.querySelector(".shortcut-settings .body button:not(.primary)").click()');
   await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
   assert.deepEqual([...keys.keys()], ['Ctrl+F7']);
   const trace = async () => (await fetch(url + '/fixture-trace')).json();

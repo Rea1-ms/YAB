@@ -32,48 +32,56 @@
 </script>
 
 {#if shortcut}
-  <AccordionCard title="全局启停快捷键" className="shortcut-settings" collapsible={false}>
-    <p class="dim">
-      {$t('仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。')}
-    </p>
-    <div class="keys">
-      <input
-        type="text"
-        aria-label={$t('全局启停快捷键')}
-        placeholder="Ctrl+Alt+F8"
-        maxlength="48"
-        bind:value={draft}
-        disabled={!id || busy}
-      />
-      <button
-        class="btn primary"
-        disabled={!id || busy || !draft.trim()}
-        onclick={() => sync(draft)}
-      >
-        {$t('保存')}
-      </button>
-      <button class="btn" disabled={!id || busy || !saved} onclick={() => sync('')}>
-        {$t('解除绑定')}
-      </button>
-      <button class="btn" disabled={busy} onclick={() => sync()}>{$t('刷新')}</button>
+  <AccordionCard
+    title="全局启停快捷键"
+    tip="仅控制此配置的调度。用 Ctrl 或 Alt 搭配字母、数字或 F1 至 F12，可加 Shift。"
+    className="shortcut-settings"
+    defaultOpen
+  >
+    <div class="form-field">
+      <div class="keys">
+        <input
+          class="input"
+          type="text"
+          aria-label={$t('全局启停快捷键')}
+          placeholder="Ctrl+Alt+F8"
+          maxlength="48"
+          bind:value={draft}
+          disabled={!id || busy}
+        />
+        <div class="actions">
+          <button
+            class="btn primary"
+            disabled={!id || busy || !draft.trim()}
+            onclick={() => sync(draft)}
+          >
+            {$t('保存')}
+          </button>
+          <button class="btn" disabled={!id || busy || !saved} onclick={() => sync('')}>
+            {$t('解除绑定')}
+          </button>
+          <button class="btn" disabled={busy} onclick={() => sync()}>{$t('刷新')}</button>
+        </div>
+      </div>
+      <p class:hint={!error} role="status">
+        {#if error === 'conflict'}
+          {$t('快捷键已被占用，请换一个组合。')}
+        {:else if error === 'invalid'}
+          {$t('快捷键格式不正确')}
+        {:else if error}
+          {$t('无法确认快捷键状态，请刷新。')}
+        {/if}
+        {#if id}
+          {$t('已保存的快捷键')} · {saved || $t('未启用')}
+        {/if}
+      </p>
     </div>
-    <p role="status">
-      {#if error === 'conflict'}
-        {$t('快捷键已被占用，请换一个组合。')}
-      {:else if error === 'invalid'}
-        {$t('快捷键格式不正确')}
-      {:else if error}
-        {$t('无法确认快捷键状态，请刷新。')}
-      {/if}
-      {#if id}
-        {$t('已保存的快捷键')} · {saved || $t('未启用')}
-      {/if}
-    </p>
   </AccordionCard>
 {/if}
 
 <style>
-  .keys {
+  .keys,
+  .actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -81,16 +89,11 @@
   }
   input {
     min-width: 0;
-    flex: 1 1 140px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    color: var(--text);
-    background: var(--panel2);
-    padding: 7px;
+    flex: 1 1 180px;
+    min-height: 34px;
   }
   p {
     margin: 0;
     overflow-wrap: anywhere;
-    font-size: 13px;
   }
 </style>
