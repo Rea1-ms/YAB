@@ -9,7 +9,6 @@
     tip,
     className = '',
     collapsible = true,
-    revealOnOpen = false,
     defaultOpen = false,
     open = $bindable(defaultOpen),
     anchorId,
@@ -19,7 +18,6 @@
     tip?: string;
     className?: string;
     collapsible?: boolean;
-    revealOnOpen?: boolean;
     defaultOpen?: boolean;
     open?: boolean;
     anchorId?: string;
@@ -35,7 +33,7 @@
   }
 
   function toggle(button: HTMLButtonElement): void {
-    const page = revealOnOpen && button.closest('.page-viewport');
+    const page = button.closest('.page-viewport');
     if (page) {
       openingTop = open ? undefined : page.scrollTop;
       if (open && returnTop !== undefined) scrollPage(page, returnTop);

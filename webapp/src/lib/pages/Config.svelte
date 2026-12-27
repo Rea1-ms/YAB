@@ -50,13 +50,6 @@
     <p class="dim">{$t($panels ? '暂无配置面板' : '面板加载中…')}</p>
   {/snippet}
   {#snippet children(section, expanded)}
-    <PanelList
-      {dir}
-      panels={section.panels}
-      args={$args ?? {}}
-      {expanded}
-      {anchorPrefix}
-      revealOnOpen
-    />
+    <PanelList {dir} panels={section.panels} args={$args ?? {}} {expanded} {anchorPrefix} />
   {/snippet}
 </SectionPage>

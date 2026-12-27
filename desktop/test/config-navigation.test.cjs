@@ -66,6 +66,33 @@ async function checkNavigation() {
         { width, height, deviceScaleFactor: 1, mobile: false });
       await until(`innerWidth === ${width} && innerHeight === ${height}`);
     }
+    async function checkCardScroll(selector, width, height, preference = 'no-preference') {
+      const button = selector + ' > .head';
+      const pageRef = `document.querySelector('${selector}').closest('.page-viewport')`;
+      await motion(preference);
+      await setViewport(width, height);
+      await until(`${pageRef}.querySelector('[role=tablist]').getAttribute('aria-orientation') === 'horizontal'`);
+      const before = await run(`(() => {
+        const page = ${pageRef};
+        page.scrollTop = page.scrollHeight - page.clientHeight - 24;
+        return page.scrollTop;
+      })()`);
+      await run(`document.querySelector('${button}').focus({preventScroll: true})`);
+      if (preference === 'reduce') await key('Enter', 13);
+      else await click(button);
+      await until(`(() => {
+        const page = ${pageRef};
+        const card = document.querySelector('${selector}');
+        const body = card.querySelector('.body');
+        if (!body || body.getAnimations().length || page.scrollTop <= ${before}) return false;
+        const bounds = card.getBoundingClientRect();
+        const top = page.querySelector('.section-navigation').getBoundingClientRect().bottom;
+        return bounds.top >= top - 1 && (bounds.top <= top + 1 || bounds.bottom <= page.getBoundingClientRect().bottom + 1);
+      })()`);
+      assert.equal(await run(`document.activeElement === document.querySelector('${button}')`), true);
+      await click(button);
+      await until(`!document.querySelector('${selector} .body') && Math.abs(${pageRef}.scrollTop - ${before}) <= 1`);
+    }
     async function checkFormLayout(width, hasAuxiliary) {
       await setViewport(width);
       const orientation = width >= 1280 ? 'vertical' : 'horizontal';
@@ -364,6 +391,7 @@ async function checkNavigation() {
       return first.left === second.left && first.width === second.width && first.bottom < second.top;
     })()`;
     assert.equal(await run(storyCardsStack), true);
+    await checkCardScroll(storyCard, 390, 480);
     await checkFormLayout(1440, true);
     assert.equal(await run(storyCardsStack), true);
     assert.deepEqual(await run(storyHeads), defaultStoryHeads);
@@ -388,6 +416,8 @@ async function checkNavigation() {
     assert.equal(await run('document.querySelector("#task-settings").offsetWidth'), 0);
     assert.deepEqual(await run('Array.from(document.querySelectorAll("#profile-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
       ['true', 'false', 'false']);
+    await checkCardScroll('#profile-settings .acc:last-child', 390, 480);
+    await checkFormLayout(1280, true);
     await run('document.querySelector("#profile-settings-tab").focus()');
     await key('ArrowDown', 40);
     await checkActiveTab('push-settings');
@@ -453,34 +483,8 @@ async function checkNavigation() {
     await run('document.querySelector("#config-daily-tab").focus()');
     await key('ArrowDown', 40);
     await until('document.activeElement?.id === "config-shops-tab" && document.querySelector(".section-directory button").textContent.trim() === "商店购买"');
-    const arenaCard = '#config-panel-arenaShopPriority';
-    const arenaButton = arenaCard + ' > .head';
-    const shopPage = 'document.querySelector(".config-page")';
-    for (const [width, height, preference] of [[709, 920, 'no-preference'], [390, 620, 'reduce']]) {
-      await motion(preference);
-      await setViewport(width, height);
-      await until(`document.querySelector('#config-shops-tab').parentElement.getAttribute('aria-orientation') === 'horizontal'`);
-      const before = await run(`(() => {
-        const page = ${shopPage};
-        page.scrollTop = page.scrollHeight - page.clientHeight - 24;
-        return page.scrollTop;
-      })()`);
-      await run(`document.querySelector('${arenaButton}').focus({preventScroll: true})`);
-      if (preference === 'reduce') await key('Enter', 13);
-      else await click(arenaButton);
-      await until(`(() => {
-        const page = ${shopPage};
-        const card = document.querySelector('${arenaCard}');
-        const body = card.querySelector('.body');
-        if (!body || body.getAnimations().length || page.scrollTop <= ${before}) return false;
-        const bounds = card.getBoundingClientRect();
-        const top = page.querySelector('.section-navigation').getBoundingClientRect().bottom;
-        return bounds.top >= top - 1 && (bounds.top <= top + 1 || bounds.bottom <= page.getBoundingClientRect().bottom + 1);
-      })()`);
-      assert.equal(await run(`document.activeElement === document.querySelector('${arenaButton}')`), true);
-      await click(arenaButton);
-      await until(`!document.querySelector('${arenaCard} .body') && Math.abs(${shopPage}.scrollTop - ${before}) <= 1`);
-    }
+    await checkCardScroll('#config-panel-arenaShopPriority', 709, 920);
+    await checkCardScroll('#config-panel-arenaShopPriority', 390, 620, 'reduce');
     await motion('no-preference');
     await run('document.querySelector("#config-shops-tab").focus()');
     await checkFormLayout(1180, true);
