@@ -53,6 +53,7 @@
 
 <style>
   .page-viewport {
+    position: relative;
     flex: 1;
     min-width: 0;
     overflow: auto;

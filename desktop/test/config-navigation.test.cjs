@@ -72,6 +72,8 @@ async function checkNavigation() {
       await motion(preference);
       await setViewport(width, height);
       await until(`${pageRef}.querySelector('[role=tablist]').getAttribute('aria-orientation') === 'horizontal'`);
+      const onlyPageScrolls = `document.scrollingElement.scrollHeight === document.scrollingElement.clientHeight
+        && document.querySelector('.sidebar').getBoundingClientRect().top === 0`;
       const before = await run(`(() => {
         const page = ${pageRef};
         page.scrollTop = page.scrollHeight - page.clientHeight - 24;
@@ -90,8 +92,10 @@ async function checkNavigation() {
         return bounds.top >= top - 1 && (bounds.top <= top + 1 || bounds.bottom <= page.getBoundingClientRect().bottom + 1);
       })()`);
       assert.equal(await run(`document.activeElement === document.querySelector('${button}')`), true);
+      assert.equal(await run(onlyPageScrolls), true, `no outer scroll with ${selector} open at ${width}px`);
       await click(button);
       await until(`!document.querySelector('${selector} .body') && Math.abs(${pageRef}.scrollTop - ${before}) <= 1`);
+      assert.equal(await run(onlyPageScrolls), true, `no outer scroll after closing ${selector} at ${width}px`);
     }
     async function checkFormLayout(width, hasAuxiliary) {
       await setViewport(width);
@@ -502,6 +506,7 @@ async function checkNavigation() {
     await run('document.querySelector("#config-daily-tab").focus()');
     await key('ArrowDown', 40);
     await until('document.activeElement?.id === "config-shops-tab" && document.querySelector(".section-directory button").textContent.trim() === "商店购买"');
+    await checkCardScroll('#config-panel-arenaShopPriority', 1166, 723);
     await checkCardScroll('#config-panel-arenaShopPriority', 709, 920);
     await checkCardScroll('#config-panel-arenaShopPriority', 390, 620, 'reduce');
     await motion('no-preference');
@@ -1148,10 +1153,13 @@ async function checkNavigation() {
         top: input.closest('.page-viewport').scrollTop, selection: getSelection().toString() };
     })()`);
     assert.ok(number.value && number.selection === number.value, 'focus selects the current number');
+    await hover(number.x, number.y);
+    await until(`document.activeElement.matches('${shopNumber}:hover')`);
     await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
       type: 'mouseWheel', x: number.x, y: number.y, deltaX: 0, deltaY: 60,
     });
     await until(`document.querySelector('.config-page').scrollTop > ${number.top}`);
+    assert.equal(await run('window.scrollY'), 0);
     assert.equal(await run('document.activeElement.value'), number.value);
     const shopOffset = await run('document.querySelector(".config-page").scrollTop');
     await click('#config-battle-tab');
