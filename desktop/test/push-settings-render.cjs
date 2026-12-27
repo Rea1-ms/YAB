@@ -172,16 +172,19 @@ async function main() {
 
   await section('push-settings');
   const measurements = [];
-  for (const width of [1440, 900, 520, 360]) {
+  for (const width of [1800, 1440, 900, 520, 360]) {
     window.setSize(width, 1000);
     await sleep(100);
     const measured = await run(`(() => {
       const card = document.querySelector('.push-settings');
       const rect = card.getBoundingClientRect();
       const controls = [...card.querySelectorAll('input, select, textarea')].filter(item => item.getBoundingClientRect().width);
+      const edge = card.querySelector('#push-provider-2').getBoundingClientRect().right;
+      const switchOffsets = [...card.querySelectorAll('.switch-field [role=switch]')]
+        .map(toggle => Math.abs(toggle.getBoundingClientRect().right - edge));
       const page = document.querySelector('.settings-page');
       const nav = document.querySelector('.settings-page [role=tablist]');
-      return { width: innerWidth, cardWidth: rect.width, overflow: card.scrollWidth - card.clientWidth,
+      return { width: innerWidth, cardWidth: rect.width, switchOffsets, overflow: card.scrollWidth - card.clientWidth,
         pageOverflow: page.scrollWidth - page.clientWidth,
         sectionVisible: rect.width > 0 && nav.scrollWidth <= nav.clientWidth,
         controlsContained: controls.every(item => { const bounds = item.getBoundingClientRect(); return bounds.left >= rect.left && bounds.right <= rect.right + 1; }) };
@@ -194,8 +197,10 @@ async function main() {
     })()`), true);
     assert.ok(measured.sectionVisible && measured.cardWidth <= 920, JSON.stringify(measured));
     assert.ok(measured.controlsContained, JSON.stringify(measured));
+    assert.ok(measured.switchOffsets.length >= 2 && measured.switchOffsets.every(offset => offset <= 1), JSON.stringify(measured));
     measurements.push(measured);
   }
+  assert.ok(measurements.some(item => item.cardWidth > 700), 'exercise a wide notification card');
 
   await click('移除渠道');
   await click('移除渠道');

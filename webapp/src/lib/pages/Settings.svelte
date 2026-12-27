@@ -443,9 +443,6 @@
     flex-wrap: wrap;
     margin-top: 8px;
   }
-  .section-cards :global(.form-field:is(.switch-field, .short-number-field)) {
-    max-inline-size: 620px;
-  }
   .device-results {
     min-width: 0;
   }
