@@ -149,6 +149,8 @@
   />
 {:else if field.type === 'sweep_editor'}
   <SweepEditor
+    {dir}
+    configKey={field.sweep_key ?? field.key ?? ''}
     {value}
     normal={field.normal !== false}
     studentStages={field.student_stages ?? []}

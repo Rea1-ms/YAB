@@ -12,7 +12,7 @@ async function watchConfigWrites(devtools) {
     const frame = JSON.parse(response.payloadData);
     const key = `${requestId}:${frame.i}`;
     if (method === 'Network.webSocketFrameSent') {
-      if (frame.f === 'set' || frame.f === 'webui_save') pending.set(key, frame);
+      if (['set', 'set_sweep', 'webui_save'].includes(frame.f)) pending.set(key, frame);
     } else if (pending.has(key)) {
       completed.push({ request: pending.get(key), error: frame.e, result: frame.r });
       pending.delete(key);

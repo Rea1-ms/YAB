@@ -937,6 +937,40 @@ async function checkNavigation() {
       console.log('RENAME_SOURCES_OK');
       const { checkRenameReplies } = require('./rename-replies.cjs');
       await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite });
+
+      await run("location.hash = '#/account/config'");
+      await until('!!document.querySelector("[aria-controls=config-sweep]")');
+      await click('[aria-controls=config-sweep]');
+      const hard = '#config-sweep input[data-config-key=hardPriority]';
+      await until(`!!document.querySelector('${hard}')?.value`);
+      async function sweep(value) {
+        await run(`(() => {
+          const el = document.querySelector('${hard}');
+          el.focus();
+          el.value = '${value}';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.blur();
+        })()`);
+        return localWrite('set_sweep', p => p.key === 'hardPriority' && p.value === value);
+      }
+      // A refresh has already saved this list and completed two stages. Do not refill them.
+      const priority = '29-3-3,29-2-3,29-1-3';
+      const refreshed = { ...await read('account'), hardPriority: priority, unfinished_hard_tasks: [[29, 1, 3]] };
+      await fs.writeFile(file, JSON.stringify(refreshed));
+      const matched = await sweep(priority);
+      assert.equal(matched.result.type, 'conflict');
+      await until(`document.querySelector('${hard}').value === '${priority}' && !document.querySelector('aside[role=alert]')`);
+      assert.deepEqual(await read('account'), refreshed);
+      const next = await sweep('29-1-3');
+      assert.equal(next.params.revision, matched.result.snapshot._revision);
+      assert.equal(next.result.type, 'ack');
+      assert.equal((await read('account')).hardPriority, '29-1-3');
+      await fs.writeFile(file, JSON.stringify(refreshed));
+      await sweep('29-2-3');
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      assert.deepEqual(await read('account'), refreshed);
+      await click('aside[role=alert] button:not(.primary)');
+      await until(`document.querySelector('${hard}').value === '${priority}'`);
     } finally {
       peer.destroy();
     }

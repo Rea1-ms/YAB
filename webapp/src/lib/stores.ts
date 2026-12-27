@@ -165,7 +165,7 @@ type RenameSession = { revision: unknown; prior?: Change };
 type Conflict = { latest: ConfigArgs; mine: ConfigArgs; changed: ConfigArgs };
 const editors = new Map<string, ProfileEditor>();
 
-// Each profile has a serialized queue. Only a successful reply advances a dirty base.
+// Each profile has a serialized queue. Never replay edits over an unseen revision.
 class ProfileEditor {
   readonly conflict = writable<Conflict | null>(null);
   readonly generation = writable(0);
@@ -226,6 +226,28 @@ class ProfileEditor {
 
   private publish() {
     if (!this.base) return;
+    const latest = this.latest;
+    // A task can update the profile while the same edits are already on disk.
+    // Accept that snapshot without replaying writes (especially completed sweeps).
+    if (
+      latest &&
+      !this.writing &&
+      this.changes.length &&
+      this.changes.every((change) =>
+        Object.entries(change.values).every(
+          ([key, value]) => JSON.stringify(latest[key]) === JSON.stringify(value),
+        ),
+      ) &&
+      [...this.drafts].every(([key, version]) =>
+        this.changes.some((c) => c.inputs.some(([k, v]) => k === key && v === version)),
+      )
+    ) {
+      for (const change of this.changes) change.written = latest;
+      this.changes = [];
+      this.drafts.clear();
+      this.base = latest;
+      this.latest = undefined;
+    }
     const mine: ConfigArgs = Object.assign({}, ...this.changes.map((c) => c.values));
     const data = { ...this.base };
     delete data._revision;
@@ -278,6 +300,7 @@ class ProfileEditor {
       rename.prior = undefined;
     }
     const revision = rename ? rename.revision : this.base?._revision;
+    if (change.written) return true;
     if (!this.changes.includes(change) || this.latest || typeof revision !== 'string') return false;
     const { method, values } = change;
     const key = Object.keys(values)[0];
@@ -311,7 +334,7 @@ class ProfileEditor {
       this.changes = this.changes.filter((c) => c !== change);
     }
     this.publish();
-    return result?.type === 'ack';
+    return !!change.written;
   }
 
   resolve(keep: boolean) {

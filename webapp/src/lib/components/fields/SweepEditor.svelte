@@ -1,15 +1,20 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { useAutoSave } from '../../auto-save';
+  import { editor } from '../../stores';
   import { t } from '../../i18n';
   import type { StudentStages } from '../../types';
 
   let {
+    dir,
+    configKey,
     value,
     normal = true,
     studentStages = [],
     onSave,
   }: {
+    dir: string;
+    configKey: string;
     value: unknown; // 逗号分隔字符串 "1-1-1,1-2-3"
     normal: boolean; // 普通关（关卡 1..5、次数 1..3）或困难关（关卡 1..3、次数 1..3/max）
     studentStages: StudentStages[];
@@ -57,29 +62,24 @@
   async function addEntry(): Promise<void> {
     const token = `${addRegion}-${addStage}-${addTimes}`;
     if (tokens.includes(token)) return;
-    if (await saveTokens([...tokens, token])) draft = [...tokens, token].join(',');
+    await saveTokens([...tokens, token]);
   }
 
   async function removeToken(i: number): Promise<void> {
     const next = tokens.filter((_, idx) => idx !== i);
-    if (await saveTokens(next)) draft = next.join(',');
+    await saveTokens(next);
   }
 
   function editText(raw: string): void {
     draft = raw;
-    autoSave.schedule(() => commitText(raw));
-  }
-
-  async function commitText(raw: string): Promise<boolean> {
-    if (raw === remote) return true;
     const cleaned = raw
       .replace(/，/g, ',')
       .split(',')
       .map((x) => x.replace(/\s+/g, ''))
       .filter((x) => x !== '')
       .join(',');
-    const ok = await onSave(cleaned);
-    return ok;
+    const unchanged = editor(dir).trackText(configKey, cleaned);
+    autoSave.schedule(() => (cleaned === remote ? unchanged() : onSave(cleaned)));
   }
 
   async function addStudentStages(): Promise<void> {
@@ -90,7 +90,7 @@
     for (const stage of entry.stages) {
       if (!next.includes(stage)) next.push(stage);
     }
-    if (await saveTokens(next)) draft = next.join(',');
+    await saveTokens(next);
   }
 
   function onBlurText(): void {
@@ -144,6 +144,7 @@
 
   <input
     class="input text"
+    data-config-key={configKey}
     placeholder={$t('自由编辑，格式 关卡-次数，如 1-1-1,1-2-3')}
     value={draft}
     oninput={(event) => editText(event.currentTarget.value)}
