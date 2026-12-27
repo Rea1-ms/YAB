@@ -185,9 +185,23 @@ async function checkNavigation() {
     await key('Escape', 27);
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
-    const homeLink = await run('document.querySelector(".nav a").getBoundingClientRect().toJSON()');
-    await hover(homeLink.x + homeLink.width / 2, homeLink.y + homeLink.height / 2);
     const navTip = `document.querySelector('.popover-surface[role=tooltip]:popover-open')`;
+    const originalWidth = await run('innerWidth');
+    const originalHeight = await run('innerHeight');
+    async function hoverLink(selector) {
+      const link = await run(`document.querySelector('${selector}').getBoundingClientRect().toJSON()`);
+      await hover(link.x + link.width / 2, link.y + link.height / 2);
+      await until(`document.querySelector('${selector}').matches(':hover')`);
+    }
+    for (const selector of ['.nav a[href$="/advanced"]', '.global-nav a']) {
+      await hoverLink(selector);
+      await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+      assert.equal(await run('!' + navTip), true, 'visible menu labels need no duplicate tip');
+    }
+    await setViewport(620);
+    await until('!document.querySelector(".nav a span").offsetWidth');
+    await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    await hoverLink('.nav a');
     await until(`${navTip}?.textContent === '主页'`);
     await hover(0, 0);
     await until('!' + navTip);
@@ -196,6 +210,11 @@ async function checkNavigation() {
     await until(`${navTip}?.textContent === '调度'`);
     await key('Escape', 27);
     await until('!' + navTip);
+    await hoverLink('.global-nav a');
+    await until(`${navTip}?.textContent === '更新与帮助'`);
+    await setViewport(originalWidth, originalHeight);
+    await until(`document.querySelector('.nav a span').offsetWidth && !${navTip}`);
+    await hover(0, 0);
     const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
     const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
     const logBottom = 'document.querySelector(".log-card").getBoundingClientRect().bottom';
