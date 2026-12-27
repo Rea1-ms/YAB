@@ -40,4 +40,4 @@ legacy-build = ["pyinstaller"]
 [tool.yab.upstream]
 repository = "https://github.com/pur1fying/blue_archive_auto_script"
 version = "1.4.3"
-commit = "0c8d5ad2006e20c82d8a0a9644e549d1c2569fa8"
+commit = "929e24041fb4610cc522eceb95b15f1d08dea55c"

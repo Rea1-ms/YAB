@@ -36,7 +36,7 @@ class MainPagePopupTests(unittest.TestCase):
         self.addCleanup(clock_patch.stop)
         self.templates = {}
         self.ranges = {}
-        for identifier in IDENTIFIERS:
+        for identifier in (*IDENTIFIERS, 'CN'):
             folder = ROOT / 'src/images' / identifier
             ranges = runpy.run_path(str(folder / 'x_y_range/main_page.py'))['x_y_range']
             self.ranges[identifier] = {'main_page': ranges}
@@ -291,6 +291,29 @@ class MainPagePopupTests(unittest.TestCase):
             worker.connection.close_current_app.assert_called_once_with(worker.package_name)
             self.assertEqual(worker.u2.app_start.call_count, 2)
             worker.push_and_log_error_msg.assert_not_called()
+
+    def cn_notice(self, name):
+        frame = self.frame('empty')
+        x1, y1, x2, y2 = self.ranges['CN']['main_page'][name]
+        frame[y1:y2, x1:x2] = self.templates['CN']['main_page_' + name]
+        return frame
+
+    def test_cn_lobby_dismisses_expiry_and_event_notice_without_restart(self):
+        worker = self.worker([self.cn_notice('auth-timeout-notice'),
+                              self.cn_notice('event-ending-notice'), self.frame('home')], 'CN')
+        worker.server = 'CN'
+        worker.to_main_page()
+        self.assertEqual(worker.click.call_args_list, [call(640, 504), call(925, 119)])
+        self.assertEqual(worker.replay.index, 2)
+
+    def test_cn_expiry_interrupts_task_even_when_end_marker_visible(self):
+        frame = self.cn_notice('auth-timeout-notice')
+        frame[:6, :6] = (3, 2, 1)
+        worker = self.worker([frame], 'CN')
+        worker.server = 'CN'
+        with self.assertRaisesRegex(FunctionCallTimeout, '登录已超时'):
+            picture.co_detect(worker, 'main_page')
+        worker.click.assert_called_once_with(640, 504)
 
     def test_persistent_black_screen_times_out_without_a_single_probe(self):
         worker = self.worker([self.frame('empty')] * 13)

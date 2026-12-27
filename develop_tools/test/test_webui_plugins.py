@@ -20,6 +20,33 @@ from server.service import BaasService
 from develop_tools.test import test_webui_access as access
 
 
+class ActivityTakeoverTests(unittest.TestCase):
+    def test_takeover_requires_quest_tab_and_supported_stage_data(self):
+        from core import picture
+        from module.activities import activity_utils
+        from server.plugins.automation_current import push_current_stage
+
+        worker = Mock(current_game_activity='ThePromiseOfTheSummerSky')
+        with patch.object(picture, 'co_detect', return_value='activity_menu'), \
+                patch.object(picture, 'match_any_img_feature', return_value=False) as quest, \
+                patch.object(activity_utils, 'explore_missions_from_list') as explore:
+            with self.assertRaises(PluginError) as rejected:
+                push_current_stage(worker)
+            self.assertEqual(rejected.exception.code, 'UNSUPPORTED_PAGE')
+            quest.return_value = True
+            for missions in ([], ['unknown'], ['burst'] * 101):
+                with patch.object(activity_utils, 'get_stage_data', return_value={'mission': missions, 'total_story': 0}), \
+                        self.assertRaises(PluginError) as rejected:
+                    push_current_stage(worker)
+                self.assertEqual(rejected.exception.code, 'UNSUPPORTED_ACTIVITY')
+            explore.assert_not_called()
+            worker.click.assert_not_called()
+            explore.return_value = False
+            self.assertFalse(push_current_stage(worker))
+            self.assertEqual(explore.call_args.args[1]['mission'], ['shock'] * 12)
+            worker.to_main_page.assert_not_called()
+
+
 class WebPluginTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()

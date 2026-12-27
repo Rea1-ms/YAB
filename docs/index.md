@@ -48,7 +48,7 @@ features:
   - title: "Momo Talk"
     details: "自动完成所有未结束对话 完成剧情 领取青辉石"
   - title: "总力战"
-    details: "清空总力战挑战券并领取奖励(auto)"
+    details: "默认只领奖，可开启自动挑战和扫荡，也可以为手动挑战预留挑战券"
   - title: "活动"
     details: "一键活动推剧情，任务，挑战，走格子"
     link: /usage_doc/activity

@@ -27,13 +27,14 @@ from develop_tools.test_output import RESULTS, local_directory, main as archive_
 
 SUITES = {
     'popups': ('develop_tools.test.test_main_page_popups',),
-    'recognition': ('develop_tools.test.test_submission', 'develop_tools.test.test_create_recovery', 'develop_tools.test.test_game_templates', 'develop_tools.test.test_region_and_recovery', 'develop_tools.test.test_task_recognition', 'develop_tools.test.test_lobby_and_bus_coords'),
+    'recognition': ('develop_tools.test.test_submission', 'develop_tools.test.test_create_recovery', 'develop_tools.test.test_game_templates', 'develop_tools.test.test_region_and_recovery', 'develop_tools.test.test_task_recognition', 'develop_tools.test.test_lobby_and_bus_coords', 'develop_tools.test.test_lesson_config'),
     'activity': ('develop_tools.test.test_event_recap_story', 'develop_tools.test.test_current_activity', 'develop_tools.test.test_activity_mission_challenge'),
-    'restriction': ('develop_tools.test.test_final_restriction_rls',),
+    'restriction': ('develop_tools.test.test_final_restriction_rls', 'develop_tools.test.test_season_schedule'),
     'shop': ('develop_tools.test.test_shop_selection',),
     'drill': ('develop_tools.test.test_joint_firing_drill',),
     'version': ('develop_tools.test.test_launcher_save', 'develop_tools.test.test_version_info',),
-    'screenshot': ('develop_tools.test.test_nemu_timing', 'develop_tools.test.test_screenshot_failures',),
+    'screenshot': ('develop_tools.test.test_nemu_timing', 'develop_tools.test.test_screenshot_failures',
+                   'develop_tools.test.test_device_platform'),
     'infrastructure': ('develop_tools.test.test_offline_runner', 'develop_tools.test.test_task_errors'),
 }
 

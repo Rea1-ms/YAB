@@ -27,6 +27,7 @@ from core.device.uiautomator2_client import BAAS_U2_Initer, __atx_agent_version_
 from core.device.uiautomator2_client import U2Client
 from core.exception import GameUnderMaintenance, RequestHumanTakeOver, FunctionCallTimeout, PackageIncorrect, LogTraceback
 from core.notification import toast
+from core.ocr.language import android_global_language, read_device_option_language
 from core.pushkit import push
 from core.redact import redact
 from core.scheduler import Scheduler
@@ -119,7 +120,6 @@ class Baas_thread:
         self.logger = utils.Logger(logger_signal)
         self.last_refresh_u2_time = 0
         self.latest_img_array = None
-        self.total_assault_difficulty_names = ["NORMAL", "HARD", "VERYHARD", "HARDCORE", "EXTREME", "INSANE", "TORMENT"]
         self.button_signal = button_signal
         self.update_signal = update_signal
         self.exit_signal = exit_signal
@@ -135,8 +135,10 @@ class Baas_thread:
         if self.ocr.client.config.server_is_remote:
             self.ocr_img_pass_method = 1
         else:
+            from core.ocr.baas_ocr_client.Client import normalize_shared_memory_name
             self.ocr_img_pass_method = 0
-            self.shared_memory_name = os.path.basename(self.config_set.config_dir)
+            name = os.path.basename(os.path.normpath(self.config_set.config_dir))
+            self.shared_memory_name = normalize_shared_memory_name(name)
 
     def get_logger(self):
         return self.logger
@@ -382,50 +384,15 @@ class Baas_thread:
         path = os.path.join(os.getenv('LOCALAPPDATA'), '..', 'LocalLow', 'Nexon Games', 'Blue Archive', 'DeviceOption')
         if not os.path.exists(path):
             raise Exception("Local DeviceOption not found : " + path)
-        self._read_DeviceOption_ocr_language(path)
+        self.ocr_language = read_device_option_language(path)
 
     def _get_android_device_ocr_language(self):
         if self.server == "CN":
             self.ocr_language = "zh-cn"
         elif self.server == "Global":
-            basic_path = self.u2._adb_device.shell(f"echo $EXTERNAL_STORAGE").strip()
-            src = "/".join([
-                basic_path,
-                "Android",
-                "data",
-                self.package_name,
-                "files",
-                "DeviceOption"
-            ])
-            dst = os.path.basename(self.config_set.config_dir) + "_DeviceOption.json"
-            # remove dst existing file
-            if os.path.exists(dst):
-                os.remove(dst)
-            sync = self.u2._adb_device.sync
-            src_file_info = sync.stat(src)
-            is_src_file = src_file_info.mode & 32768 != 0
-
-            if is_src_file:
-                sync.pull_file(src, dst)
-            else:
-                raise Exception("Global Server DeviceOption File not exist.")
-            self._read_DeviceOption_ocr_language(dst)
+            self.ocr_language = android_global_language(self)
         elif self.server == "JP":
             self.ocr_language = "ja-jp"
-
-    def _read_DeviceOption_ocr_language(self, _p):
-        supported_language_convert_dict = {
-            "Kr": "ko-kr",
-            "En": "en-us",
-            "Tw": "zh-tw",
-        }
-        with open(_p, "r") as f:
-            data = json.load(f)
-            game_lan = data["Language"]
-            if game_lan in supported_language_convert_dict:
-                self.ocr_language = supported_language_convert_dict[game_lan]
-            else:
-                raise Exception("Global Server Invalid Language : " + game_lan + ".")
 
     def check_atx(self):
         self.logger.info("--------------Check ATX install ----------------")
@@ -652,7 +619,11 @@ class Baas_thread:
         if not self.flag_run:
             return False
         self.logger.info("Handle function call timeout")
-        package = self.connection.get_current_package()
+        try:
+            package = self.connection.get_current_package()
+        except (AdbError, OSError, RuntimeError, FunctionCallTimeout, RequestHumanTakeOver) as exc:
+            self.logger.warning(f"无法确认前台应用，停止恢复：{redact(exc)}")
+            return False
         if package != self.package_name:
             return self.deal_with_package_incorrect(package)
         return self._recover_game(package)
@@ -766,6 +737,7 @@ class Baas_thread:
             'event_recap_menu': (57, 38),
             'main_story_episode-info': (917, 161),
             "total_assault_reach-season-highest-record": (640, 528),
+            "total_assault_total-assault-result": (640, 568),
             "total_assault_total-assault-info": (1165, 107),
             "cafe_cafe-reward-status": (985, 147),
         }
@@ -773,6 +745,8 @@ class Baas_thread:
             'CN': {
                 'main_page_news': (1142, 104),
                 'main_page_news2': (1142, 104),
+                'main_page_event-ending-notice': (925, 119),
+                'main_page_auth-timeout-notice': (640, 504),
                 "main_page_net-work-unstable": (753, 500),
                 'main_page_fail-to-load-game-resources': (740, 437),
             },
@@ -801,7 +775,7 @@ class Baas_thread:
             # "fighting_feature": (1226, 51)
         }
         picture.co_detect(self, ["main_page"], rgb_possibles, None, img_reactions, skip_first_screenshot,
-                          tentative_click=True)
+                          tentative_click=True, recover_on_auth_timeout=False)
 
     def init_image_resource(self):
         return position.init_image_data(self)

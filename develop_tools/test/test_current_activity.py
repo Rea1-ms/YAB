@@ -47,6 +47,27 @@ class CurrentActivityTests(unittest.TestCase):
         frame[:6, :6] = (3, 2, 1)
         return frame
 
+    def test_cn_rotating_lobby_requires_both_event_images_on_lobby_frames(self):
+        worker = SimpleNamespace(server='CN', current_game_activity='event', flag_run=True,
+                                 logger=Mock(), to_main_page=Mock(), update_screenshot_array=Mock())
+
+        def match_entry(_, key, **kwargs):
+            visible = 'activity_enter3' if worker.update_screenshot_array.called else 'activity_enter1'
+            return key == visible
+
+        for lobby, expected in [([True, False, True], True), ([True, False, False], False)]:
+            with (self.subTest(lobby=lobby),
+                  patch.object(activity_utils.time, 'monotonic', side_effect=[0, 1, 2, 3, 26]),
+                  patch.object(activity_utils.color, 'match_rgb_feature', side_effect=lobby),
+                  patch.object(activity_utils, 'compare_image', side_effect=match_entry),
+                  patch.object(activity_utils, 'to_activity') as enter):
+                worker.update_screenshot_array.reset_mock()
+                self.assertEqual(activity_utils._open_activity_from_lobby(worker, 'mission'), expected)
+                if expected:
+                    enter.assert_called_once_with(worker, 'mission', True)
+                else:
+                    enter.assert_not_called()
+
     def test_summer_rerun_navigation(self):
         activity = json.loads(STATIC_DEFAULT_CONFIG)['current_game_activity']['Global']
         home, story, quest = [load_fixture('global_summer_rerun_' + scene)

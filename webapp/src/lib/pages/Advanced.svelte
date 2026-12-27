@@ -14,9 +14,15 @@
   let filter = $state('');
   let jsonDrafts = $state<Record<string, string>>({});
 
-  // 旧版首页头图字段仅为兼容配置保留，不在网页提供无效开关。
+  // 日程的三个字段只能在日程面板一起确认和保存。
+  const excluded = new Set([
+    'bannerVisibility',
+    'lesson_region_catalog',
+    'lesson_times',
+    'lesson_each_region_object_priority',
+  ]);
   const configurableEntries = $derived(
-    Object.entries($argsStore ?? {}).filter(([key]) => key !== 'bannerVisibility'),
+    Object.entries($argsStore ?? {}).filter(([key]) => !excluded.has(key)),
   );
   const entries = $derived(
     configurableEntries.filter(([k]) => k.toLowerCase().includes(filter.trim().toLowerCase())),

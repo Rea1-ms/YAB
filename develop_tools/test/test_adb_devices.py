@@ -159,6 +159,23 @@ class MuMuAddressTests(unittest.TestCase):
         self.assertEqual(self.run.call_count, 2)
         self.assertEqual(self.run.call_args_list[0], call([self.exe, 'control', '-v', '3', 'launch']))
 
+    def test_legacy_manager_is_beside_the_display_icon(self):
+        home = os.path.abspath('MuMu Player')
+        icon = os.path.join(home, 'player.exe')
+        values = {'DisplayVersion': '4.0', 'DisplayIcon': f'"{icon}",-1'}
+        self.registry.QueryValueEx.side_effect = lambda key, name: (values[name], 1)
+        self.assertEqual(emulator_manager.mumu_api_backend('mumu', operation='get_path'), home)
+        self.assertEqual(emulator_manager.mumu_api_backend('mumu', operation='get_manager_path'),
+                         os.path.join(home, 'MuMuManager.exe'))
+        self.run.assert_not_called()
+
+    def test_invalid_registry_entry_falls_back_to_quoted_newer_install(self):
+        install = os.path.abspath('MuMu Player')
+        self.registry.QueryValueEx.side_effect = [('bad', 1), ('7.0', 1), (f'"{install}"', 1)]
+        self.assertEqual(emulator_manager.mumu_api_backend('mumu', operation='get_manager_path'), self.exe)
+        self.assertEqual(self.registry.CloseKey.call_count, 2)
+        self.run.assert_not_called()
+
     def test_missing_install_and_invalid_instance_do_not_run_manager(self):
         self.registry.OpenKey.side_effect = FileNotFoundError
         self.assertIsNone(emulator_manager.get_adb_address('mumu_global', 1))

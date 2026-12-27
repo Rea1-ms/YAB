@@ -1,4 +1,7 @@
 import atexit
+import hashlib
+import re
+import stat
 import os
 import threading
 import psutil
@@ -13,6 +16,16 @@ import subprocess
 
 from core.ipc_manager import SharedMemory
 from core.exception import SharedMemoryError, OcrInternalError
+
+
+def normalize_shared_memory_name(name: str) -> str:
+    if sys.platform != 'darwin':
+        return name
+    # macOS permits 31 bytes including the leading slash used by shm_open.
+    candidate = name.lstrip('/')
+    if candidate not in ('.', '..') and re.fullmatch(r'[A-Za-z0-9._-]{1,30}', candidate):
+        return candidate
+    return 'baas_' + hashlib.sha256(name.encode('utf-8')).hexdigest()[:24]
 
 
 class ServerConfig:
@@ -84,6 +97,7 @@ class BaasOcrClient:
                     shutil.rmtree(path)
 
     def create_shared_memory(self, name, size):
+        name = normalize_shared_memory_name(name)
         url = self.config.base_url + "/create_shared_memory"
         pass_name = "/" + name if sys.platform != "win32" else name
         data = {
@@ -96,6 +110,7 @@ class BaasOcrClient:
         return ret
 
     def release_shared_memory(self, name):
+        name = normalize_shared_memory_name(name)
         url = self.config.base_url + "/release_shared_memory"
         pass_name = "/" + name if sys.platform != "win32" else name
         data = {
@@ -151,8 +166,8 @@ class BaasOcrClient:
                 self.stop_server()
             if self.config.host not in ('localhost', '127.0.0.1'):
                 raise RuntimeError("托管识别服务仅支持本机回环地址")
-            if sys.platform == "linux" and not os.access(self.exe_path, os.X_OK):
-                subprocess.run(["chmod", "+x", self.exe_path], check=True)
+            if sys.platform != 'win32' and not os.access(self.exe_path, os.X_OK):
+                os.chmod(self.exe_path, os.stat(self.exe_path).st_mode | stat.S_IXUSR)
             self._port = int(self.config.port)
             self._endpoint = f'http://127.0.0.1:{self._port}'
             self._child = subprocess.Popen(
@@ -315,6 +330,7 @@ class BaasOcrClient:
             col = origin_image.shape[1]
             row = origin_image.shape[0]
             size = col * row * 3
+            shared_memory_name = normalize_shared_memory_name(shared_memory_name)
             SharedMemory.set_data(shared_memory_name, origin_image.tobytes(), size)
             data["image"]["shared_memory_name"] = "/" + shared_memory_name if sys.platform != "win32" \
                 else shared_memory_name

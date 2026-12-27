@@ -19,6 +19,7 @@ from core.config.config_io import (
 from core.config.default_config import DEFAULT_CONFIG
 from core.config.generated_static_config import StaticConfig
 from core.config.generated_user_config import Config
+from core.config.lesson import LESSON_FIELDS, initialize_lesson_catalog, lesson_catalog, lesson_needs_review
 from core.config.shop_config import (
     SHOPS, needs_review, prepare_shop, validate_selection,
     remap_tactical_shop_list,
@@ -48,7 +49,7 @@ def migrate_v0_to_v1(data):
 MIGRATIONS = (migrate_v0_to_v1,)
 
 
-def prepare_config(path, original, prices, common_prices):
+def prepare_config(path, original, prices, common_prices, regions):
     version = schema_version(path, original)
     data = deepcopy(original)
     for migrate in MIGRATIONS[version:PROFILE_SCHEMA_VERSION]:
@@ -61,18 +62,27 @@ def prepare_config(path, original, prices, common_prices):
             data[key] = [value] if value else []
     fill_defaults(data, CONFIG_DEFAULTS)
     for key, default in CONFIG_DEFAULTS.items():
+        if key in LESSON_FIELDS:  # Keep incomplete rows available for explicit review in the editor.
+            continue
         value = data[key]
         if (isinstance(default, (list, dict)) or isinstance(value, (list, dict))) and type(value) is not type(default):
             raise ConfigFileError(f'配置字段 {key} 的结构不兼容：{path}。请检查文件，或从备份恢复。')
 
-    lesson_key = 'lesson_each_region_object_priority'
-    data[lesson_key].extend(CONFIG_DEFAULTS[lesson_key][len(data[lesson_key]):])
     server = ConfigSet.get_server_mode(data['server'])
     if server is None:
         raise ConfigFileError(f'无法识别配置中的游戏服务器：{path}。请检查文件，或使用支持该服务器的版本。')
+    initialize_lesson_catalog(data, lesson_catalog(regions, server))
     prepare_shop(data, 'TacticalChallengeShopList', server, prices[server])
     prepare_shop(data, 'CommonShopList', server, common_prices[server])
     return data
+
+
+def _count_types_changed(before, after):
+    # Python considers False == 0 and 1.0 == 1, but only integer counts are valid.
+    old, new = before.get('lesson_times'), after.get('lesson_times')
+    return isinstance(old, list) and isinstance(new, list) and any(
+        type(a) is not type(b) for a, b in zip(old, new)
+    )
 
 
 def _apply_edits(data, before, after):
@@ -118,7 +128,7 @@ class ConfigSet:
             original, raw, _ = read_main_config(self._path)
             self.revision = revision(self._path, raw, self._path.stat())
         data = prepare_config(self._path, original, self.static_config.tactical_challenge_shop_price_list,
-                              self.static_config.common_shop_price_list)
+                              self.static_config.common_shop_price_list, self.static_config.lesson_region_name)
         self.config = Config(**{key: data[key] for key in CONFIG_FIELDS})
         self._loaded = asdict(self.config)
         self.server_mode = self.get_server_mode(self.config.server)
@@ -131,6 +141,11 @@ class ConfigSet:
             return 'Global'
         if server in ['日服', '日服PC端']:
             return 'JP'
+
+    def read_snapshot(self):
+        snapshot = copy(self)
+        snapshot._init_config()
+        return snapshot.config
 
     def get(self, key, default=None):
         self._init_config()
@@ -154,6 +169,13 @@ class ConfigSet:
                 if key not in CONFIG_FIELDS:
                     raise ValueError(f'未知的配置字段：{key}')
                 candidate._set(key, deepcopy(value))
+            if LESSON_FIELDS.intersection(values):
+                current = lesson_catalog(self.static_config.lesson_region_name, candidate.server_mode)
+                if not LESSON_FIELDS.issubset(values) or lesson_needs_review(
+                    values['lesson_region_catalog'], values['lesson_times'],
+                    values['lesson_each_region_object_priority'], current,
+                ):
+                    raise ValueError('请核对日程区域、次数和等级后一起保存。')
             written = candidate.save(expected=expected)
             self.config = candidate.config
             self.server_mode = candidate.server_mode
@@ -200,13 +222,16 @@ class ConfigSet:
             if expected is not None and revision(self._path, raw, self._path.stat()) != expected:
                 raise RevisionConflict()
             prices = self.static_config.tactical_challenge_shop_price_list
-            data = prepare_config(self._path, original, prices, self.static_config.common_shop_price_list)
+            regions = self.static_config.lesson_region_name
+            data = prepare_config(self._path, original, prices, self.static_config.common_shop_price_list, regions)
             edited = asdict(self.config)
             migrated = data != original
             _apply_edits(data, self._loaded, edited)
+            if _count_types_changed(self._loaded, edited):
+                data['lesson_times'] = edited['lesson_times']
             # Check the result before copying or replacing any file.
-            data = prepare_config(self._path, data, prices, self.static_config.common_shop_price_list)
-            if data != original:
+            data = prepare_config(self._path, data, prices, self.static_config.common_shop_price_list, regions)
+            if data != original or _count_types_changed(original, data):
                 if migrated:
                     backup_migration(self._path, raw, version)
                 expected = replace_json(self._path, data, indent=4, expected=expected)

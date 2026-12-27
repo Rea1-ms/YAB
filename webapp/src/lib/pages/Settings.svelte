@@ -32,6 +32,7 @@
     label: string;
     kind: 'text' | 'switch' | 'select';
     optKey?: OptKey;
+    options?: [string, string][];
     hint?: string;
     placeholder?: string;
   }
@@ -61,7 +62,20 @@
       title: '游戏服务器与设备',
       adb: true,
       hint: '游戏服务器决定使用哪个版本的游戏，与设备类型无关。可以连接真机、模拟器或 redroid（容器安卓设备）。',
-      fields: [{ key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' }],
+      fields: [
+        { key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' },
+        {
+          key: 'android_global_ocr_language',
+          label: '安卓国际服识别语言',
+          kind: 'select',
+          options: [
+            ['auto', '跟随游戏语言'],
+            ['en-us', 'English'],
+            ['zh-tw', '繁體中文'],
+            ['ko-kr', '한국어'],
+          ],
+        },
+      ],
     },
     {
       title: '脚本相关',
@@ -122,6 +136,7 @@
 
   /** 拉取下拉选项：multi_emulator_names 用中文显示名，其余原样 */
   function optEntries(f: FieldDef, m: Meta | null): [string, string][] {
+    if (f.options) return f.options;
     if (!f.optKey || !m) return [];
     if (f.optKey === 'multi_emulator_names') return Object.entries(m.multi_emulator_names ?? {});
     return (m[f.optKey] ?? []).map((o) => [o, o] as [string, string]);
@@ -286,7 +301,9 @@
   {#each SECTIONS as sec, index (sec.title)}
     <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
       {#each sec.fields as f (f.key)}
-        {@render deviceField(f)}
+        {#if f.key !== 'android_global_ocr_language' || ['国际服', '国际服青少年', '韩国ONE'].includes(String(args.server))}
+          {@render deviceField(f)}
+        {/if}
       {/each}
       {#if sec.adb}
         <form onsubmit={connectAdb}>

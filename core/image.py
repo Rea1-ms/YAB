@@ -153,7 +153,7 @@ def click_until_template_disappear(self, name, x, y, threshold=0.8, rgb_diff=20,
         self.update_screenshot_array()
 
 
-def get_image_all_appear_position(self, image_template_name, search_area=(0, 0, 1280, 720), threshold=0.8):
+def get_image_all_appear_position(self, image_template_name, search_area=(0, 0, 1280, 720), threshold=0.8, rgb_diff=None):
     if image_template_name not in position.image_dic[self.identifier]:
         return []
     template_img = position.image_dic[self.identifier][image_template_name]  # template image
@@ -162,8 +162,11 @@ def get_image_all_appear_position(self, image_template_name, search_area=(0, 0, 
     loc = np.where(similarity >= threshold)
     res = list(zip(*loc[::-1]))
     ret = []
-    for pt in res:
-        ret.append((pt[0] + search_area[0], pt[1] + search_area[1]))
+    height, width = template_img.shape[:2]
+    for x, y in res:
+        if rgb_diff is not None and not compare_image_rgb(template_img, ss_img[y:y + height, x:x + width], rgb_diff):
+            continue
+        ret.append((x + search_area[0], y + search_area[1]))
     return ret
 
 def resize_ss_image(self, area, interpolation=cv2.INTER_AREA):
@@ -188,7 +191,8 @@ def swipe_search_target_str(
         ocr_candidates="",
         ocr_filter_score=0.2,
         first_retry_dir=0,
-        deduplication_pixels=(5, 5)
+        deduplication_pixels=(5, 5),
+        rgb_diff=None,
 ):
     temp = len(swipe_params)
     if temp < 4:
@@ -223,7 +227,7 @@ def swipe_search_target_str(
     for time in range(max_swipe_times):
         if time != 0:  # skip first screenshot
             self.update_screenshot_array()
-        all_positions = get_image_all_appear_position(self, name, search_area, threshold)
+        all_positions = get_image_all_appear_position(self, name, search_area, threshold, rgb_diff)
         if len(all_positions) == 0:
             self.logger.warning("Didn't find target image, try swipe.")
             if retry_swipe_dir == 0:
