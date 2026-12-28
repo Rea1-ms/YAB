@@ -18,6 +18,22 @@
         "description": "既有裁剪样本，原图来源未记录"
       }
     },
+    "global_drill_sweep_title": {
+      "path": "global_drill_sweep_title.png",
+      "sha256": "888ea978736f88d391f3ef241c11f2cc2d2668db24a1e1848a074bd598550b73",
+      "size": [155, 60],
+      "scene": "国际服英文联合火力演习扫荡预览标题",
+      "server": "Global",
+      "kind": "capture_crop",
+      "used_by": ["develop_tools.test.test_joint_firing_drill.JointFiringDrillTest.test_global_sweep_dialog"],
+      "source": {
+        "description": "国际服英文实机 1280×720，仅保留标题",
+        "captured_on": "2026-12-28",
+        "registered_on": "2026-12-28",
+        "sha256": "f7fae70a2cc0a864d7a19dd3d645f06a3771f1b12e4e8d1eabdf91093556ba12",
+        "crop": [560, 165, 715, 225]
+      }
+    },
     "cn_drill_sweep_title": {
       "path": "cn_drill_sweep_title.png",
       "sha256": "a8d6df504a92c102730a9359b973cb93b8548828d2e1927b6200c07dd325b32d",
