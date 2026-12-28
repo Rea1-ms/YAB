@@ -14,6 +14,8 @@ from core.image import check_geometry_pixels
 from module import final_restriction_rls as frr
 from module import battle
 from core import picture
+from develop_tools.test import test_main_page_popups as popup_tests
+from develop_tools.test.offline_support import ROOT, load_fixture
 
 
 class _DummyLogger:
@@ -416,6 +418,27 @@ class FinalRestrictionTests(unittest.TestCase):
         self.patch_attribute(battle, "set_auto", lambda self, **k: (calls.append("set_auto"), "fight_auto_on")[1])
         assert battle.set_acc_and_auto(baas_to) == "normal_task_fight-confirm"
         assert calls == ["set_acc"]
+
+    def test_global_skip_notice_during_battle_and_result(self):
+        harness = popup_tests.MainPagePopupTests()
+        harness.setUp()
+        self.addCleanup(harness.doCleanups)
+        skip = load_fixture('global_frr_skip')
+        # Same dialog without the Skip? text must not trigger a confirmation.
+        unrelated = skip.copy()
+        unrelated[300:365, 565:715] = unrelated[300, 565]
+        for detect, end, expected in (
+            (frr.enter_battle, 'global_frr_ready', 'final-restriction-rls-fighting-ready'),
+            (frr.wait_battle_result, 'global_frr_result', True),
+        ):
+            frames = [unrelated, skip, skip, skip, load_fixture(end)]
+            with self.subTest(phase=detect.__name__), harness.android_worker(frames) as worker:
+                worker.project_dir = str(ROOT)
+                self.assertTrue(worker.init_rgb())
+                self.assertEqual(detect(worker), expected)
+                self.assertEqual(worker.replay.index, len(frames) - 1)
+                self.assertEqual([(a['frame'], a['position']) for a in worker.replay.actions],
+                                 [(1, [769, 503])])
 
     def test_enter_battle_registers_fighting_ready_with_pause_button(self):
         base_pts = [[755, 694], [715, 678], [744, 681]]

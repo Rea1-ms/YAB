@@ -59,6 +59,10 @@ STORY_SPOILER_WARNING_FEATURE = [
         [80, 160, 190, 255, 230, 255],
     ],
 ]
+_BATTLE_SKIP_NOTICES = {
+    "main_page_skip-notice": (769, 503),
+    "main_page_skip-notice-alt": (769, 503),
+}
 FINAL_RESTRICTION_RLS_FAIL_CONFIRM_IMGS = (
     "normal_task_fail-confirm",
     "final_restriction_rls_fail-confirm",
@@ -274,7 +278,7 @@ def enter_battle(self):
     img_possibles = {
         "final_restriction_rls_button-enter-stage": (1134, 650),
         "final_restriction_rls_formation-menu": (1175, 665),
-        "main_page_skip-notice": (769, 503),
+        **_BATTLE_SKIP_NOTICES,
         'plot_menu': (1202, 37),
         'plot_skip-plot-button': (1208, 116),
         'plot_skip-plot-notice': (770, 519)
@@ -293,16 +297,13 @@ def wait_battle_result(self):
         "final-restriction-rls-fighting_feature": (-1, -1),
         "final-restriction-rls-battle-pause": (-1, -1),
     }
-    img_possibles = {
-        "main_page_skip-notice": (769, 503)
-    }
     img_ends = list(FINAL_RESTRICTION_RLS_BATTLE_END_IMGS)
     res = co_detect(
         self,
         None,
         rgb_possibles,
         img_ends,
-        img_possibles,
+        _BATTLE_SKIP_NOTICES,
         tentative_click=True,
         tentative_x=640,
         tentative_y=360,

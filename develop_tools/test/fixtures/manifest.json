@@ -35,6 +35,63 @@
         "description": "既有裁剪样本，原图来源未记录"
       }
     },
+    "global_frr_skip": {
+      "path": "global_frr_skip.png",
+      "sha256": "a0ccde17ae96195e9ed1c1683e3bb5a400294959e2e2b7b568725a009eade847",
+      "size": [1280, 720],
+      "scene": "国际服制约解除决战第 24 层出击后的跳过动画确认框",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_final_restriction_rls.FinalRestrictionTests.test_global_skip_notice_during_battle_and_result"
+      ],
+      "source": {
+        "filename": "skip.png",
+        "sha256": "6bfe3bbbb96834dcea7400de567285920a9b3bd4aa33db36520ae6c0cece7614",
+        "registered_on": "2026-12-28",
+        "captured_on": "2026-12-28",
+        "language": "en-us"
+      },
+      "redactions": [[0, 0, 1280, 136], [0, 136, 360, 578], [918, 136, 1280, 578], [0, 578, 1280, 720]]
+    },
+    "global_frr_ready": {
+      "path": "global_frr_ready.png",
+      "sha256": "6bda5e0ef6d8497e0a2db61ef3e1b47001b770eb6eb89dcff21674aeaabe054c",
+      "size": [1280, 720],
+      "scene": "国际服制约解除决战第 24 层跳过动画后的战斗界面与暂停键",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_final_restriction_rls.FinalRestrictionTests.test_global_skip_notice_during_battle_and_result"
+      ],
+      "source": {
+        "filename": "fighting.png",
+        "sha256": "b7ed16708caf40b0d7d202dad9e221843a2b8d12403ce49b7f4c2bd5f0e77a0b",
+        "registered_on": "2026-12-28",
+        "captured_on": "2026-12-28",
+        "language": "en-us"
+      },
+      "redactions": [[0, 0, 1180, 100], [0, 100, 1280, 645], [0, 645, 680, 720], [800, 645, 1280, 720]]
+    },
+    "global_frr_result": {
+      "path": "global_frr_result.png",
+      "sha256": "332800d0fdbdae778ec48d871a6b41aa3a7c72512f36a1c2e13bfe3c5dd7408b",
+      "size": [1280, 720],
+      "scene": "国际服制约解除决战第 24 层胜利结算确认按钮",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_final_restriction_rls.FinalRestrictionTests.test_global_skip_notice_during_battle_and_result"
+      ],
+      "source": {
+        "filename": "result.png",
+        "sha256": "d5b91771686458a60b608656b0ecee1eb23d88537f670c2a4e4b8b3e37b50738",
+        "registered_on": "2026-12-28",
+        "captured_on": "2026-12-28",
+        "language": "en-us"
+      },
+      "redactions": [[0, 0, 1280, 609], [0, 609, 1088, 720]]
+    },
     "global_news_chrome": {
       "path": "global_news_chrome.png",
       "sha256": "c80ba4ff6694ebbbec4df516b1896d8c01de11b2debbaec645d5b2cba88a91d7",
