@@ -415,6 +415,22 @@ class MainPagePopupTests(unittest.TestCase):
                         worker.to_main_page()
                         worker.click.assert_called_once_with(1173, 75, wait_over=True)
 
+    def test_request_failed_10010_confirms_before_generic_unlock_notice(self):
+        dialog = load_fixture('global_request_failed_10010')
+        for ratio in (.75, 1, 1.5, 2):
+            with self.subTest(ratio=ratio), self.android_worker([dialog] * 3 + [self.frame('home')], ratio) as worker:
+                worker.to_main_page()
+                worker.control.click.assert_called_once_with(int(640 * ratio), int(505 * ratio))
+                self.assertEqual(worker.replay.index, 3)
+
+        for bounds in ((432, 300, 848, 372), (577, 482, 705, 528)):
+            x1, y1, x2, y2 = bounds
+            other = dialog.copy()
+            other[y1:y2, x1:x2] = 240
+            worker = self.worker([other])
+            self.assertFalse(picture.handle_global_main_page_overlay(worker))
+            worker.click.assert_not_called()
+
     def test_startup_promotion_closes_before_accepting_visible_home_features(self):
         worker = self.worker([self.frame('promo', home_visible=True), self.frame('home')])
         worker.to_main_page()

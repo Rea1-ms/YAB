@@ -92,6 +92,25 @@
       },
       "redactions": [[0, 0, 1280, 609], [0, 609, 1088, 720]]
     },
+    "global_request_failed_10010": {
+      "path": "global_request_failed_10010.png",
+      "sha256": "343addf57fb1de92a0f05bc3a35b33a4e9d4345c82ba95c5f90b893490b439ad",
+      "size": [1280, 720],
+      "scene": "国际服英文大厅请求失败 10010 单按钮弹窗",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_request_failed_10010_confirms_before_generic_unlock_notice"
+      ],
+      "source": {
+        "filename": "popup-1798459387.png",
+        "sha256": "2f542aaa35053014d3af2ce94be84e819b32bfbc84611a03afd0b96ba68a3a8c",
+        "registered_on": "2026-12-28",
+        "captured_on": "2026-12-28",
+        "language": "en-us"
+      },
+      "redactions": [[0, 0, 1280, 130], [0, 130, 350, 590], [930, 130, 1280, 590], [0, 590, 1280, 720]]
+    },
     "global_news_chrome": {
       "path": "global_news_chrome.png",
       "sha256": "c80ba4ff6694ebbbec4df516b1896d8c01de11b2debbaec645d5b2cba88a91d7",

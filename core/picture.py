@@ -240,7 +240,11 @@ _UPDATE_NOTICE_TIME_AREA = (317, 355, 763, 388)
 def handle_global_main_page_overlay(self, before_reaction=None):
     if self.server != 'Global':
         return False
-    if image.compare_image(self, _UPDATE_NOTICE_SCHEDULE):
+    # This dialog's close icon also matches the generic task unlock notice.
+    if (image.compare_image(self, 'main_page_request-failed-10010')
+            and image.compare_image(self, 'main_page_request-failed-confirm')):
+        feature, click = 'main_page_request-failed-10010', (640, 505)
+    elif image.compare_image(self, _UPDATE_NOTICE_SCHEDULE):
         feature, click = _UPDATE_NOTICE_SCHEDULE, (1173, 75)
     # Recognize startup promotions by the footer icon and click the fixed close
     # position. The close icon can vary with the banner artwork.
