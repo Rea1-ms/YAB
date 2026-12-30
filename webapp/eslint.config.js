@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default [
-  { ignores: ['dist/**', 'src/lib/i18n/locales/**'] },
+  { ignores: ['dist/**', 'src/shared/i18n/locales/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...svelte.configs.recommended,
@@ -20,7 +20,7 @@ export default [
     },
   },
   {
-    files: ['src/lib/pages/**/*.svelte', 'src/lib/components/**/*.svelte', 'src/App.svelte'],
+    files: ['src/**/*.svelte'],
     rules: {
       'no-restricted-imports': [
         'error',

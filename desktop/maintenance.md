@@ -16,7 +16,7 @@
 | 系统日志和标准输出、错误输出 | diagnostics.cjs（分行、脱敏和轮转）、main.js（进程管理） | test/diagnostics.test.cjs（拆分字符、异常、超长行和轮转），再用隔离网页核对筛选与实际导出 |
 | 全局启停快捷键 | hotkeys.cjs（绑定管理）、preload.js（主窗口接口） | test/hotkeys.test.cjs（模拟注册器）、test/push-settings.test.cjs（隔离网页与桌面入口）。覆盖回环地址、冲突、换绑失败、延迟回执期间跨配置换绑、超时迟到、拒读暂停和恢复、重建配置、关窗启停及退出清理，不占用系统热键 |
 | 运行期后端崩溃 | backend-recovery.cjs（服务恢复）、main.js（进程管理）、server/service.py（任务服务） | test/backend-recovery.test.cjs（恢复与实际网页回归），核对日志、停止状态及手动启动 |
-| 帮助页配色 | webapp/src/lib/help-document.ts（文档样式处理）、webapp/src/lib/pages/Update.svelte（更新与帮助页） | test/help.test.cjs（隐藏浏览器渲染检查） |
+| 帮助页配色 | webapp/src/features/update/help-document.ts（文档样式处理）、webapp/src/pages/Update.svelte（更新与帮助页） | test/help.test.cjs（隐藏浏览器渲染检查） |
 | 离线环境、配置迁移 | runtime.cjs（运行准备）、bundle.py（后端资源打包） | test/runtime.test.cjs（运行环境回归）及隔离数据下的完整发行验证 |
 | 轻量包、在线依赖、下载源、工具定位 | runtime-settings.cjs（环境设置）、runtime-window.cjs（独立设置窗口）、bundle.py（资源打包） | test/runtime.test.cjs（准备与失败恢复）、test/runtime-window.test.cjs（隐藏窗口）、test/online-smoke.cjs（显式联网验证） |
 | 远程构建、发行草稿 | .forgejo/workflows/yab-windows-build.yml（项目根目录下的构建工作流）、ci-release.ps1（发包脚本） | 构建账户连通性、三种产物与清单、日志编码、草稿正文与附件补传 |

@@ -3,7 +3,7 @@
 
 Usage:  python develop_tools/extract_i18n_from_ts.py
 
-Output: webapp/src/lib/i18n/locales/{en_US,ja_JP,ko_KR}.ts
+Output: webapp/src/shared/i18n/locales/{en_US,ja_JP,ko_KR}.ts
 Merge policy: first-seen context wins for UI strings; the ConfigTranslation
 context (config value display names) is applied last so value translations
 take precedence.
@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 LANGS = ['en_US', 'ja_JP', 'ko_KR']
-OUT_DIR = Path('webapp/src/lib/i18n/locales')
+OUT_DIR = Path('webapp/src/shared/i18n/locales')
 
 
 def git_show(path: str) -> str:

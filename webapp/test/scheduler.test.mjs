@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { get, writable } from 'svelte/store';
-import { makeDraft, setEnabled } from '../src/lib/features/scheduler/events.ts';
+import { makeDraft, setEnabled } from '../src/features/scheduler/events.ts';
 
 for (const firstFails of [true, false]) {
   test('并发切换两行，失败回执' + (firstFails ? '先到' : '后到'), async () => {
