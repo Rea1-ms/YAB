@@ -87,6 +87,8 @@ if (-not $Upload) {
         }
         Get-VariantAssets $variant | Out-Null
     }
+    node (Join-Path $PSScriptRoot 'ci-retention.cjs') $Commit
+    if ($LASTEXITCODE -ne 0) { throw '清理旧构建制品失败。' }
     return
 }
 

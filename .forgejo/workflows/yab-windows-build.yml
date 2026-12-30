@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# 构建和草稿上传共用同一份检出目录及制品。
+concurrency:
+  group: yab-windows-build
+  cancel-in-progress: false
+
 jobs:
   build:
     if: (forgejo.ref == 'refs/heads/master' || startsWith(forgejo.ref, 'refs/tags/v')) && !forgejo.event.deleted
