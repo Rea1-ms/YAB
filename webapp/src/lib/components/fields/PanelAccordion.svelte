@@ -2,6 +2,7 @@
   /** 按组渲染配置字段，可选展开与收起交互。 */
   import AccordionCard from '../AccordionCard.svelte';
   import FieldControl from './FieldControl.svelte';
+  import { trackInput } from '../../features/profile/input';
   import { t } from '../../i18n';
   import type { ConfigArgs, Panel } from '../../types';
   import { readWhenVisible, type PanelBadge } from '../../notices.svelte';
@@ -33,7 +34,10 @@
 
 {#snippet fields()}
   {#each panel.groups as g, gi (gi)}
-    <div class="group">
+    <div
+      class="group"
+      oninputcapture={panel.page === 'settings' ? undefined : (event) => trackInput(dir, event)}
+    >
       {#if g.title}
         <h3 class="gtitle" id={anchorId ? anchorId + '-' + gi : undefined} tabindex="-1">
           {$t(g.title)}

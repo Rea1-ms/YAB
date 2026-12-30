@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackInput } from '../features/profile/input';
   import { SvelteSet } from 'svelte/reactivity';
   import { editor, getDirStores, setConfigValue } from '../stores';
   import { toast } from '../toast';
@@ -102,7 +103,7 @@
       <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
     </div>
 
-    <div class="card adv-list">
+    <div class="card adv-list" oninputcapture={(event) => trackInput(dir, event)}>
       {#each entries as [k, v] (k)}
         {@const id = prefix + '-' + k}
         <div class="adv-row" class:toggle={kindOf(v) === 'bool'} data-config-key={k}>

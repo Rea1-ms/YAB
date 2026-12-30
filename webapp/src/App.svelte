@@ -88,17 +88,6 @@
   $effect(() => {
     if (dir && !configError && $connected) return watchPlugins(dir);
   });
-  function editing(event: Event) {
-    if (!active || !['advanced', 'settings', 'config', 'schedule'].includes(page)) return;
-    const el = event.target;
-    if (
-      el instanceof HTMLTextAreaElement ||
-      (el instanceof HTMLInputElement &&
-        ['text', 'number', 'password', 'email'].includes(el.type) &&
-        !el.closest('.adv-tools'))
-    )
-      active.mark(el.closest<HTMLElement>('[data-config-key]')?.dataset.configKey);
-  }
   $effect(() => {
     if (!routeDir || scan.length === 0 || routeDir === lastDir) return;
     lastDir = routeDir;
@@ -143,7 +132,7 @@
     newTasks={tasks.size > 0}
   />
 
-  <main class="main" oninputcapture={editing}>
+  <main class="main">
     {#if globalPage === 'update'}
       <UpdatePage />
     {:else if !routeDir}

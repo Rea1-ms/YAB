@@ -1,4 +1,4 @@
-import { get, writable, type Writable } from 'svelte/store';
+import { writable, type Writable } from 'svelte/store';
 import { ws } from './ws';
 import { tNow } from './i18n';
 import { toast } from './toast';
@@ -386,17 +386,4 @@ export function setConfigFields(dir: string, values: ConfigArgs) {
 
 export function setSweep(dir: string, key: string, value: string) {
   return editor(dir).save('set_sweep', { [key]: value });
-}
-
-/** 切换单个事件启用状态：乐观更新 + set_event RPC（失败回滚） */
-export async function setEventEnabled(
-  dir: string,
-  funcName: string,
-  enabled: boolean,
-): Promise<void> {
-  const s = getDirStores(dir);
-  const prev = get(s.events);
-  if (prev) s.events.set(prev.map((e) => (e.func_name === funcName ? { ...e, enabled } : e)));
-  const r = await api.schedule.set(dir, funcName, { enabled });
-  if (r === undefined && prev) s.events.set(prev);
 }

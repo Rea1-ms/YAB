@@ -1,27 +1,20 @@
 <script lang="ts">
   import { MediaQuery, SvelteSet } from 'svelte/reactivity';
-  import { api } from '../api';
-  import { getDirStores, meta, setEventEnabled } from '../stores';
-  import { toast } from '../toast';
-  import { t, tNow } from '../i18n';
-  import DateTimePicker from './DateTimePicker.svelte';
-  import Switch from './Switch.svelte';
-  import Icon from './Icon.svelte';
-  import { collapse } from '../motion';
-  import type { EventItem, Hms } from '../types';
-
-  import { readWhenVisible, type ItemNotice } from '../notices.svelte';
+  import { api } from '../../api';
+  import { getDirStores, meta } from '../../stores';
+  import { toast } from '../../toast';
+  import { t, tNow } from '../../i18n';
+  import DateTimePicker from '../../components/DateTimePicker.svelte';
+  import Switch from '../../components/Switch.svelte';
+  import Icon from '../../components/Icon.svelte';
+  import { collapse } from '../../motion';
+  import type { EventItem } from '../../types';
+  import { makeDraft, setEnabled, toInt, type EventDraft } from './events';
+  import { readWhenVisible, type ItemNotice } from '../../notices.svelte';
   let { dir, tasks }: { dir: string; tasks: ReadonlyMap<string, ItemNotice> } = $props();
   // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
   // svelte-ignore state_referenced_locally
   const { events: eventStore } = getDirStores(dir);
-
-  interface EventDraft {
-    daily_reset: Hms[];
-    disabled_time_range: [Hms, Hms][];
-    pre_task: string[];
-    post_task: string[];
-  }
 
   let expanded = $state<string | null>(null);
   let drafts = $state<Record<string, EventDraft>>({});
@@ -44,22 +37,6 @@
   const showFunction = new MediaQuery('(min-width: 1280px)');
   const columnCount = $derived(showFunction.current ? 7 : 6);
 
-  function makeDraft(it: EventItem): EventDraft {
-    const hms = (t: unknown): Hms => {
-      const a = Array.isArray(t) ? t : [];
-      return [toInt(a[0]), toInt(a[1]), toInt(a[2])];
-    };
-    return {
-      daily_reset: (it.daily_reset ?? []).map(hms),
-      disabled_time_range: (it.disabled_time_range ?? []).map((r) => {
-        const pair = Array.isArray(r) ? r : [];
-        return [hms(pair[0]), hms(pair[1])];
-      }),
-      pre_task: [...(it.pre_task ?? [])],
-      post_task: [...(it.post_task ?? [])],
-    };
-  }
-
   function toggleRow(fn: string, it: EventItem): void {
     if (expanded === fn) {
       expanded = null;
@@ -67,11 +44,6 @@
     }
     drafts[fn] = makeDraft(it);
     expanded = fn;
-  }
-
-  function toInt(x: unknown): number {
-    const n = Math.floor(Number(x));
-    return Number.isFinite(n) ? Math.max(0, n) : 0;
   }
 
   function focusToggle(fn: string): void {
@@ -88,18 +60,7 @@
 
   async function saveDraft(fn: string, draft: EventDraft): Promise<void> {
     focusToggle(fn);
-    const r = await api.schedule.set(dir, fn, {
-      daily_reset: draft.daily_reset.map((t) => [toInt(t[0]), toInt(t[1]), toInt(t[2])] as Hms),
-      disabled_time_range: draft.disabled_time_range.map(
-        (rg) =>
-          [
-            [toInt(rg[0][0]), toInt(rg[0][1]), toInt(rg[0][2])],
-            [toInt(rg[1][0]), toInt(rg[1][1]), toInt(rg[1][2])],
-          ] as [Hms, Hms],
-      ),
-      pre_task: [...draft.pre_task],
-      post_task: [...draft.post_task],
-    });
+    const r = await api.schedule.set(dir, fn, makeDraft(draft));
     if (r !== undefined) {
       toast(
         'success',
@@ -209,7 +170,12 @@
               label={`${$t('启用')} · ${task}`}
               checked={it.enabled}
               disabled={busy}
-              onchange={(v) => updateRow(it.func_name, () => setEventEnabled(dir, it.func_name, v))}
+              onchange={(enabled) =>
+                updateRow(it.func_name, () =>
+                  setEnabled(eventStore, it, enabled, (patch) =>
+                    api.schedule.set(dir, it.func_name, patch),
+                  ),
+                )}
             />
           </td>
           <td class="task-name">
@@ -452,7 +418,7 @@
   .task-cols {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    gap: 12px;
+    gap: var(--page-card-gap);
   }
   .task-col {
     max-height: 220px;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import DailySchedule from '../components/DailySchedule.svelte';
+  import DailySchedule from '../features/scheduler/DailySchedule.svelte';
   import SectionPage from '../components/SectionPage.svelte';
   import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
   import { t } from '../i18n';

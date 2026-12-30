@@ -3,7 +3,6 @@ import { toast } from './toast';
 import type {
   AssetsData,
   ConfigArgs,
-  EventItem,
   HelpLangEntry,
   LogEntry,
   PushChannel,
@@ -13,7 +12,7 @@ import type {
 } from './types';
 import { ws } from './ws';
 
-type EventPatch = Partial<Omit<EventItem, 'func_name'>>;
+import type { EventPatch } from './features/scheduler/events';
 type UpdatePatch = Partial<Pick<UpdateInfo, 'repo_url_http' | 'get_remote_sha_method'>>;
 
 /** 成功但没有返回数据的调用使用 null，失败时提示并返回 undefined。 */

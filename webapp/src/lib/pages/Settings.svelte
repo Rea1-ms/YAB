@@ -3,6 +3,7 @@
   import { MediaQuery, type SvelteMap } from 'svelte/reactivity';
   import { useAutoSaveScope, useFlushAutoSaves } from '../auto-save';
   import { api } from '../api';
+  import { trackInput } from '../features/profile/input';
   import { connected, getDirStores, meta, setConfigFields, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { getProfileDraft } from '../settings-drafts.svelte';
@@ -287,7 +288,11 @@
     {:else if configError}
       <p class="config-error" role="alert">{configError}</p>
     {:else}
-      <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
+      <fieldset
+        class="section-cards"
+        disabled={!$connected || !$argsStore}
+        oninputcapture={(event) => trackInput(dir, event)}
+      >
         {#if section.id === 'profile-settings'}
           {@render deviceCards(expanded)}
           {#key dir}
