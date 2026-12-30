@@ -9,12 +9,10 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
-from uuid import uuid4
 
 import cv2
 
 from develop_tools.test.offline_support import (
-    ROOT,
     begin_case,
     end_case,
     fixture_path,
@@ -23,7 +21,7 @@ from develop_tools.test.offline_support import (
     recognition_diagnostics,
     validate_fixtures,
 )
-from develop_tools.test_output import RESULTS, local_directory, main as archive_test_results
+from develop_tools.test_output import ScratchRun, output_directory
 
 SUITES = {
     'popups': ('develop_tools.test.test_main_page_popups',),
@@ -35,7 +33,8 @@ SUITES = {
     'version': ('develop_tools.test.test_launcher_save', 'develop_tools.test.test_version_info',),
     'screenshot': ('develop_tools.test.test_nemu_timing', 'develop_tools.test.test_screenshot_failures',
                    'develop_tools.test.test_device_platform'),
-    'infrastructure': ('develop_tools.test.test_offline_runner', 'develop_tools.test.test_task_errors'),
+    'infrastructure': ('develop_tools.test.test_offline_runner', 'develop_tools.test.test_task_errors',
+                       'develop_tools.test.test_output_retention'),
 }
 
 
@@ -150,22 +149,9 @@ def successful(result):
     )
 
 
-def output_directory(value=None):
-    if value:
-        path = Path(value).resolve()
-    else:
-        path = local_directory(RESULTS / 'offline-tests') / f'run-{uuid4().hex}'
-    if not path.is_relative_to(ROOT):
-        raise ValueError('报告目录必须位于当前仓库内')
-    path.mkdir(parents=True, exist_ok=False)
-    return path
-
-
-def write_report(destination, report, managed):
+def write_report(destination, report):
     with (destination / 'result.json').open('w', encoding='utf-8', newline='\n') as stream:
         stream.write(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
-    if managed:
-        (destination / '.complete').touch()
 
 
 def main(argv=None):
@@ -174,9 +160,11 @@ def main(argv=None):
     group.add_argument('--suite', choices=('all', *SUITES), default='all')
     group.add_argument('--case', help='已登记用例的完整标识')
     parser.add_argument('--list', action='store_true', help='仅列出用例')
-    parser.add_argument('--out', help='新的报告目录，不覆盖已有内容')
+    parser.add_argument('--out', help='指定新目录，永久保留报告，不覆盖已有内容')
+    parser.add_argument('--keep', action='store_true', help='保留完整测试现场，包括通过的用例')
     args = parser.parse_args(argv)
-    destination = None
+    run = destination = None
+    status = 2
     try:
         with offline_guard():
             cases = select_cases(args.suite, args.case)
@@ -185,12 +173,14 @@ def main(argv=None):
                     print(test.id())
                 print(f'共 {len(cases)} 项；未运行测试')
                 return 0
-            if not args.out:
-                archive_test_results()
-            destination = output_directory(args.out)
+            if args.out:
+                destination = output_directory(args.out)
+            run = ScratchRun(args.keep)
+            if destination is None:
+                destination = run.path
             registry = validate_fixtures()
             with (destination / 'output.log').open('w', encoding='utf-8', newline='\n') as logfile, \
-                    recognition_diagnostics():
+                    run.collect(), recognition_diagnostics():
                 runner = unittest.TextTestRunner(
                     stream=Tee(sys.stdout, logfile), verbosity=2,
                     resultclass=partial(OfflineResult, destination=destination),
@@ -200,19 +190,25 @@ def main(argv=None):
                       for status in ('passed', 'failed', 'error', 'skipped')}
             report = {'version': 1, 'suite': args.suite, 'case': args.case, 'python': sys.version.split()[0],
                       'fixture_count': len(registry), 'counts': counts, 'tests': result.records}
-            write_report(destination, report, managed=not args.out)
-            print(f'离线结果：{counts}；报告：{destination}')
-            return 0 if successful(result) and len(result.records) == len(cases) else 1
+            write_report(destination, report)
+            print(f'离线结果：{counts}')
+            status = 0 if successful(result) and len(result.records) == len(cases) else 1
     except (OSError, ValueError, ImportError) as exc:
         message = f'离线测试准备失败：{exc}'
         if destination is not None:
             try:
-                write_report(destination, {'version': 1, 'status': 'preparation_error', 'error': str(exc)},
-                             managed=not args.out)
+                write_report(destination, {'version': 1, 'status': 'preparation_error', 'error': str(exc)})
             except OSError as report_error:
                 print(f'准备失败报告无法保存：{report_error}', file=sys.stderr)
         print(message, file=sys.stderr)
-        return 2
+    finally:
+        if run is not None:
+            retained = run.finish(status == 0)
+            if args.out and destination is not None:
+                print(f'报告：{destination}')
+            if retained:
+                print(f'测试现场：{retained}')
+    return status
 
 
 if __name__ == '__main__':

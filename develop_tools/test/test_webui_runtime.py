@@ -1406,7 +1406,7 @@ class FrontendTests(ScratchTest):
 
     def test_incomplete_packaged_app_fails_instead_of_serving_404(self):
         self.source()
-        with patch.object(frontend.sys, 'frozen', True, create=True), self.assertRaises(RuntimeError):
+        with patch('sys.frozen', True, create=True), self.assertRaises(RuntimeError):
             frontend.ensure_frontend(self.scratch)
 
     def test_source_distribution_uses_built_assets_without_developer_tools(self):

@@ -10,6 +10,8 @@ import sys
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
+from sysconfig import get_platform
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 OCR = Path('core/ocr/baas_ocr_client/bin')
@@ -17,6 +19,7 @@ OCR = Path('core/ocr/baas_ocr_client/bin')
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 from core.ocr.baas_ocr_client.bundle_files import write_manifest
+from desktop.cache_store import cached_output, local_directory
 
 
 def sha256(file):
@@ -36,11 +39,15 @@ def copy_filter(directory, names):
             or name.endswith(('.pyc', '.pyo', '.log'))]
 
 
+def tool_environment(cache):
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+    if not env.get('UV_CACHE_DIR'):
+        env['UV_CACHE_DIR'] = str(local_directory(cache / 'tools/uv'))
+    return env
+
+
 def build_bundle(output, cache, uv, mode='offline', system_uv=False, application=None):
     output.mkdir(parents=True)
-    cache.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault('UV_CACHE_DIR', str(cache / 'uv'))
-    os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
     source = ROOT if application is None else application
     metadata = source / ('desktop/package.json' if application is None else 'distribution.json')
     version = json.loads(metadata.read_text(encoding='utf-8'))['version']
@@ -58,7 +65,7 @@ def build_bundle(output, cache, uv, mode='offline', system_uv=False, application
               '--no-header', '--no-annotate', '-o', locked]
     if application is not None:
         export += ['--project', application, '--python', sys.executable]
-    run(export, stdout=subprocess.DEVNULL)
+    run(export, stdout=subprocess.DEVNULL, env=tool_environment(cache))
     toolkit = output / 'toolkit'
     toolkit.mkdir()
     if not system_uv:
@@ -96,51 +103,55 @@ def build_bundle(output, cache, uv, mode='offline', system_uv=False, application
 def prepare_offline_dependencies(output, cache, uv, python_version, locked, toolkit):
     # A managed Python installation is relocatable; a copied developer venv is not.
     find = [uv, 'python', 'find', '--system', '--managed-python', '--no-python-downloads', python_version]
-    result = subprocess.run(find, check=False, cwd=ROOT, capture_output=True, text=True)
+    env = tool_environment(cache)
+    result = subprocess.run(find, check=False, cwd=ROOT, capture_output=True, text=True, env=env)
     if result.returncode:
-        os.environ['UV_PYTHON_INSTALL_DIR'] = str(cache / 'python')
-        run([uv, 'python', 'install', python_version])
-        result = run(find, capture_output=True, text=True)
+        if not env.get('UV_PYTHON_INSTALL_DIR'):
+            env['UV_PYTHON_INSTALL_DIR'] = str(local_directory(cache / 'tools/python'))
+        run([uv, 'python', 'install', '--no-bin', '--no-registry', python_version], env=env)
+        result = run(find, capture_output=True, text=True, env=env)
     python = Path(result.stdout.strip()).resolve()
-    info = run([python, '-I', '-c', 'import sys; print(sys.version.split()[0])'], capture_output=True, text=True)
+    info = run([python, '-I', '-c', 'import sys; print(sys.version.split()[0])'], capture_output=True, text=True, env=env)
     if info.stdout.strip() != python_version:
         raise RuntimeError('独立解释器版本与发行配置不符')
 
     shutil.copytree(python.parent, toolkit / 'python', ignore=copy_filter)
+    wheel_cache = prepare_wheelhouse(cache, uv, python, python_version, locked, env)
+    shutil.copytree(wheel_cache / 'wheels', output / 'wheels')
+    shutil.copy2(wheel_cache / 'requirements.txt', locked)
 
+
+def prepare_wheelhouse(cache, uv, python, python_version, locked, env):
     # Build source-only dependencies once on the maintainer's machine. All user
     # installations subsequently use these exact wheels, without an index or compiler.
-    key = hashlib.sha256((sha256(locked) + python_version).encode()).hexdigest()
-    wheel_cache = cache / 'wheels' / key
-    if not (wheel_cache / '.ready').is_file():
-        import uuid
-        work = cache / ('wheel-build-' + uuid.uuid4().hex)
-        work.mkdir()
-        requirements = work / 'locked.txt'
-        shutil.copy2(locked, requirements)
-        run([uv, 'venv', '--python', python, work / 'env'])
-        run([uv, 'pip', 'install', '--python', work / 'env/Scripts/python.exe',
-             'pip==25.3', 'setuptools==69.5.1', 'wheel==0.45.1'])
-        run([work / 'env/Scripts/python.exe', '-I', '-m', 'pip', 'wheel', '--no-deps',
-             '--no-input', '--disable-pip-version-check', '--cache-dir', cache / 'pip',
-             '--no-build-isolation',
-             '--require-hashes', '-r', requirements, '--wheel-dir', work / 'wheels'])
-        # Never replace or delete an interrupted build; keep it for inspection.
-        wheel_cache.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(work / 'wheels', wheel_cache, dirs_exist_ok=True)
-        (wheel_cache / '.ready').write_text('ok', encoding='utf-8')
-    wheels = output / 'wheels'
-    wheels.mkdir()
-    requirements = []
-    for wheel in sorted(wheel_cache.glob('*.whl')):
-        shutil.copy2(wheel, wheels / wheel.name)
-        with zipfile.ZipFile(wheel) as archive:
-            metadata_path = next(n for n in archive.namelist() if n.endswith('.dist-info/METADATA'))
-            metadata = BytesParser().parsebytes(archive.read(metadata_path))
-        requirements.append(f"{metadata['Name']}=={metadata['Version']} --hash=sha256:{sha256(wheel)}")
-    if not requirements:
-        raise RuntimeError('离线依赖包为空')
-    (output / 'requirements.txt').write_text('\n'.join(requirements) + '\n', encoding='utf-8')
+    build_tools = ['pip==25.3', 'setuptools==69.5.1', 'wheel==0.45.1']
+
+    def signature():
+        inputs = [sha256(locked), python_version, get_platform(), build_tools]
+        return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+    def build_wheels(pending):
+        wheels = pending / 'wheels'
+        wheels.mkdir(parents=True)
+        # Only wheels and their exact hashes are published. Never share a venv.
+        with TemporaryDirectory(dir=pending) as work:
+            interpreter = Path(work) / 'Scripts/python.exe'
+            run([uv, 'venv', '--python', python, work], env=env)
+            run([uv, 'pip', 'install', '--python', interpreter, *build_tools], env=env)
+            run([interpreter, '-I', '-m', 'pip', 'wheel', '--no-deps',
+                 '--no-input', '--disable-pip-version-check', '--cache-dir', local_directory(cache / 'tools/pip'),
+                 '--no-build-isolation', '--require-hashes', '-r', locked, '--wheel-dir', wheels], env=env)
+        requirements = []
+        for wheel in sorted(wheels.glob('*.whl')):
+            with zipfile.ZipFile(wheel) as archive:
+                metadata_path = next(n for n in archive.namelist() if n.endswith('.dist-info/METADATA'))
+                metadata = BytesParser().parsebytes(archive.read(metadata_path))
+            requirements.append(f"{metadata['Name']}=={metadata['Version']} --hash=sha256:{sha256(wheel)}")
+        if not requirements:
+            raise RuntimeError('离线依赖包为空')
+        (pending / 'requirements.txt').write_text('\n'.join(requirements) + '\n', encoding='utf-8')
+
+    return cached_output(cache / 'build/wheels', signature, 'requirements.txt', build_wheels)
 
 
 def application_filter(directory, names):
@@ -183,4 +194,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.system_uv and args.mode != 'online':
         parser.error('--system-uv 仅适用于轻量包')
-    build_bundle(args.output.resolve(), args.cache.resolve(), args.uv.resolve(), args.mode, args.system_uv)
+    build_bundle(args.output.resolve(), local_directory(args.cache.absolute()), args.uv.resolve(), args.mode, args.system_uv)

@@ -10,15 +10,16 @@ const assert = require('assert/strict');
 const { spawn } = require('child_process');
 const { prepareRuntime, verifyBundle } = require('../runtime.cjs');
 const { saveRuntimeSettings } = require('../runtime-settings.cjs');
-const { archiveTestResults, outputDirectory, removeScratch } = require('./output.cjs');
-const { cache } = require('../build-inputs.cjs');
+const { scratchDirectory } = require('./output.cjs');
+const { connectStream, describeFailure, redact } = require('../diagnostics.cjs');
+const { toolCache } = require('../cache-root.cjs');
 
 const arg = (name, fallback) => {
   const offset = process.argv.indexOf(name);
   return offset < 0 ? fallback : process.argv[offset + 1];
 };
 
-async function runSmoke(bundle, scratch, destination) {
+async function runSmoke(bundle, scratch) {
   const data = path.join(scratch, 'data');
   const configRoot = path.join(scratch, 'config');
   const manifest = JSON.parse(await fs.readFile(path.join(bundle, 'bundle.json')));
@@ -49,14 +50,15 @@ async function runSmoke(bundle, scratch, destination) {
       try {
         await new Promise((resolve, reject) => {
           const child = spawn(path.resolve(executable), ['--smoke'], { env, windowsHide: true });
-          for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => {
-            logs.push(chunk.toString()); process.stdout.write(chunk);
+          for (const stream of [child.stdout, child.stderr]) connectStream(stream, line => {
+            logs.push(line + '\n');
+            console.log(line);
           });
           child.once('error', reject);
           child.once('close', code => code === 0 ? resolve() : reject(new Error('真实应用启动失败：' + code)));
         });
       } finally {
-        await fs.writeFile(path.join(destination, `launch-${attempt + 1}.log`), logs.join(''));
+        await fs.writeFile(path.join(scratch, `launch-${attempt + 1}.log`), logs.join(''));
       }
       assert.ok(logs.join('').includes('SMOKE OK'));
     }
@@ -75,30 +77,18 @@ async function runSmoke(bundle, scratch, destination) {
 
 async function main() {
   const bundle = path.resolve(arg('--bundle'));
-  process.env.UV_CACHE_DIR ||= path.join(cache, 'uv');
-  archiveTestResults();
-  const destination = await fs.mkdtemp(path.join(await outputDirectory('results', 'online-smoke'), 'run-'));
-  console.log('启动验证报告：' + destination);
-  const scratch = await fs.mkdtemp(path.join(await outputDirectory('tmp'), 'online-smoke-'));
+  process.env.UV_CACHE_DIR ||= path.join(toolCache, 'uv');
+  const scratch = scratchDirectory('online-smoke-', ['result.json', 'launch-*.log', 'data/desktop-setup.log']);
   let report;
-  let failure;
   try {
-    report = await runSmoke(bundle, scratch, destination);
+    report = await runSmoke(bundle, scratch);
   } catch (error) {
-    failure = error;
-    report = { bundle, status: 'error', error: error.stack || String(error) };
+    report = { status: 'error', error: describeFailure(error) };
+    throw error;
   } finally {
-    try {
-      await fs.copyFile(path.join(scratch, 'data/desktop-setup.log'), path.join(destination, 'desktop-setup.log'))
-        .catch(error => { if (error.code !== 'ENOENT') throw error; });
-    } finally {
-      await removeScratch(scratch);
-    }
+    await fs.writeFile(path.join(scratch, 'result.json'), JSON.stringify(report, null, 2));
   }
-  await fs.writeFile(path.join(destination, 'result.json'), JSON.stringify(report, null, 2));
-  await fs.writeFile(path.join(destination, '.complete'), '');
-  if (failure) throw failure;
-  console.log('ONLINE_SMOKE_OK ' + destination);
+  console.log('ONLINE_SMOKE_OK');
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().catch(error => { console.error(redact(error)); process.exitCode = 1; });

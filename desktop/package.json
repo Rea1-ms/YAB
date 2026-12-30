@@ -11,10 +11,14 @@
     "node": "24.x"
   },
   "scripts": {
-    "start": "electron .",
-    "smoke": "electron . --smoke",
-    "test": "node test/output.cjs && node --test --test-concurrency=1 test/*.test.cjs",
-    "test:web": "node test/output.cjs && node --test --test-concurrency=1 test/web-*.test.cjs test/config-navigation.test.cjs",
+    "start": "node electron-cli.cjs .",
+    "smoke": "node electron-cli.cjs . --smoke",
+    "test": "node test/run.cjs",
+    "test:web": "node test/run.cjs --web",
+    "test:nsis": "node test/run.cjs --nsis",
+    "cache:status": "node cache.cjs status",
+    "cache:prune": "node cache.cjs prune",
+    "cache:clean": "node cache.cjs clean",
     "pack": "node build.cjs --dir",
     "dist": "node build.cjs",
     "pack:lite": "node build.cjs --lite --dir",

@@ -1,73 +1,58 @@
 'use strict';
 
-const fs = require('node:fs/promises');
+const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { after } = require('node:test');
+require('../cache-root.cjs').configureToolCache();
+const { describeFailure } = require('../diagnostics.cjs');
+const { createRun, finishRun, manageTests, prune } = require('./test-scratch.cjs');
 
-const root = path.resolve(__dirname, '../..');
+const reports = new Map();
+let directory;
 
-async function outputDirectory(...parts) {
-  let directory = await fs.realpath(root);
-  for (const part of ['develop_tools', 'out', ...parts]) {
-    directory = path.join(directory, part);
-    await fs.mkdir(directory).catch(error => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-    const entry = await fs.lstat(directory);
-    if (!entry.isDirectory() || entry.isSymbolicLink()) {
-      throw new Error('测试输出必须保存在项目目录内：' + directory);
+// Node 24 sets the final test-file exit code after the root `after` hook.
+// Exit callbacks are synchronous, including when this file runs without run.cjs.
+function finish(code) {
+  if (!code) return finishRun(directory);
+  const cases = [];
+  for (const [name, item] of reports) {
+    if (item.context?.passed) {
+      reports.delete(name);
+      continue;
     }
+    const error = item.context?.error;
+    cases.push({ name, error: error && describeFailure(error.cause ?? error) });
   }
-  return directory;
+  const destination = finishRun(directory, relative => {
+    const [name, ...parts] = relative.split(path.sep);
+    return reports.get(name)?.patterns.some(pattern => path.matchesGlob(parts.join('/'), pattern));
+  }, { code, cases });
+  console.error('桌面回归失败现场：' + destination);
+  prune();
 }
 
-async function removeScratch(directory) {
-  const resolved = await fs.realpath(directory).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-  if (!resolved) return;
-  if (resolved !== directory) throw new Error('测试临时目录位置已变更：' + directory);
-  await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-}
-
-function archiveTestResults() {
-  const python = path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-  const result = spawnSync(python, ['-B', '-m', 'develop_tools.test_output'], { cwd: root, stdio: 'inherit' });
-  if (result.error && result.error.code !== 'ENOENT') console.warn(result.error);
-}
-
-async function saveReports(directory, patterns) {
-  let destination;
-  for await (const filename of fs.glob(patterns, { cwd: directory })) {
-    const source = path.join(directory, filename);
-    if (!(await fs.lstat(source)).isFile() || await fs.realpath(source) !== source) continue;
-    destination ||= await fs.mkdtemp(path.join(await outputDirectory('results', 'desktop-tests'),
-      'run-' + path.basename(directory) + '-'));
-    const target = path.join(destination, filename);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.copyFile(source, target);
+function scratchDirectory(prefix, patterns) {
+  if (!/^[\w-]+$/.test(prefix)) throw new Error('无效的测试目录前缀');
+  if (!directory) {
+    prune();
+    const keep = process.env.YAB_KEEP_TEST_SCRATCH === '1' || process.argv.includes('--keep');
+    directory = createRun(keep);
+    if (keep) console.log('保留桌面回归临时目录：' + directory);
+    else process.once('exit', finish);
   }
-  if (destination) {
-    await fs.writeFile(path.join(destination, '.complete'), '');
-    console.log('桌面回归报告：' + destination);
-  }
+  const scratch = fs.mkdtempSync(path.join(directory, prefix));
+  reports.set(path.basename(scratch), { patterns });
+  return scratch;
 }
 
 function testDirectories(reportPatterns = []) {
-  const directories = [];
-  after(() => Promise.all(directories.map(async directory => {
-    if (reportPatterns.length) await saveReports(directory, reportPatterns);
-    if (process.env.YAB_KEEP_TEST_SCRATCH === '1') console.log('保留桌面回归临时目录：' + directory);
-    else await removeScratch(directory);
-  })));
   return async prefix => {
-    const directory = await fs.mkdtemp(path.join(await outputDirectory('tmp'), prefix));
-    directories.push(directory);
-    return directory;
+    const scratch = scratchDirectory(prefix, reportPatterns);
+    const item = reports.get(path.basename(scratch));
+    // Bind to the current test, including when several tests run concurrently.
+    after(context => { item.context = context; });
+    return scratch;
   };
 }
 
-if (require.main === module) archiveTestResults();
-
-module.exports = { archiveTestResults, outputDirectory, removeScratch, testDirectories };
+module.exports = { manageTests, scratchDirectory, testDirectories };

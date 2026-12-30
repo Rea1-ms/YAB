@@ -1,14 +1,12 @@
 """Build the source checkout's WebUI, reusing packaged assets when present."""
 
 import argparse
-from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
+from pathlib import Path
 
 from core.distribution import is_distribution
-
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -18,7 +16,7 @@ def _supports_node(version):
 
 
 def frontend_inputs(webapp):
-    inputs = [webapp / name for name in ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'index.html',
+    inputs = [webapp / name for name in ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'index.html', 'build.mjs',
                                          'vite.config.ts', 'svelte.config.js', 'tsconfig.json')]
     inputs.extend((webapp / 'src').rglob('*'))
     inputs.extend((webapp / 'public').rglob('*'))
@@ -52,6 +50,8 @@ def ensure_frontend(root=None, force=False, destination=None):
     build_args = ['run', 'build', '--emptyOutDir', 'false']
     if destination is not None:
         build_args += ['--outDir', str(destination)]
+    elif force:
+        build_args = ['exec', 'vite', 'build', '--emptyOutDir', 'false']
     for args in (['install', '--frozen-lockfile'], build_args):
         subprocess.run([pnpm] + args, cwd=webapp, check=True)
     if not index.is_file():
