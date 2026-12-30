@@ -8,10 +8,12 @@
 pnpm -C webapp install --frozen-lockfile
 pnpm -C webapp run format
 pnpm -C webapp run verify
+pnpm -C webapp test
+uv run python -B develop_tools/generate_webapp_types.py --check
 pnpm -C webapp build --emptyOutDir false
 ```
 
-`format`（格式化）会改写前端文件。`verify`（统一检查）依次运行 Prettier（格式检查）、ESLint（静态规则检查）和 Svelte 检查工具（组件与类型检查）。生成的翻译词典目录 `webapp/src/lib/i18n/locales` 跳过格式与静态规则检查，TypeScript（类型语言）仍会检查它。手动补译写进 `overrides.ts`（翻译补充文件）。
+`format`（格式化）会改写前端文件。`verify`（统一检查）依次运行 Prettier（格式检查）、ESLint（静态规则检查）和 Svelte 检查工具（组件与类型检查）。生成的翻译词典目录 `webapp/src/shared/i18n/locales` 跳过格式与静态规则检查，TypeScript（类型语言）仍会检查它。手动补译写进 `overrides.ts`（翻译补充文件）。
 
 桌面自动发版在构建各发行变体之前按锁文件安装前端依赖并运行 `verify`（统一检查）。复用已有产物时也会运行，检查失败会中止发版构建。
 
@@ -19,7 +21,13 @@ pnpm -C webapp build --emptyOutDir false
 
 ## 页面与组件
 
-`App.svelte`（应用入口）协调路由、当前配置和订阅。`Sidebar.svelte`（侧栏）维护导航和语言选择，`ProfileControls.svelte`（配置操作）维护配置选择、菜单与弹窗。页面共用的布局与控件放在 `webapp/src/lib/components`（组件目录），页面自己的业务操作留在页面或对应状态模块。
+应用入口和路由放在 webapp/src/app（应用目录），pages（页面目录）负责组合视图。配置、调度、运行、日志、设置、插件和更新各自的控件与操作放在 features（业务目录）。shared（共享目录）提供通信、公共控件、样式、翻译和工具。
+
+页面按需读取目录缓存，订阅由应用随当前配置创建和释放。进入全局页时暂停配置订阅，切回后重新读取。删除配置后清理该目录的缓存、草稿和页面位置。只在编辑真实配置字段时登记草稿。调度时间、网页端口、搜索和候选输入不会暂停主配置保存。
+
+颜色、字号、间距、圆角、控件高度和动画时长沿用 shared/styles/tokens.css（主题变量）。分栏断点及页面宽度在 shared/ui/layout.ts（布局参数）统一维护。检查宽窄窗口时同时验证减少动态效果的系统设置。
+
+`App.svelte`（应用入口）协调路由、当前配置和订阅。`Sidebar.svelte`（侧栏）维护导航和语言选择，`ProfileControls.svelte`（配置操作）维护配置选择、菜单与弹窗。页面共用的布局与控件放在 `webapp/src/shared/ui`（组件目录），页面自己的业务操作留在页面或对应状态模块。
 
 六个页面共用 `PageLayout.svelte`（页面布局模板），统一页头、边距和页面滚动。调度、配置、设置和高级页使用居中容器，最大宽度为 1440 像素。首页和更新与帮助使用全宽。首页省略页头，运行日志填满剩余高度。各页使用共用的卡片间距。
 
@@ -65,6 +73,14 @@ pnpm -C webapp build --emptyOutDir false
 
 ## 后端请求
 
-在 `webapp/src/lib/api.ts`（请求入口）维护主题、操作名称、请求参数和返回类型，共用的数据类型放在 `types.ts`（类型文件）。页面、组件和状态操作通过请求入口调用后端。连接与重连由 `ws.ts`（通信客户端）处理，`stores.ts`（状态模块）管理订阅。新增请求或更改参数时，同时核对后端实现及实际收发。
+修改默认配置、事件、面板或接口注册后，在仓库根目录运行 uv run python -B develop_tools/generate_webapp_types.py（生成网页类型），提交生成结果。加 --check（只检查）可在不修改文件的情况下发现差异。动态字段在使用时按实际值检查。网络请求共用 15 秒超时，测试推送为 60 秒。
+
+前端单元测试使用支持直接加载类型文件的 Node.js（运行环境，建议 24 版）。桌面端在 desktop（桌面目录）运行以下命令，使用隔离配置和模拟任务检查控件、配置保存、导航及宽窄布局。
+
+```sh
+node --test --test-concurrency=1 test/web-components.test.cjs test/web-integration.test.cjs test/config-navigation.test.cjs test/web-visual.test.cjs
+```
+
+在 `webapp/src/shared/api/api.ts`（请求入口）维护主题、操作名称、请求参数和返回类型，共用的数据类型放在 `types.ts`（类型文件）。页面、组件和状态操作通过请求入口调用后端。连接与重连由 `ws.ts`（通信客户端）处理，`stores.ts`（状态模块）管理订阅。新增请求或更改参数时，同时核对后端实现及实际收发。
 
 普通请求失败时给出提示并返回 `undefined`（失败标记），无数据的成功响应使用 `null`（空值）。资产轮询由调用方静默处理错误，避免重复提示。
