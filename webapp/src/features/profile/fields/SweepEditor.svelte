@@ -43,7 +43,7 @@
   // 自由文本草稿：未编辑时跟随远端
   $effect(() => {
     const r = remote;
-    if (!focused && !edited) draft = r;
+    if (!focused && !edited) draft = editor(dir).getDraftText(configKey) ?? r;
   });
 
   // —— 添加行 ——
@@ -85,7 +85,7 @@
       .map((x) => x.replace(/\s+/g, ''))
       .filter((x) => x !== '')
       .join(',');
-    const unchanged = editor(dir).trackDraft(configKey, cleaned);
+    const unchanged = editor(dir).trackDraft(configKey, cleaned, raw);
     const current = ++revision;
     edited = true;
     autoSave.schedule(async () => {

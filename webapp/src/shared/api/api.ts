@@ -1,10 +1,12 @@
 import { tNow } from '../i18n';
 import { toast } from '../utils/toast';
 import { requestJson } from './request';
+import { diagnostics } from './runtime';
 import type {
   AssetsData,
   ConfigArgs,
   ConfigWriteMethod,
+  EventItem,
   EventPatch,
   HelpLangEntry,
   LogEntry,
@@ -34,6 +36,7 @@ export const api = {
       '/api/diagnostics',
       { cache: 'no-store', redirect: 'error' },
       '无法读取系统日志',
+      diagnostics,
     ),
   profiles: {
     create: (name: string) => request<null>('ConfigScan', 'add', { name }),
@@ -59,11 +62,19 @@ export const api = {
       ),
   },
   schedule: {
-    set: (dir: string, task: string, patch: EventPatch) =>
-      request<null>(`EventConfig:${dir}`, 'set_event', { func_name: task, patch }),
-    enableAll: (dir: string, enabled: boolean) =>
-      request<null>(`EventConfig:${dir}`, 'enable_all', { enabled }),
-    refreshAll: (dir: string) => request<null>(`EventConfig:${dir}`, 'refresh_all'),
+    set: (dir: string, item: EventItem, patch: EventPatch) =>
+      request<null | { conflict: EventItem[] }>(`EventConfig:${dir}`, 'set_event', {
+        func_name: item.func_name,
+        revision: item._revision,
+        patch,
+      }),
+    enableAll: (dir: string, enabled: boolean, revisions: Record<string, string>) =>
+      request<null | { conflict: EventItem[] }>(`EventConfig:${dir}`, 'enable_all', {
+        enabled,
+        revisions,
+      }),
+    refreshAll: (dir: string, revisions: Record<string, string>) =>
+      request<null | { conflict: EventItem[] }>(`EventConfig:${dir}`, 'refresh_all', { revisions }),
   },
   devices: {
     list: () => request<string[]>('Meta', 'autosearch_adb'),

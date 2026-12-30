@@ -11,11 +11,10 @@ $PSNativeCommandUseErrorActionPreference = $false
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 # 本机运行配置显式使用已有工具，不修改系统环境或下载新环境。
 $toolDirectories = @(
-    (Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin')
     (Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links')
     'D:/nodejs/npm/global'
 )
-$env:Path = ($toolDirectories -join [IO.Path]::PathSeparator) + [IO.Path]::PathSeparator + $env:Path
+$env:Path += [IO.Path]::PathSeparator + ($toolDirectories -join [IO.Path]::PathSeparator)
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHONDONTWRITEBYTECODE = '1'
@@ -39,8 +38,7 @@ function Initialize-YabDependencies {
 }
 
 function Test-YabProject {
-    Invoke-YabCommand pnpm.cmd --dir webapp run check
-    Invoke-YabCommand pnpm.cmd --dir desktop test
+    Invoke-YabCommand pnpm.cmd --dir webapp run verify:all
 }
 
 function Build-YabDistribution {

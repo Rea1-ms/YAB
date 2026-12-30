@@ -176,7 +176,7 @@
 先准备前端和桌面目录的锁文件依赖。后端使用项目已有的 Python 3.11（运行环境）虚拟环境。
 
 1. 在项目根目录运行 `.venv/Scripts/python.exe -B -m unittest -q develop_tools.test.test_webui_runtime develop_tools.test.test_webui_access develop_tools.test.test_adb_devices develop_tools.test.test_webui_settings`（后端回归）。
-2. 在前端目录运行 `pnpm run verify`（格式、静态规则和类型检查）与 `pnpm build --emptyOutDir false`（保留旧产物的网页构建）。
+2. 使用 Node.js 24，在前端目录运行 `pnpm run verify`（格式、静态规则、类型检查、单元测试和接口类型漂移检查）与 `pnpm build --emptyOutDir false`（保留旧产物的网页构建）。
 3. 在桌面目录运行 `pnpm test`（桌面回归）。安装器检查使用真实编译器，隐藏浏览器检查使用前端的 TypeScript（类型语言）依赖；不安装程序或删除真实数据。
 4. 涉及发行内容时运行 `pnpm run dist`（完整发行构建），确认安装包和完整压缩包都已生成。仅修改本文档时无需重复打包。
 5. 使用隔离配置验证完整压缩包的离线首启、识别就绪、再次启动、配置持久化和环境复用；监听变更还要检查修改端口后重启、认证及实际网页通信。不要连接用户设备或复用真实账号配置。

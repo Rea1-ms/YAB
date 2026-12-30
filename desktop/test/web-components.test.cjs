@@ -39,6 +39,19 @@ function componentTest(name, component, props, check) {
   }, scratch => bundle ??= buildComponents(scratch));
 }
 
+componentTest('conflict-sensitive-comparison', 'ConflictPanel', `{
+  dir:'account', rows:[{ key:'push_onepush',base:'private-before',latest:'private-new',mine:'private-edit'},
+    { key:'custom',base:{token:'private-nested'},latest: 11,mine: 22 }],onresolve:keep=>calls.push(keep)
+}`,async ({run,until,click})=>{
+  await click('aside summary');
+  await until('document.querySelector("aside details[open]")?.textContent.includes("22")');
+  const text=await run('document.querySelector("aside").textContent');
+  assert.match(text,/push_onepush/);
+  assert.match(text,/11/);
+  assert.doesNotMatch(text,/private-/);
+  await click('aside button.primary');
+  assert.deepEqual(await run('calls'),[true]);
+});
 componentTest('field-failure-and-retry', 'TextField', `{
   value: 'original', onSave: value => {
     calls.push(value);

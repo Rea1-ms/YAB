@@ -1,6 +1,7 @@
 <script lang="ts">
   import Switch from '../../shared/ui/Switch.svelte';
   import PluginValue from './PluginValue.svelte';
+  import { isSensitive } from '../../shared/utils/privacy';
   import { locale, t } from '../../shared/i18n';
   import { label, initialValue, type Field, type Values } from './plugins';
   let {
@@ -8,12 +9,14 @@
     title,
     value,
     required = false,
+    sensitive = false,
     onchange,
   }: {
     field: Field;
     title: string;
     value: unknown;
     required?: boolean;
+    sensitive?: boolean;
     onchange: (next: unknown, typing?: boolean) => void;
   } = $props();
   const id = $props.id();
@@ -63,6 +66,7 @@
           <PluginValue
             field={child}
             title={label(child.title, $locale) || key}
+            sensitive={sensitive || isSensitive(key)}
             value={object[key]}
             required={field.required?.includes(key)}
             onchange={(v, typing) => onchange({ ...object, [key]: v }, typing)}
@@ -73,6 +77,7 @@
           <div class="item">
             <PluginValue
               field={field.items}
+              {sensitive}
               title={label(field.items.title, $locale) || String(i + 1)}
               required
               value={row}
@@ -173,6 +178,8 @@
           aria-describedby={hint}
           class="input"
           {required}
+          type={sensitive ? 'password' : 'text'}
+          autocomplete={sensitive ? 'new-password' : undefined}
           minlength={field.minLength}
           maxlength={field.maxLength}
           value={String(value ?? '')}

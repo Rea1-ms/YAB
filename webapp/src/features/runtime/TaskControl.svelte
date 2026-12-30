@@ -6,7 +6,7 @@
   import { t, tNow } from '../../shared/i18n';
   import { collapse } from '../../shared/utils/motion';
   import { connected, meta } from '../../shared/api/connection';
-  import { getDirStores } from '../profile/stores';
+  import { getRuntime } from './state';
   import { toast } from '../../shared/utils/toast';
 
   let {
@@ -16,7 +16,7 @@
     toggleAssets,
   }: { dir: string; assetsId: string; assetsHidden: boolean; toggleAssets: () => void } = $props();
   // svelte-ignore state_referenced_locally
-  const { state: stateStore } = getDirStores(dir);
+  const stateStore = getRuntime(dir);
   const queuePreviewSize = 4;
   const queueId = $props.id();
   let taskInput = $state('');

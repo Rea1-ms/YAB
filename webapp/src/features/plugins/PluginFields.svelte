@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import PluginValue from './PluginValue.svelte';
+  import { isSensitive } from '../../shared/utils/privacy';
   import { locale } from '../../shared/i18n';
   import { initialValue, label, type Field, type Values } from './plugins';
   let {
@@ -33,6 +34,7 @@
   <PluginValue
     {field}
     title={label(field.title, $locale) || key}
+    sensitive={isSensitive(key)}
     value={draft[key]}
     required={schema.required?.includes(key)}
     onchange={(v, typing) => {

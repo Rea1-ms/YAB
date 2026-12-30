@@ -160,7 +160,9 @@ class ConfigMigrationTests(unittest.TestCase):
         scheduler = Scheduler(None, str(self.folder), supported_tasks={'restart'})
         self.assertEqual(scheduler.funcs, ['restart'])
         service = BaasService(Mock())
-        service.event_set('account', {'func_name': 'restart', 'patch': {'enabled': False}})
+        restart = next(e for e in service.provide_event_config('account') if e['func_name'] == 'restart')
+        service.event_set('account', {'func_name': 'restart', 'revision': restart['_revision'],
+                                      'patch': {'enabled': False}})
         scheduler.systole('restart', next_time=60, force_task=True)
 
         saved = json.loads(self.events.read_bytes())
@@ -174,7 +176,9 @@ class ConfigMigrationTests(unittest.TestCase):
         scheduler = Scheduler(None, str(self.folder), supported_tasks={'restart'})
         tick = 1_800_000_000
         service = BaasService(Mock())
-        service.event_set('account', {'func_name': 'restart', 'patch': {'next_tick': tick}})
+        restart = next(e for e in service.provide_event_config('account') if e['func_name'] == 'restart')
+        service.event_set('account', {'func_name': 'restart', 'revision': restart['_revision'],
+                                      'patch': {'next_tick': tick}})
         edited = self.events.read_bytes()
 
         execution_time = scheduler.systole('restart', next_time=60, force_task=True)

@@ -14,11 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _supports_node(version):
-    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', version.strip())
-    if match is None:
-        return False
-    major, minor, _ = map(int, match.groups())
-    return (major == 20 and minor >= 19) or (major == 22 and minor >= 12) or major >= 24
+    return re.fullmatch(r'v?24\.\d+\.\d+', version.strip()) is not None
 
 
 def frontend_inputs(webapp):
@@ -45,10 +41,10 @@ def ensure_frontend(root=None, force=False, destination=None):
         raise RuntimeError('缺少网页源文件，请使用完整源码或发行包')
     node = shutil.which('node')
     if not node:
-        raise RuntimeError('源码启动需要 Node.js（网页构建运行环境），请安装后重新打开终端')
+        raise RuntimeError('源码启动需要 Node.js 24（网页构建运行环境），请安装后重新打开终端')
     version = subprocess.check_output([node, '--version'], text=True).strip()
     if not _supports_node(version):
-        raise RuntimeError(f'当前 Node.js 版本 {version} 不支持 Vite 8，请安装 22.12 以上的 22 系列或 24 以上版本')
+        raise RuntimeError(f'当前 Node.js 版本为 {version}，请使用 Node.js 24 构建网页')
     pnpm = shutil.which('pnpm')
     if not pnpm:
         raise RuntimeError('源码启动需要 pnpm（前端依赖管理工具），请安装后重新打开终端，版本可自行选择')

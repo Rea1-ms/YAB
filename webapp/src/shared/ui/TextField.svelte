@@ -6,6 +6,7 @@
     value,
     onSave,
     onEdit,
+    recovered,
     placeholder = '',
     type = 'text',
     id,
@@ -18,6 +19,7 @@
     /** 记录本次输入，返回无需发写请求时的收尾回调。 */
     onEdit?: (raw: string) => () => Promise<boolean>;
     placeholder?: string;
+    recovered?: string;
     type?: string;
     id?: string;
     name?: string;
@@ -34,7 +36,7 @@
 
   $effect(() => {
     const r = remote;
-    if (!focused && !edited) draft = r;
+    if (!focused && !edited) draft = recovered ?? r;
   });
 
   function edit(raw: string): void {

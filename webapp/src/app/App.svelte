@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from 'svelte/store';
-  import { watchProfiles, subscribeProfile } from './subscriptions';
+  import { watchProfiles, subscribeProfile, subscribeConfig } from './subscriptions';
   import { providePageLocation } from '../shared/utils/page-memory';
   import Sidebar from './Sidebar.svelte';
   import ConfigConflict from '../features/profile/ConfigConflict.svelte';
@@ -55,12 +55,13 @@
   const currentName = $derived(selected?.name ?? dir);
   const configError = $derived(selected?.error);
 
-  const active = $derived(routeDir && !configError ? editor(dir) : null);
+  const active = $derived(dir && !configError ? editor(dir) : null);
   const generation = $derived(active?.generation);
-  const profile = $derived(active ? getDirStores(dir) : undefined);
+  const profile = $derived(routeDir && active ? getDirStores(dir) : undefined);
   const panels = $derived(profile?.panels);
   const args = $derived(profile?.args);
-  const events = $derived(profile?.events);
+  import { getEvents } from '../features/scheduler/state';
+  const events = $derived(profile ? getEvents(dir) : undefined);
   let notices = $state.raw<PanelNotices>(new Map());
   let tasks = $state.raw<ReadonlyMap<string, ItemNotice>>(new Map());
   let pages = $state.raw<Record<string, { unread: boolean; attention: boolean }>>({});
@@ -119,6 +120,9 @@
   });
 
   // 切换激活配置：订阅/退订对应 topic；进入全局页时退订全部
+  $effect(() => {
+    if (dir && !configError) return subscribeConfig(dir);
+  });
   $effect(() => {
     if (routeDir && !configError) return subscribeProfile(routeDir);
   });

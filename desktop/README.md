@@ -26,8 +26,8 @@ postinstall，`pnpm install` 只装 JS 包；**平台二进制在第一次运行
 
 ## 开发运行
 
-前置：仓库根执行过 `uv sync --python 3.11`（存在 `.venv`），且 `webapp/dist/index.html`
-已构建（`uv run python -m server.frontend`，或任由首次启动自动构建）。
+请使用 Node.js 24 和 pnpm。在仓库根目录执行 `uv sync --python 3.11` 创建 `.venv`，
+再用 `uv run python -m server.frontend` 构建网页，或让首次启动自动构建。
 
 ```powershell
 # 方式一：仓库根执行
@@ -124,8 +124,8 @@ CI 建议先构建前端再跑 smoke。冒烟模式不申请单实例锁，可�
 
 ## 构建 Windows（视窗系统）安装包
 
-目前支持 64 位系统。先准备好 Python 3.11（后端运行环境）、Node.js（前端构建运行环境）
-和 pnpm（前端依赖管理工具）。前端运行环境建议使用 22.12 以上的 22 系列或 24 以上版本。
+目前支持 64 位系统。先准备好 Python 3.11（后端运行环境）、Node.js 24（前端构建运行环境）
+和 pnpm（前端依赖管理工具）。
 
 首次构建前，按主说明中的源码启动方式运行一次，等左下角 OCR（文字识别）指示灯变绿，
 再回到终端按 Ctrl+C（中断运行）退出服务，确保识别程序和模型已经准备完成。
@@ -353,8 +353,7 @@ latest-lite-system.yml（系统工具轻量包清单），文件摘要由构建�
 uv sync --locked
 pnpm -C webapp install --frozen-lockfile
 pnpm -C desktop install --frozen-lockfile
-pnpm -C webapp run verify
-pnpm -C desktop test
+pnpm -C webapp run verify:all
 ```
 
 然后分别构建三种安装包。`build.cjs`（桌面构建入口）会自动准备网页、后端发行目录、安装器、分块清单和更新清单：

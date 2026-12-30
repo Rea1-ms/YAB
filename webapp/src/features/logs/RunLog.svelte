@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { redact } from '../../shared/utils/privacy';
   import { api } from '../../shared/api/api';
   import { t, tNow } from '../../shared/i18n';
   import { toast } from '../../shared/utils/toast';
@@ -19,6 +20,17 @@
   const systemId = (row: LogEntry) => row.id ?? JSON.stringify([row.t, row.l, row.m]);
   const levels = ['全部等级', '普通信息', '警告', '错误', '严重错误'];
   const keyword = $derived(query.trim().toLowerCase());
+  // 日志只追加或整批替换。相同记录只脱敏一次，离开缓存后可随原记录释放。
+  const sanitized = new WeakMap<LogEntry, LogEntry>();
+  function safeEntry(row: LogEntry) {
+    let entry = sanitized.get(row);
+    if (!entry) {
+      const m = redact(row.m);
+      entry = m === row.m ? row : { ...row, m };
+      sanitized.set(row, entry);
+    }
+    return entry;
+  }
   const visible = $derived(
     (system ?? entries)
       .filter(
@@ -26,14 +38,8 @@
           !(system ? systemClear.has(systemId(row)) : cleared.has(row.id ?? row)) &&
           (!level || level === row.l),
       )
-      .map((row) => ({
-        ...row,
-        m: row.m.replace(
-          /(?:password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|(?:\b(?:key|auth|config|headers|params)\b|配置)["']?\s*[:=]|(?:https?|socks5?|wss?|ftp):\/\/|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8})[\s\S]*/i,
-          '[***]',
-        ),
-      }))
-      .filter(({ m }) => m.toLowerCase().includes(keyword)),
+      .map(safeEntry)
+      .filter(({ m }) => !keyword || m.toLowerCase().includes(keyword)),
   );
   const content = $derived(visible.map(({ t, m }) => `${formatTime(t)}  ${m}`).join('\n'));
 

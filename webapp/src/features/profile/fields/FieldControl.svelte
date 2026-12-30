@@ -70,7 +70,8 @@
   />
 {:else if field.type === 'text'}
   <TextField
-    onEdit={(raw) => editor(dir).trackDraft(fieldKey(field), raw)}
+    recovered={editor(dir).getDraftText(fieldKey(field))}
+    onEdit={(raw) => editor(dir).trackDraft(fieldKey(field), raw, raw)}
     {id}
     {descriptionId}
     {value}
@@ -78,7 +79,8 @@
   />
 {:else if field.type === 'number'}
   <NumberField
-    onEdit={() => editor(dir).trackDraft(fieldKey(field), value)}
+    recovered={editor(dir).getDraftText(fieldKey(field))}
+    onEdit={(raw) => editor(dir).trackDraft(fieldKey(field), value, raw)}
     {id}
     {descriptionId}
     {value}
@@ -137,7 +139,8 @@
   />
 {:else if field.type === 'student_text'}
   <StudentText
-    onEdit={() => editor(dir).trackDraft(fieldKey(field), value)}
+    recovered={editor(dir).getDraftText(fieldKey(field))}
+    onEdit={(raw) => editor(dir).trackDraft(fieldKey(field), value, raw)}
     {id}
     {descriptionId}
     options={toPlainStrings(field.options)}

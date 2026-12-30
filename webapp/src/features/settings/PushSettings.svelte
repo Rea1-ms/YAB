@@ -18,10 +18,9 @@
   import { setConfigValue } from '../profile/stores';
   import { t, tNow } from '../../shared/i18n';
   import { toast } from '../../shared/utils/toast';
-  import { collapse } from '../../shared/utils/motion';
+  import PushChannelParams from './PushChannelParams.svelte';
   import AccordionCard from '../../shared/ui/AccordionCard.svelte';
   import SaveStatus from '../../shared/ui/SaveStatus.svelte';
-  import Icon from '../../shared/ui/Icon.svelte';
   import Switch from '../../shared/ui/Switch.svelte';
   import type { ConfigArgs, PushChannel } from '../../shared/api/types';
   import type { PushDraft, PushEditor } from './settings-drafts.svelte';
@@ -82,27 +81,6 @@
   }
 
   onDestroy(flush);
-
-  const labels: Record<string, string> = {
-    device_key: '设备密钥',
-    endpoint: '服务地址',
-    token: '访问令牌',
-    webhook: '机器人地址',
-    pushkey: '推送密钥',
-    key: '密钥或机器人地址',
-    sckey: '推送密钥',
-    sctkey: '推送密钥',
-    host: '邮件服务器',
-    user: '邮箱账号',
-    password: '邮箱密码或授权码',
-    userid: '接收会话编号',
-    corpid: '企业编号',
-    corpsecret: '应用密钥',
-    agentid: '应用编号',
-    url: '服务地址',
-    topic: '订阅主题',
-    apikey: '访问密钥',
-  };
 
   function requiredKeys(provider: string): string[] {
     return providers.find((item) => item.id === provider)?.required ?? [];
@@ -270,92 +248,28 @@
           {/if}
         </div>
       </div>
-      {#if channel.provider !== 'system'}
-        {#each requiredKeys(channel.provider) as key (key)}
-          <div class="form-field">
-            <label class="form-field-label" for={`push-${index}-${key}`}>
-              {$t(labels[key] ?? key)}
-            </label>
-            <div class="form-field-control">
-              <input
-                id={`push-${index}-${key}`}
-                class="input"
-                type={/token|key|password|secret|webhook/.test(key) ? 'password' : 'text'}
-                autocomplete="off"
-                disabled={busy}
-                value={String(channel.params[key] ?? '')}
-                onchange={flush}
-                oninput={(event) => {
-                  editChannels().channels[index].params[key] = event.currentTarget.value;
-                  requestSave(true);
-                }}
-              />
-            </div>
-          </div>
-        {/each}
-        {#if channel.provider !== 'smtp'}
-          <div class="form-field">
-            <label class="form-field-label" for={`push-proxy-${index}`}>{$t('代理地址')}</label>
-            <div class="form-field-control">
-              <input
-                id={`push-proxy-${index}`}
-                class="input"
-                type="text"
-                value={channel.proxy ?? ''}
-                disabled={busy}
-                placeholder="http://127.0.0.1:7890"
-                onchange={flush}
-                oninput={(event) => {
-                  editChannels().channels[index].proxy = event.currentTarget.value;
-                  requestSave(true);
-                }}
-              />
-              <span class="hint">{$t('留空使用系统网络设置。')}</span>
-            </div>
-          </div>
-        {/if}
-        <div class="extra">
-          <button
-            class="extra-toggle"
-            type="button"
-            aria-expanded={!!expandedParams[index]}
-            aria-controls={expandedParams[index] ? id + '-' + index : undefined}
-            onclick={() => (expandedParams[index] = !expandedParams[index])}
-          >
-            <span class="chevron" class:open={expandedParams[index]}>
-              <Icon name="chevron" size={14} />
-            </span>
-            {$t('更多参数')}
-          </button>
-          {#if expandedParams[index]}
-            <div class="extra-content" id={id + '-' + index} transition:collapse>
-              <p class="hint">{$t('以 JSON 对象填写可选参数，标题和正文由任务自动提供。')}</p>
-              <p class="hint mono">
-                {providers
-                  .find((provider) => provider.id === channel.provider)
-                  ?.optional.join(', ')}
-              </p>
-              {#if channel.provider === 'telegram'}
-                <p class="hint">{$t('自定义电报接口可填写 api_url，支持完整地址。')}</p>
-              {:else if channel.provider === 'custom'}
-                <p class="hint">{$t('自定义请求的 data 支持 {{title}} 和 {{content}} 占位符。')}</p>
-              {/if}
-              <textarea
-                class="input extra-params"
-                rows="4"
-                aria-label={$t('更多参数')}
-                disabled={busy}
-                spellcheck="false"
-                value={extraDrafts[index] ?? '{}'}
-                onchange={flush}
-                oninput={(event) => {
-                  editChannels().extraParams[index] = event.currentTarget.value;
-                  requestSave(true);
-                }}></textarea>
-            </div>
-          {/if}
-        </div>
-      {/if}
+      <PushChannelParams
+        {channel}
+        {index}
+        {busy}
+        {flush}
+        provider={providers.find((item) => item.id === channel.provider)}
+        expanded={!!expandedParams[index]}
+        ontoggle={() => (expandedParams[index] = !expandedParams[index])}
+        extra={extraDrafts[index] ?? '{}'}
+        onparam={(key, value) => {
+          editChannels().channels[index].params[key] = value;
+          requestSave(true);
+        }}
+        onproxy={(value) => {
+          editChannels().channels[index].proxy = value;
+          requestSave(true);
+        }}
+        onextra={(value) => {
+          editChannels().extraParams[index] = value;
+          requestSave(true);
+        }}
+      />
       <button
         class="btn small"
         type="button"
@@ -420,34 +334,6 @@
   .small {
     padding: var(--space-5) var(--space-9);
     font-size: var(--font-size-caption);
-  }
-  .extra {
-    margin: var(--space-6) 0 var(--space-12);
-  }
-  .extra-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-6);
-    padding: var(--space-6) var(--space-2);
-    border: 0;
-    border-radius: var(--radius-xs);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-    font-size: var(--font-size-caption);
-  }
-  .extra-content {
-    display: flow-root;
-  }
-  .extra .hint {
-    margin: var(--space-6) 0;
-  }
-  .extra-params {
-    width: 100%;
-    max-width: 100%;
-    font-family: monospace;
-    resize: vertical;
   }
   .validation-error {
     margin-bottom: var(--space-8);

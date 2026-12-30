@@ -73,6 +73,14 @@ async function main() {
   }
   const waitForConfig = (key, matches) => waitForSaved('set', params => params.key === key && matches(params.value));
   const section = id => run('document.querySelector("[aria-controls=' + id + ']").click()');
+  async function reloadPushSettings() {
+    await new Promise(resolve => {
+      window.webContents.once('did-finish-load', resolve);
+      window.webContents.reload();
+    });
+    await waitFor('!!document.querySelector("#push-settings-tab")');
+    await section('push-settings');
+  }
   const settingsLink = '.sidebar a[href$="/settings"]';
   const marked = selector => `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-describedby')?.split(' ').includes('attention-notice') === true`;
   async function checkAttention(selectors, expected) {
@@ -94,6 +102,9 @@ async function main() {
 
   await section('push-settings');
   await waitFor('Array.from(document.querySelector("#push-provider-0")?.options ?? []).some(option => option.value === "system")');
+  for (const selector of ['#push-0-token', '#push-proxy-0']) {
+    assert.equal(await run(`document.querySelector('${selector}').type`), 'password');
+  }
   assert.equal(await run('document.querySelector("#push-0-token").value'), 'offline-ui-token');
   assert.equal(await run('document.querySelector("#push-proxy-0").value'), 'http://127.0.0.1:1080');
   await click('添加渠道');
@@ -127,6 +138,8 @@ async function main() {
   await waitFor('!document.querySelector(".settings-page")');
   await checkAttention([settingsLink], true);
   await run('history.back()');
+  await waitFor('!!document.querySelector("#profile-settings-tab")');
+  await section('profile-settings');
   await waitFor('document.querySelector("#adbPort")?.value === "6550"');
   await section('push-settings');
   assert.equal(await run('document.querySelector("#push-1-webhook")?.value'), 'https://notify.invalid/offline-hook');
@@ -177,8 +190,17 @@ async function main() {
   assert.equal(String((await savedProfile()).adbPort), '6551');
   assert.deepEqual(await saved(), beforeInvalid);
   await section('push-settings');
+  const paramsField = extra + '.querySelector("textarea")';
+  await devtools.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await run(paramsField + '.focus()');
+  await waitFor(`${paramsField}.value === '{'`);
   await input('.push-channel .extra-content textarea', '{"title":"offline"}');
   await waitForConfig('push_onepush', channels => channels[1]?.params.title === 'offline');
+  await run(paramsField + '.blur()');
+  await waitFor(`!${paramsField}.value.includes('offline')`);
+  await run(paramsField + '.focus()');
+  await waitFor(`${paramsField}.value.includes('offline')`);
+  await run(paramsField + '.blur()');
   await waitFor(`Array.from(document.querySelectorAll('.push-settings [role=status]')).every(status => !status.textContent.trim())`);
   assert.equal(await run('document.querySelector(".push-settings .validation-error")'), null);
 
@@ -204,11 +226,10 @@ async function main() {
   assert.equal(deliveries[1].app_id, 'YAB');
   await waitForConfig('push_onepush', channels => channels[2]?.provider === 'system' && !channels[2].enabled);
   assert.deepEqual((await saved())[2], { provider: 'system', enabled: false, params: {}, proxy: '' });
-  await window.webContents.reload();
+  await reloadPushSettings();
   await waitFor('document.querySelector("#push-provider-2")?.value === "system"');
   assert.equal(await run('document.querySelectorAll(".push-channel")[2].querySelector(".channel-head [role=switch]").getAttribute("aria-checked")'), 'false');
 
-  await section('push-settings');
   const measurements = [];
   for (const width of [1800, 1440, 900, 520, 360]) {
     window.setSize(width, 1000);
@@ -245,7 +266,7 @@ async function main() {
   await click('移除渠道');
   await waitForConfig('push_onepush', channels => channels.length === 0);
   assert.deepEqual(await saved(), []);
-  await window.webContents.reload();
+  await reloadPushSettings();
   await waitFor('document.querySelector(".push-settings .empty")?.textContent.includes("尚未配置推送渠道")');
   assert.equal(await run('document.querySelectorAll(".push-channel").length'), 0);
   await run('location.hash = "#/account/home"');

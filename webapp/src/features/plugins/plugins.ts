@@ -1,3 +1,4 @@
+import { validatePlugin, type Replies } from './responses';
 import { writable } from 'svelte/store';
 import { requestJson } from '../../shared/api/request';
 
@@ -65,21 +66,26 @@ export function label(text: Label | undefined, lang: string) {
 }
 export const selectedTool = writable<{ dir: string; plugin: string; action?: string } | null>(null);
 export const active = (job: Job) => job.state === 'queued' || job.state === 'running';
-export async function pluginRequest<T>(
-  command: string,
+export async function pluginRequest<K extends keyof Replies>(
+  command: K,
   data: Values | File,
   signal?: AbortSignal,
-): Promise<T> {
+): Promise<Replies[K]> {
   const upload = data instanceof File;
-  return requestJson<T>('/api/plugins/' + command, {
-    method: 'POST',
-    signal,
-    headers: {
-      'X-YAB-Plugin': '1',
-      'Content-Type': upload ? 'application/zip' : 'application/json',
+  return requestJson<Replies[K]>(
+    '/api/plugins/' + command,
+    {
+      method: 'POST',
+      signal,
+      headers: {
+        'X-YAB-Plugin': '1',
+        'Content-Type': upload ? 'application/zip' : 'application/json',
+      },
+      body: upload ? data : JSON.stringify(data),
     },
-    body: upload ? data : JSON.stringify(data),
-  });
+    undefined,
+    (value): asserts value is Replies[K] => validatePlugin(command, value),
+  );
 }
 export function initialValue(field: Field): unknown {
   if (field.default !== undefined) return JSON.parse(JSON.stringify(field.default));

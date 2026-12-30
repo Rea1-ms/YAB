@@ -1,11 +1,5 @@
 import { writable } from 'svelte/store';
-import type {
-  ConfigArgs,
-  EventItem,
-  LogEntry,
-  PanelsData,
-  RuntimeState,
-} from '../../shared/api/types';
+import type { ConfigArgs, PanelsData } from '../../shared/api/types';
 import { tNow } from '../../shared/i18n';
 import { toast } from '../../shared/utils/toast';
 import { api } from '../../shared/api/api';
@@ -18,9 +12,6 @@ function createProfile(dir: string) {
   return {
     editor,
     args: editor.args,
-    log: writable<LogEntry[]>([]),
-    state: writable<RuntimeState | null>(null),
-    events: writable<EventItem[] | null>(null),
     panels: writable<PanelsData | null>(null),
   };
 }
@@ -44,10 +35,6 @@ export function releaseProfile(dir: string) {
   if (!profile) return;
   profiles.delete(dir);
   profile.editor.dispose();
-}
-export function resetRuntime() {
-  for (const profile of profiles.values())
-    profile.state.set({ running: false, button: '启动', current: '', waiting: [] });
 }
 export function setConfigValue(dir: string, key: string, value: unknown) {
   return editor(dir).save('set', { [key]: value });

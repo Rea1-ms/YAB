@@ -97,11 +97,7 @@ class PluginProfile {
 
   loadCatalog() {
     const { signal } = this.#controller;
-    return (this.#catalogRequest ??= pluginRequest<Catalog>(
-      'catalog',
-      { config_id: this.dir },
-      signal,
-    )
+    return (this.#catalogRequest ??= pluginRequest('catalog', { config_id: this.dir }, signal)
       .then((catalog) => {
         if (!signal.aborted) this.catalog = catalog;
         return catalog;
@@ -134,11 +130,7 @@ class PluginProfile {
     clearTimeout(this.#timer);
     const revision = ++this.#revision;
     try {
-      const jobs = await pluginRequest<Job[]>(
-        'jobs',
-        { config_id: this.dir },
-        this.#controller.signal,
-      );
+      const jobs = await pluginRequest('jobs', { config_id: this.dir }, this.#controller.signal);
       if (revision !== this.#revision) return;
       this.error = '';
       this.jobs = jobs;

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { trackInput } from './input';
+  import { advancedDrafts } from './drafts';
+  import { isSensitive, redact } from '../../shared/utils/privacy';
   import { SvelteSet } from 'svelte/reactivity';
   import { editor, getDirStores, setConfigValue } from './stores';
   import { toast } from '../../shared/utils/toast';
@@ -17,7 +18,9 @@
   let filter = $state('');
   let searchInput: HTMLInputElement;
   const saving = new SvelteSet<string>();
-  let jsonDrafts = $state<Record<string, string>>({});
+  // svelte-ignore state_referenced_locally
+  const jsonDrafts = advancedDrafts(dir);
+  let editing = $state<string>();
 
   // 日程的三个字段只能在日程面板一起确认和保存。
   const excluded = new Set([
@@ -41,19 +44,21 @@
   }
 
   function jsonDraft(k: string, v: unknown): string {
-    return jsonDrafts[k] ?? JSON.stringify(v ?? null, null, 2);
+    return jsonDrafts.get(k)?.raw ?? JSON.stringify(v ?? null, null, 2);
   }
 
-  function onJsonInput(k: string, s: string): void {
-    jsonDrafts = { ...jsonDrafts, [k]: s };
+  function cancelJson(k: string): void {
+    const draft = jsonDrafts.get(k);
+    jsonDrafts.delete(k);
+    void draft?.cancel();
   }
 
   async function applyJson(k: string): Promise<void> {
-    const raw = jsonDrafts[k];
-    if (raw === undefined || saving.has(k)) return;
+    const draft = jsonDrafts.get(k);
+    if (!draft || saving.has(k)) return;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw);
+      parsed = JSON.parse(draft.raw);
     } catch {
       toast(
         'error',
@@ -61,7 +66,7 @@
       );
       return;
     }
-    if ((await applyValue(k, parsed)) && jsonDrafts[k] === raw) delete jsonDrafts[k];
+    if ((await applyValue(k, parsed)) && jsonDrafts.get(k) === draft) jsonDrafts.delete(k);
   }
 
   async function saveNum(k: string, raw: string): Promise<boolean> {
@@ -101,7 +106,7 @@
     <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
   </div>
 
-  <div class="card adv-list" oninputcapture={(event) => trackInput(dir, event)}>
+  <div class="card adv-list">
     {#each entries as [k, v] (k)}
       {@const id = prefix + '-' + k}
       <div
@@ -126,34 +131,60 @@
             <NumberField
               {id}
               value={v}
-              onEdit={() => editor(dir).trackDraft(k, v)}
+              recovered={editor(dir).getDraftText(k)}
+              onEdit={(raw) => editor(dir).trackDraft(k, v, raw)}
               onSave={(raw) => saveNum(k, raw)}
             />
           {:else if kindOf(v) === 'str'}
             <TextField
+              type={isSensitive(k) ? 'password' : 'text'}
               {id}
               value={v}
-              onEdit={(raw) => editor(dir).trackDraft(k, raw)}
+              recovered={editor(dir).getDraftText(k)}
+              onEdit={(raw) => editor(dir).trackDraft(k, raw, raw)}
               onSave={(raw) => setConfigValue(dir, k, raw)}
             />
           {:else}
+            {@const raw = jsonDraft(k, v)}
+            {@const masked = editing !== k && (isSensitive(k) || redact(raw) !== raw)}
             <div class="v-with-btn">
               <textarea
                 {id}
                 class="input"
                 rows="3"
-                value={jsonDraft(k, v)}
-                oninput={(e) => onJsonInput(k, e.currentTarget.value)}></textarea>
+                spellcheck="false"
+                autocomplete="off"
+                value={masked ? '••••••' : raw}
+                onfocus={(event) => {
+                  editing = k;
+                  if (masked) event.currentTarget.value = raw;
+                }}
+                onblur={() => (editing = undefined)}
+                oninput={(event) =>
+                  jsonDrafts.set(k, {
+                    raw: event.currentTarget.value,
+                    cancel: editor(dir).trackDraft(k, v),
+                  })}></textarea>
               <button
                 class="btn"
                 type="button"
                 aria-label={`${$t('应用')} ${k}`}
-                disabled={saving.has(k) || jsonDrafts[k] === undefined}
+                disabled={saving.has(k) || !jsonDrafts.has(k)}
                 aria-busy={saving.has(k)}
                 onclick={() => applyJson(k)}
               >
                 {$t('应用')}
               </button>
+              {#if jsonDrafts.has(k)}
+                <button
+                  class="btn"
+                  type="button"
+                  disabled={saving.has(k)}
+                  onclick={() => cancelJson(k)}
+                >
+                  {$t('取消')}
+                </button>
+              {/if}
             </div>
           {/if}
         </div>

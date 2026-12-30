@@ -227,7 +227,8 @@
           </select>
         {:else}
           <TextField
-            onEdit={(raw) => editor(dir).trackDraft(field.key, raw)}
+            recovered={editor(dir).getDraftText(field.key)}
+            onEdit={(raw) => editor(dir).trackDraft(field.key, raw, raw)}
             id={field.key}
             name={field.key}
             {descriptionId}

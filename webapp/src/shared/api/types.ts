@@ -78,7 +78,7 @@ export interface RuntimeState {
 }
 
 /** EventConfig.set_event 允许修改除任务标识外的调度字段。 */
-export type EventPatch = Partial<Omit<EventItem, 'func_name'>>;
+export type EventPatch = Partial<Omit<EventItem, 'func_name' | '_revision'>>;
 
 export type ConfigKey = keyof ConfigValues;
 export type ConfigValue<K extends string> = K extends ConfigKey ? ConfigValues[K] : unknown;
@@ -98,25 +98,20 @@ export type RpcCall = {
 }[keyof RpcMethods];
 
 /** 服务端数据推送（full 覆盖 / add 追加 / set 局部合并） */
-export interface ServerData {
-  t: string;
-  o: 'full' | 'add' | 'set';
-  v: unknown;
+type Full<T> = { o: 'full'; v: T };
+type Snapshot<T> = Full<T> | { o: 'set'; v: Partial<T> };
+export interface TopicData {
+  Meta: Snapshot<Meta>;
+  ConfigScan: Full<ConfigEntry[]>;
+  [topic: `ConfigArg:${string}`]: Full<ConfigArgs>;
+  [topic: `EventConfig:${string}`]: Full<EventItem[]>;
+  [topic: `Panels:${string}`]: Full<PanelsData>;
+  [topic: `State:${string}`]: Snapshot<RuntimeState>;
+  [topic: `Log:${string}`]: Full<LogEntry[]> | { o: 'add'; v: LogEntry | LogEntry[] };
 }
-
-/** RPC 回执（按 i 字段与数据推送区分） */
-export interface RpcReply {
-  t: string;
-  i: number;
-  e: string | null;
-  r?: unknown;
-}
-
-/** 未知 topic 等错误提示（无 o/i 字段） */
-export interface ServerError {
-  t: string;
-  e: string;
-}
+export type ServerData<T extends keyof TopicData = keyof TopicData> = {
+  [K in T]: { t: K } & TopicData[K];
+}[T];
 
 /** ---------- Panels topic：结构化面板 schema ---------- */
 
@@ -242,8 +237,6 @@ export interface WebSettings {
   active: Listener | null;
   port_override: boolean;
 }
-
-export type ServerMsg = ServerData | RpcReply | ServerError;
 
 export interface SubMsg {
   t: string;

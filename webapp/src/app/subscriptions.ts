@@ -1,10 +1,14 @@
-import { get, type Writable } from 'svelte/store';
+import { get } from 'svelte/store';
 import { desktopBackend } from '../shared/api/backend';
-import { applyData, configScan, isPlainObject } from '../shared/api/connection';
+import { configScan } from '../shared/api/connection';
 import { ws } from '../shared/api/ws';
-import type { LogEntry } from '../shared/api/types';
 import { forgetPageMemory } from '../shared/utils/page-memory';
-import { getDirStores, releaseProfile, resetRuntime } from '../features/profile/stores';
+import { getDirStores, releaseProfile } from '../features/profile/stores';
+import { getRuntime, releaseRuntime, resetRuntime } from '../features/runtime/state';
+import { getEvents, releaseEvents } from '../features/scheduler/state';
+import { getLogs, releaseLogs } from '../features/logs/state';
+import { forgetScheduleDraft } from '../features/scheduler/drafts';
+import { forgetAdvancedDraft } from '../features/profile/drafts';
 import { forgetProfileDraft } from '../features/settings/settings-drafts.svelte';
 import { forgetShortcut } from '../features/settings/settings-notices.svelte';
 import { LOG_MAX, mergeLogs } from '../features/logs/entries';
@@ -17,6 +21,11 @@ export function watchProfiles() {
     for (const dir of previous) {
       if (next.has(dir)) continue;
       releaseProfile(dir);
+      releaseRuntime(dir);
+      releaseLogs(dir);
+      releaseEvents(dir);
+      forgetScheduleDraft(dir);
+      forgetAdvancedDraft(dir);
       forgetProfileDraft(dir);
       forgetPageMemory(dir);
       forgetShortcut(dir);
@@ -35,30 +44,29 @@ export function watchProfiles() {
   };
 }
 
+// 全局更新页也能重命名，单独订阅轻量配置，不加载日志或调度。
+export function subscribeConfig(dir: string) {
+  const profile = getDirStores(dir);
+  return ws.subscribe(`ConfigArg:${dir}`, (msg) => profile.editor.receive(msg.v));
+}
+
 export function subscribeProfile(dir: string) {
-  const s = getDirStores(dir);
-  const bind = <T>(prefix: 'State' | 'EventConfig' | 'Panels', store: Writable<T>) =>
-    ws.subscribe(prefix + ':' + dir, (msg) => store.update((prev) => applyData(prev, msg) as T));
+  const { panels } = getDirStores(dir);
+  const runtime = getRuntime(dir),
+    events = getEvents(dir),
+    log = getLogs(dir);
   const stop = [
-    ws.subscribe('Log:' + dir, (msg) => {
-      if (msg.o === 'full') {
-        const incoming = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [];
-        s.log.update((previous) =>
-          get(desktopBackend).generation ? mergeLogs(previous, incoming) : incoming.slice(-LOG_MAX),
-        );
-      } else if (msg.o === 'add') {
-        s.log.update((cur) => {
-          const add = Array.isArray(msg.v) ? (msg.v as LogEntry[]) : [msg.v as LogEntry];
-          return mergeLogs(cur, add);
-        });
-      }
+    ws.subscribe(`Log:${dir}`, (msg) => {
+      const rows = Array.isArray(msg.v) ? msg.v : [msg.v];
+      if (msg.o === 'full' && !get(desktopBackend).generation) log.set(rows.slice(-LOG_MAX));
+      else log.update((previous) => mergeLogs(previous, rows));
     }),
-    bind('State', s.state),
-    ws.subscribe('ConfigArg:' + dir, (msg) => {
-      if (msg.o === 'full' && isPlainObject(msg.v)) s.editor.receive(msg.v);
+    ws.subscribe(`State:${dir}`, (msg) => {
+      if (msg.o === 'full') runtime.set(msg.v);
+      else runtime.update((previous) => (previous ? { ...previous, ...msg.v } : null));
     }),
-    bind('EventConfig', s.events),
-    bind('Panels', s.panels),
+    ws.subscribe(`EventConfig:${dir}`, (msg) => events.set(msg.v)),
+    ws.subscribe(`Panels:${dir}`, (msg) => panels.set(msg.v)),
   ];
   return () => {
     for (const unsubscribe of stop) unsubscribe();

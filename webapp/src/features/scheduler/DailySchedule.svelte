@@ -1,31 +1,57 @@
 <script lang="ts">
   import { sectionBreakpoints } from '../../shared/ui/layout';
-  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
-  import { api } from '../../shared/api/api';
-  import { meta } from '../../shared/api/connection';
-  import { getDirStores } from '../profile/stores';
+  import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { getEvents } from './state';
   import { toast } from '../../shared/utils/toast';
   import { t, tNow } from '../../shared/i18n';
   import DateTimePicker from '../../shared/ui/DateTimePicker.svelte';
+  import ConflictPanel from '../../shared/ui/ConflictPanel.svelte';
   import Switch from '../../shared/ui/Switch.svelte';
   import Icon from '../../shared/ui/Icon.svelte';
+  import ScheduleEditor from './ScheduleEditor.svelte';
   import { collapse } from '../../shared/utils/motion';
   import type { EventItem } from '../../shared/api/types';
-  import { makeDraft, setEnabled, toInt, type EventDraft } from './events';
+  import { makeDraft, setEnabled } from './events';
+  import { scheduleDraft, type ScheduleDraft, type BatchAction } from './drafts';
+  import { saveEvent, saveBatch } from './save';
   import { readWhenVisible, type ItemNotice } from '../profile/notices.svelte';
   let { dir, tasks }: { dir: string; tasks: ReadonlyMap<string, ItemNotice> } = $props();
-  // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
+  // dir 由外层 {#key dir} 保证变化时重挂载
   // svelte-ignore state_referenced_locally
-  const { events: eventStore } = getDirStores(dir);
+  const eventStore = getEvents(dir);
+  // svelte-ignore state_referenced_locally
+  const session = scheduleDraft(dir, () => {
+    const draftState = $state<ScheduleDraft>({
+      expanded: null,
+      drafts: {},
+      pending: new SvelteSet<string>(),
+      batching: false,
+      decisions: [],
+    });
+    return draftState;
+  });
+  const { drafts, pending } = session;
+  const decision = $derived(session.decisions[0]);
+  const batchDisabled = $derived(session.batching || pending.size > 0 || !$eventStore?.length);
+  const scheduleId = $props.id();
+  const showFunction = new MediaQuery(sectionBreakpoints.navigation);
+  const columnCount = $derived(showFunction.current ? 7 : 6);
+  const pickerBases = new SvelteMap<string, EventItem>();
 
-  let expanded = $state<string | null>(null);
-  let drafts = $state<Record<string, EventDraft>>({});
-  const pending = new SvelteSet<string>();
-  let batching = $state(false);
-  const batchDisabled = $derived(batching || pending.size > 0 || !$eventStore?.length);
+  // 弹层打开后任务可能被推送替换，提交时仍以打开时的执行时间为准。
+  function trackPicker(node: HTMLElement, item: () => EventItem) {
+    const opening = (event: Event) => {
+      if ((event as ToggleEvent).newState === 'open') {
+        const row = item();
+        pickerBases.set(row.func_name, row);
+      }
+    };
+    node.addEventListener('beforetoggle', opening, true);
+    return () => node.removeEventListener('beforetoggle', opening, true);
+  }
 
   async function updateRow(fn: string, request: () => Promise<unknown>): Promise<void> {
-    if (batching || pending.has(fn)) return;
+    if (session.batching || pending.has(fn)) return;
     pending.add(fn);
     try {
       await request();
@@ -34,18 +60,14 @@
     }
   }
 
-  const scheduleId = $props.id();
-  const eventNames = $derived($meta?.event_names ?? {});
-  const showFunction = new MediaQuery(sectionBreakpoints.navigation);
-  const columnCount = $derived(showFunction.current ? 7 : 6);
-
-  function toggleRow(fn: string, it: EventItem): void {
-    if (expanded === fn) {
-      expanded = null;
+  function toggleRow(it: EventItem): void {
+    const fn = it.func_name;
+    if (session.expanded === fn) {
+      session.expanded = null;
       return;
     }
-    drafts[fn] = makeDraft(it);
-    expanded = fn;
+    drafts[fn] ??= { base: it, mine: makeDraft(it) };
+    session.expanded = fn;
   }
 
   function focusToggle(fn: string): void {
@@ -55,37 +77,34 @@
   }
 
   function closeEditor(fn: string): void {
-    if (expanded !== fn) return;
+    delete drafts[fn];
+    if (session.expanded !== fn) return;
     focusToggle(fn);
-    expanded = null;
+    session.expanded = null;
   }
 
-  async function saveDraft(fn: string, draft: EventDraft): Promise<void> {
+  async function saveDraft(fn: string): Promise<void> {
     focusToggle(fn);
-    const r = await api.schedule.set(dir, fn, makeDraft(draft));
-    if (r !== undefined) {
+    const draft = drafts[fn];
+    const result = await saveEvent(dir, session, draft.base, makeDraft(draft.mine), () =>
+      closeEditor(fn),
+    );
+    if (result === null) {
       toast(
         'success',
         tNow()('已保存「{0}」').replace('{0}', () => fn),
       );
-      if (drafts[fn] === draft) closeEditor(fn);
+      closeEditor(fn);
     }
   }
 
-  function toggleIn(arr: string[], v: string, on: boolean): void {
-    const i = arr.indexOf(v);
-    if (on && i < 0) arr.push(v);
-    if (!on && i >= 0) arr.splice(i, 1);
-  }
-
-  async function runBatch(action: 'enable' | 'disable' | 'refresh'): Promise<void> {
-    if (batchDisabled) return;
-    batching = true;
+  async function runBatch(action: BatchAction): Promise<void> {
+    if (batchDisabled || !$eventStore) return;
+    session.batching = true;
     try {
-      if (action === 'refresh') await api.schedule.refreshAll(dir);
-      else await api.schedule.enableAll(dir, action === 'enable');
+      await saveBatch(dir, session, $eventStore, action);
     } finally {
-      batching = false;
+      session.batching = false;
     }
   }
 
@@ -99,32 +118,53 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function compareTime(key: string, value: unknown) {
+    if (key.endsWith('next_tick') && typeof value === 'number')
+      return toLocalInput(value).replace('T', ' ') || '—';
+    if (!Array.isArray(value)) return value;
+    if (!value.length) return '—';
+    const time = (parts: number[]) => parts.map(pad).join(':');
+    if (key === 'daily_reset') return value.map(time).join(', ');
+    if (key === 'disabled_time_range')
+      return value.map((range) => range.map(time).join(' – ')).join(', ');
+    return value.join(', ');
+  }
+  const conflictLabels: Record<string, string> = {
+    daily_reset: '每日重置',
+    disabled_time_range: '禁用时段',
+    pre_task: '前置任务 pre_task',
+    post_task: '后续任务 post_task',
+    next_tick: '下次执行',
+    enabled: '启用',
+  };
   async function saveNextTick(it: EventItem, value: string): Promise<void> {
     const t0 = new Date(value).getTime();
     if (Number.isNaN(t0)) {
       toast('error', tNow()('时间格式无效'));
       return;
     }
-    await api.schedule.set(dir, it.func_name, { next_tick: Math.floor(t0 / 1000) });
+    await saveEvent(dir, session, pickerBases.get(it.func_name) ?? it, {
+      next_tick: Math.floor(t0 / 1000),
+    });
   }
 </script>
 
-{#snippet timeFields(time: number[], name: string)}
-  {#each ['时', '分', '秒'] as unit, index (unit)}
-    <label class="time-unit">
-      <input
-        class="input"
-        type="number"
-        aria-label={`${name} · ${$t(unit)}`}
-        min="0"
-        max={index === 0 ? 23 : 59}
-        value={time[index]}
-        oninput={(e) => (time[index] = toInt(e.currentTarget.value))}
-      />
-      {$t(unit)}
-    </label>
-  {/each}
-{/snippet}
+{#if decision}
+  <ConflictPanel
+    {dir}
+    title={decision.task
+      ? $t(decision.task) + ' · ' + $t('调度已在其他地方修改')
+      : $t('调度已在其他地方修改')}
+    rows={decision.rows.map(({ key, base, latest, mine }) => ({
+      key: $t(conflictLabels[key] ?? key),
+      base: compareTime(key, base),
+      latest: compareTime(key, latest),
+      mine: compareTime(key, mine),
+    }))}
+    canKeep={decision.canKeep}
+    onresolve={(keep) => session.decisions.shift()?.resolve(keep)}
+  />
+{/if}
 
 <div class="toolbar">
   <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('enable')}>
@@ -159,8 +199,8 @@
     <tbody>
       {#each $eventStore ?? [] as it (it.func_name)}
         {@const draft = drafts[it.func_name]}
-        {@const busy = batching || pending.has(it.func_name)}
-        {@const isOpen = expanded === it.func_name}
+        {@const busy = session.batching || pending.has(it.func_name)}
+        {@const isOpen = session.expanded === it.func_name}
         {@const toggleId = scheduleId + '-toggle-' + it.func_name}
         {@const editorId = scheduleId + '-editor-' + it.func_name}
         {@const task = $t(it.event_name || it.func_name)}
@@ -175,7 +215,7 @@
               onchange={(enabled) =>
                 updateRow(it.func_name, () =>
                   setEnabled(eventStore, it, enabled, (patch) =>
-                    api.schedule.set(dir, it.func_name, patch),
+                    saveEvent(dir, session, it, patch),
                   ),
                 )}
             />
@@ -193,7 +233,7 @@
           {#if showFunction.current}
             <td class="function-name mono">{it.func_name}</td>
           {/if}
-          <td class="next-run">
+          <td class="next-run" {@attach (node) => trackPicker(node, () => it)}>
             <span class="compact-label" aria-hidden="true">{$t('下次执行')}</span>
             <DateTimePicker
               label={`${$t('下次执行')} · ${task}`}
@@ -216,7 +256,7 @@
               aria-expanded={isOpen}
               aria-label={`${isOpen ? $t('收起') : $t('展开编辑')} · ${task}`}
               aria-controls={isOpen ? editorId : undefined}
-              onclick={() => toggleRow(it.func_name, it)}
+              onclick={() => toggleRow(it)}
             >
               <span class="chevron" class:open={isOpen}><Icon name="chevron" size={13} /></span>
               {isOpen ? $t('收起') : $t('展开编辑')}
@@ -227,108 +267,12 @@
           <tr>
             <td colspan={columnCount} class="editor-cell">
               <div id={editorId} class="editor-motion" transition:collapse>
-                <div class="editor" inert={pending.has(it.func_name)}>
-                  <div>
-                    <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
-                    {#each draft.daily_reset as tm, i (i)}
-                      {@const reset = `${$t('每日重置')} ${i + 1}`}
-                      <div class="hms-row">
-                        {@render timeFields(tm, reset)}
-                        <button
-                          class="mini"
-                          type="button"
-                          aria-label={`${$t('删除')} · ${reset}`}
-                          onclick={() => draft.daily_reset.splice(i, 1)}
-                        >
-                          {$t('删除')}
-                        </button>
-                      </div>
-                    {/each}
-                    <button
-                      class="mini"
-                      type="button"
-                      onclick={() => draft.daily_reset.push([0, 0, 0])}
-                    >
-                      {$t('添加时间点')}
-                    </button>
-                  </div>
-
-                  <div>
-                    <div class="sec-title">
-                      {$t('禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）')}
-                    </div>
-                    {#each draft.disabled_time_range as rg, i (i)}
-                      {@const range = `${$t('禁用时段')} ${i + 1}`}
-                      <div class="range-row">
-                        {@render timeFields(rg[0], `${range} · ${$t('开始时间')}`)}
-                        <span class="dim">—</span>
-                        {@render timeFields(rg[1], `${range} · ${$t('结束时间')}`)}
-                        <button
-                          class="mini"
-                          type="button"
-                          aria-label={`${$t('删除')} · ${range}`}
-                          onclick={() => draft.disabled_time_range.splice(i, 1)}
-                        >
-                          {$t('删除')}
-                        </button>
-                      </div>
-                    {/each}
-                    <button
-                      class="mini"
-                      type="button"
-                      onclick={() =>
-                        draft.disabled_time_range.push([
-                          [0, 0, 0],
-                          [0, 0, 0],
-                        ])}
-                    >
-                      {$t('添加时段')}
-                    </button>
-                  </div>
-
-                  <div class="task-cols">
-                    <div class="task-col" role="group" aria-label={$t('前置任务 pre_task')}>
-                      <div class="sec-title">{$t('前置任务 pre_task')}</div>
-                      {#each Object.entries(eventNames) as [fn, name] (fn)}
-                        <label class="check">
-                          <input
-                            type="checkbox"
-                            checked={draft.pre_task.includes(fn)}
-                            onchange={(e) => toggleIn(draft.pre_task, fn, e.currentTarget.checked)}
-                          />
-                          {$t(name || fn)} <span class="mono fnname">{fn}</span>
-                        </label>
-                      {/each}
-                    </div>
-                    <div class="task-col" role="group" aria-label={$t('后续任务 post_task')}>
-                      <div class="sec-title">{$t('后续任务 post_task')}</div>
-                      {#each Object.entries(eventNames) as [fn, name] (fn)}
-                        <label class="check">
-                          <input
-                            type="checkbox"
-                            checked={draft.post_task.includes(fn)}
-                            onchange={(e) => toggleIn(draft.post_task, fn, e.currentTarget.checked)}
-                          />
-                          {$t(name || fn)} <span class="mono fnname">{fn}</span>
-                        </label>
-                      {/each}
-                    </div>
-                  </div>
-
-                  <div class="editor-foot">
-                    <button
-                      class="btn primary"
-                      type="button"
-                      disabled={busy}
-                      onclick={() => updateRow(it.func_name, () => saveDraft(it.func_name, draft))}
-                    >
-                      {$t('保存')}
-                    </button>
-                    <button class="btn" type="button" onclick={() => closeEditor(it.func_name)}>
-                      {$t('取消')}
-                    </button>
-                  </div>
-                </div>
+                <ScheduleEditor
+                  bind:draft={draft.mine}
+                  {busy}
+                  onsave={() => updateRow(it.func_name, () => saveDraft(it.func_name))}
+                  oncancel={() => closeEditor(it.func_name)}
+                />
               </div>
             </td>
           </tr>
@@ -384,68 +328,6 @@
   .table .editor-cell {
     padding: 0;
     border-bottom: 0;
-  }
-  .editor {
-    background: var(--panel2);
-    border-bottom: 1px solid var(--border);
-    padding: var(--space-14) var(--space-16);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-16);
-  }
-  .sec-title {
-    font-size: var(--font-size-caption);
-    color: var(--muted);
-    margin-bottom: var(--space-8);
-  }
-  .hms-row,
-  .range-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-6);
-    margin-bottom: var(--space-6);
-    flex-wrap: wrap;
-    font-size: var(--font-size-caption);
-    color: var(--muted);
-  }
-  .time-unit {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-6);
-  }
-  .time-unit .input {
-    width: 68px;
-    padding: var(--space-4) var(--space-6);
-  }
-  .task-cols {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    gap: var(--page-card-gap);
-  }
-  .task-col {
-    max-height: 220px;
-    overflow: auto;
-    min-width: 0;
-    padding: var(--space-10) var(--space-12);
-    border: var(--control-border);
-    border-radius: var(--radius-md);
-    background: var(--panel);
-  }
-  .check {
-    display: flex;
-    gap: var(--space-6);
-    align-items: center;
-    padding: var(--space-2) 0;
-    cursor: pointer;
-    font-size: var(--font-size-control);
-  }
-  .fnname {
-    color: var(--faint);
-    font-size: var(--font-size-tiny);
-  }
-  .editor-foot {
-    display: flex;
-    gap: var(--space-10);
   }
   .empty {
     text-align: center;
@@ -515,9 +397,6 @@
       display: inline;
       color: var(--muted);
       font-size: var(--font-size-caption);
-    }
-    .editor {
-      overflow-wrap: anywhere;
     }
   }
 </style>

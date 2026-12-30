@@ -7,7 +7,7 @@ import { createServer as createVite } from 'vite';
 test('请求边界', async (t) => {
   const loader = await createVite({
     configFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => loader.close());

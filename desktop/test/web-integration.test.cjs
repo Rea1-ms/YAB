@@ -38,7 +38,7 @@ function withSettingsPeer(name, check) {
         assert.equal(reply.result.type, 'ack');
         return reply;
       }
-      await check({ ...page, peer, input, localWrite, read, changeAddress });
+      await check({ ...page, peer, peerWrite, input, localWrite, read, changeAddress });
     } finally {
       peer.destroy();
     }
@@ -46,7 +46,7 @@ function withSettingsPeer(name, check) {
 }
 
 withSettingsPeer('profile-conflicts-and-late-replies', async ({
-  run, until, click, scratch, key, selectProfile, peer, input, localWrite, read, changeAddress
+  run, until, click, scratch, key, selectProfile, peer, peerWrite, input, localWrite, read, changeAddress
 }) => {
   const nameBefore = (await read('account')).name;
   const secondBefore = (await read('second')).name;
@@ -86,12 +86,31 @@ withSettingsPeer('profile-conflicts-and-late-replies', async ({
   await expectAddress('192.0.2.49');
 
   await rename('stale');
-  await changeAddress('192.0.2.50');
+  const peerAddress = await changeAddress('192.0.2.50');
+  await until('document.querySelector("#adbIP").value === "192.0.2.50"');
+  await click('dialog[open] button[type=submit]');
+  const merged = await localWrite('set', params => params.value === 'stale');
+  assert.equal(merged.params.revision, peerAddress.result.snapshot._revision);
+  assert.equal(merged.result.type, 'ack');
+  assert.equal(merged.result.snapshot.adbIP, '192.0.2.50');
+  await until('!document.querySelector("dialog[open]") && !document.querySelector("aside[role=alert]")');
+
+  await rename('local name');
+  const inPeer = script => peer.webContents.executeJavaScript(script);
+  await inPeer(`location.hash = '#/account/advanced'`);
+  const peerName = `[...document.querySelectorAll('.adv-row')].find(row => row.querySelector('.k label').textContent === 'name')?.querySelector('input')`;
+  for (let attempt = 0; attempt < 150 && !await inPeer(`!!${peerName}`); attempt++) await sleep(30);
+  await inPeer(`(() => { const el = ${peerName}; el.focus(); el.value = 'peer name'; el.dispatchEvent(new Event('input', {bubbles:true})); el.blur(); })()`);
+  assert.equal((await peerWrite('set', p => p.value === 'peer name')).result.type, 'ack');
   await click('dialog[open] button[type=submit]');
   await until('!document.querySelector("dialog[open]") && !!document.querySelector("aside[role=alert] .primary")');
-  assert.equal((await read('account')).name, nameBefore);
+  await click('aside[role=alert] summary');
+  const warning = await run('document.querySelector("aside[role=alert]").innerText');
+  for (const value of ['stale', 'peer name', 'local name']) assert.ok(warning.includes(value));
+  assert.equal((await read('account')).name, 'peer name');
   await click('aside[role=alert] button:not(.primary)');
-  await expectAddress('192.0.2.50');
+  await inPeer(`location.hash = '#/account/settings'`);
+  for (let attempt = 0; attempt < 150 && !await inPeer(`!!document.querySelector('#adbIP:enabled')`); attempt++) await sleep(30);
 
   await rename('updated');
   await click('dialog[open] button[type=submit]');
@@ -152,7 +171,7 @@ withSettingsPeer('profile-conflicts-and-late-replies', async ({
     await until('!!document.querySelector(".adv-row")');
     await run(`(() => {
       const row = [...document.querySelectorAll('.adv-row')].find(r =>
-        r.querySelector('.k').firstChild.textContent.trim() === 'name');
+        r.querySelector('.k label').textContent.trim() === 'name');
       const el = row.querySelector('input');
       el.focus();
       el.value = ${JSON.stringify(name)};
@@ -208,14 +227,20 @@ withSettingsPeer('profile-conflicts-and-late-replies', async ({
   await localWrite('set', p => p.key === 'name' && p.value === 'dialog with draft');
   await until('!document.querySelector("dialog[open]")');
   await changeAddress('192.0.2.69');
-  await until('!!document.querySelector("aside[role=alert]")');
+  await until(`[...document.querySelectorAll('.adv-row')].some(row => row.querySelector('.k label').textContent === 'adbIP' && row.querySelector('input')?.value === '192.0.2.69')`);
+  assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
+  await click('.nav a[href="#/account/home"]');
+  await until('!!document.querySelector(".run-toggle")');
+  await click('.nav a[href="#/account/advanced"]');
+  await until('!!document.querySelector(".adv-row textarea")');
   assert.equal(await run('document.querySelector(".adv-row textarea").value'), '["pending"]');
-  await click('aside[role=alert] button:not(.primary)');
+  await run(`document.querySelector('.adv-row textarea').parentElement.querySelector('button:last-child').click()`);
   await run("location.hash = '#/account/settings'");
   await until('document.querySelector("#adbIP")?.value === "192.0.2.69"');
   console.log('RENAME_SOURCES_OK');
   const { checkRenameReplies } = require('./rename-replies.cjs');
-  await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite });
+  const externalName = async name => fs.writeFile(file, JSON.stringify({ ...await read('account'), name }));
+  await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite, externalName });
 
   await run("location.hash = '#/account/config'");
   await until('!!document.querySelector("[aria-controls=config-sweep]")');
@@ -292,6 +317,10 @@ withSettingsPeer('independent-drafts-follow-profile-updates', async ({
   await click('.editor > div:first-child > button');
   const hour = '.editor .hms-row:last-of-type input';
   await run(edit(hour, '17'));
+  await click('.nav a[href="#/account/settings"]');
+  await until('!!document.querySelector("#profile-settings-tab")');
+  await click('.nav a[href="#/account/schedule"]');
+  await until('!!document.querySelector(".editor .hms-row input")');
   await changeAddress('192.0.2.72');
   assert.equal(await run(`document.querySelector('${hour}').value`), '17');
   await click('.editor-foot button:not(.primary)');
@@ -379,6 +408,60 @@ scheduleTest('schedule-out-of-order-failure', async ({ run, until, initial, even
   assert.ok(Number.isInteger(tick) && tick >= start && tick <= Math.floor(Date.now() / 1000));
   assert.deepEqual(refreshed, initial.map(row => rows.includes(row.func_name)
     ? { ...row, enabled: true, next_tick: tick } : row));
+});
+
+scheduleTest('schedule-two-window-merge', async ({ BrowserWindow, url, run, until, click, events, initial }) => {
+  const peer = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } });
+  const peerRun = source => peer.webContents.executeJavaScript(source);
+  const toggle = '.editor-toggle[id$="-toggle-restart"]';
+  const add = '.editor > div:first-child > button';
+  const hour = '.editor .hms-row:last-of-type input';
+  const restart = async () => (await events()).find(item => item.func_name === 'restart');
+  const base = initial.find(item => item.func_name === 'restart');
+  async function peerSave(value) {
+    await peerRun(`document.querySelector('${toggle}').click()`);
+    await peerRun(`document.querySelector('${add}').click()`);
+    await peerRun(edit(hour, value));
+    await peerRun(`document.querySelector('.editor-foot .primary').click()`);
+    for (let count = 0; count < 150; count++) {
+      if (await peerRun('!document.querySelector(".editor")')) return;
+      await sleep(30);
+    }
+    assert.fail('peer could not commit schedule');
+  }
+  try {
+    await peer.loadURL(url + '/#/account/schedule');
+    for (let count = 0; count < 150; count++) {
+      if (await peerRun(`!!document.querySelector('${toggle}')`)) break;
+      await sleep(30);
+    }
+    await click(toggle);
+    await click('.editor > div:nth-child(2) > button');
+    await run(edit('.editor .range-row:last-of-type input', '4'));
+    await peerSave('7');
+    await click('.editor-foot .primary');
+    await until('!document.querySelector(".editor")');
+    const merged = { ...base, daily_reset: [...base.daily_reset, [7, 0, 0]],
+      disabled_time_range: [...base.disabled_time_range, [[4, 0, 0], [0, 0, 0]]] };
+    assert.deepEqual(await restart(), merged);
+
+    await click(toggle);
+    await run(edit(hour, '8'));
+    await peerSave('9');
+    await click('.editor-foot .primary');
+    const panel = 'aside[role=alert]';
+    await until(`!!document.querySelector('${panel} .primary')`);
+    assert.deepEqual((await restart()).daily_reset, [...merged.daily_reset, [9, 0, 0]]);
+    await peerSave('10');
+    await click(panel + ' .primary');
+    await until(`document.querySelector('${panel}')?.textContent.includes('10')`);
+    assert.deepEqual((await restart()).daily_reset.at(-1), [10, 0, 0]);
+    await click(panel + ' .primary');
+    await until('!document.querySelector(".editor")');
+    assert.deepEqual(await restart(), { ...merged, daily_reset: [...base.daily_reset, [8, 0, 0]] });
+  } finally {
+    peer.destroy();
+  }
 });
 
 scheduleTest('schedule-group-save', async ({ run, until, click, initial, events }) => {

@@ -8,7 +8,7 @@
   import PageLayout from '../shared/ui/PageLayout.svelte';
   import RunLog from '../features/logs/RunLog.svelte';
   import { t } from '../shared/i18n';
-  import { getDirStores } from '../features/profile/stores';
+  import { getLogs } from '../features/logs/state';
   import { toast } from '../shared/utils/toast';
 
   let { dir }: { dir: string } = $props();
@@ -16,7 +16,7 @@
   import { defaultLayout, loadLayout } from '../features/plugins/home';
   import { combinedLogs } from '../features/logs/entries';
   // svelte-ignore state_referenced_locally
-  const { log: logStore } = getDirStores(dir);
+  const logStore = getLogs(dir);
   const entries = $derived(combinedLogs($logStore, $desktopBackend.logs));
   const assetsId = $props.id();
   let layout = $state.raw(defaultLayout);

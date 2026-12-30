@@ -4,6 +4,11 @@
 
 export default {
   en_US: {
+    调度已在其他地方修改: 'Schedule changed elsewhere',
+    使用最新值: 'Use latest',
+    保留我的修改: 'Keep my changes',
+    原始值: 'Original value',
+    '敏感字段已修改，内容已隐藏': 'Sensitive field changed. Values hidden.',
     '暂无配置，请从配置操作中选择「新建」。': 'No profiles yet. Choose New from Profile actions.',
     '暂无插件，可点击上方「安装插件包」。': 'No plugins yet. Choose Install plugin package above.',
     '队列为空，可在下方输入任务名': 'Queue empty. Enter a task name below.',
@@ -507,6 +512,11 @@ export default {
     'RPC 超时：{0}': 'RPC timeout: {0}',
   },
   ja_JP: {
+    调度已在其他地方修改: '別の場所でスケジュールが変更されました',
+    使用最新值: '最新の値を使用',
+    保留我的修改: '自分の変更を保持',
+    原始值: '元の値',
+    '敏感字段已修改，内容已隐藏': '機密項目が変更されました。値は非表示です。',
     '暂无配置，请从配置操作中选择「新建」。':
       '設定がありません。設定操作から「新規作成」を選択してください。',
     '暂无插件，可点击上方「安装插件包」。':
@@ -1018,6 +1028,11 @@ export default {
     'RPC 超时：{0}': 'RPC タイムアウト：{0}',
   },
   ko_KR: {
+    调度已在其他地方修改: '다른 곳에서 일정이 변경되었습니다',
+    使用最新值: '최신 값 사용',
+    保留我的修改: '내 변경 사항 유지',
+    原始值: '기존 값',
+    '敏感字段已修改，内容已隐藏': '민감한 항목이 변경되었습니다. 값은 숨겨집니다.',
     '暂无配置，请从配置操作中选择「新建」。':
       '설정이 없습니다. 설정 메뉴에서 새로 만들기를 선택하세요.',
     '暂无插件，可点击上方「安装插件包」。':

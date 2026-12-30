@@ -7,6 +7,7 @@
     value,
     onSave,
     onEdit,
+    recovered,
     max,
     min,
     integer = false,
@@ -15,7 +16,8 @@
   }: {
     value: unknown;
     /** 保存回调：收到的是输入框原始字符串 */
-    onEdit: () => () => Promise<boolean>;
+    onEdit: (raw: string) => () => Promise<boolean>;
+    recovered?: string;
     onSave: (raw: string) => Promise<boolean>;
     max?: number;
     min?: number;
@@ -35,7 +37,7 @@
 
   // 仅在远端值变化且未在编辑时同步草稿
   $effect(() => {
-    const r = remote;
+    const r = recovered ?? remote;
     untrack(() => {
       if (!focused && !edited) draft = r;
     });
@@ -44,7 +46,7 @@
   // type=number 不用 bind:value（Svelte 会把值转成 number/null），手动取字符串
   function commit(): void {
     if (!edited) {
-      draft = remote;
+      draft = recovered ?? remote;
       return;
     }
     const raw = draft;
@@ -74,7 +76,7 @@
   step={integer ? 1 : precision ? `1e-${precision}` : 'any'}
   value={draft}
   oninput={(e) => {
-    restore = onEdit();
+    restore = onEdit(e.currentTarget.value);
     edited = true;
     draft = e.currentTarget.value;
   }}

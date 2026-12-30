@@ -8,12 +8,10 @@
   import PluginFields from './PluginFields.svelte';
   import { t, locale } from '../../shared/i18n';
   import {
-    active,
     label,
     pluginRequest,
     readFields,
     selectedTool,
-    type Job,
     type Plugin,
     type Settings,
     type Values,
@@ -28,10 +26,20 @@
   let saves = $state.raw(createAutoSave());
   let settingsForm = $state<HTMLFormElement>();
 
+  import PluginList from './PluginList.svelte';
+  import PluginHistory from './PluginHistory.svelte';
+  import { redact } from '../../shared/utils/privacy';
+  function cancel(id: string) {
+    return guarded(async () => {
+      const job = await request('cancel', { job_id: id });
+      await profile.refreshJobs(job);
+    });
+  }
   const enabledId = $props.id();
   const action = $derived(tool?.actions.find((a) => a.id === actionId));
-  function request<T>(cmd: string, data: Values = {}) {
-    return pluginRequest<T>(cmd, { ...data, config_id: dir });
+  import type { Replies } from './responses';
+  function request<K extends keyof Replies>(cmd: K, data: Values = {}) {
+    return pluginRequest(cmd, { ...data, config_id: dir });
   }
   async function guarded(fn: () => Promise<void>) {
     if (busy) return;
@@ -51,8 +59,7 @@
     tool = p;
     settings = undefined;
     actionId = p?.actions.find((a) => a.id === desired)?.id ?? p?.actions[0]?.id ?? '';
-    if (p && p.state !== 'error')
-      settings = await request<Settings>('settings', { plugin_id: p.id });
+    if (p && p.state !== 'error') settings = await request('settings', { plugin_id: p.id });
   }
   async function reload(id?: string, desired?: string) {
     void profile.refreshJobs();
@@ -73,7 +80,7 @@
       !window.confirm($t('此外部插件可以使用当前系统账号的权限运行代码。确认信任并启用？'))
     )
       return;
-    const updated = await request<Plugin>('enable', {
+    const updated = await request('enable', {
       plugin_id: p.id,
       enabled: !p.enabled,
       trust_code: trust,
@@ -83,12 +90,12 @@
   }
   async function install(file?: File) {
     if (!file) return;
-    const installed = await pluginRequest<Plugin>('install', file);
+    const installed = await pluginRequest('install', file);
     await reload(installed.id);
   }
   async function remove(p: Plugin) {
     if (!window.confirm($t('卸载会移除此插件及所有配置中的插件设置。继续？'))) return;
-    await saves.flush();
+    if (!(await saves.flush(true))) return;
     await request('uninstall', { plugin_id: p.id });
     profile.removed(p.id);
     await reload();
@@ -109,7 +116,7 @@
     async function persist() {
       if (!form.reportValidity()) return false;
       try {
-        const saved = await pluginRequest<Settings>('save', {
+        const saved = await pluginRequest('save', {
           config_id: configId,
           plugin_id: pluginId,
           revision: current.revision,
@@ -130,7 +137,7 @@
     const form = e.currentTarget as HTMLFormElement;
     void guarded(async () => {
       if (!tool || !action || !(await saves.flush(true))) return;
-      const job = await request<Job>('run', {
+      const job = await request('run', {
         plugin_id: tool.id,
         action_id: action.id,
         request_id: runId(),
@@ -147,34 +154,14 @@
   }
 </script>
 
-{#if error}<p role="alert">{error}</p>{/if}
-{#if profile.error}<p role="alert">{profile.error}</p>{/if}
+{#if error}<p role="alert">{redact(error)}</p>{/if}
+{#if profile.error}<p role="alert">{redact(profile.error)}</p>{/if}
 {#each catalog.errors as problem (problem)}<p role="alert">
     {problem.plugin_id ?? ''}
-    {problem.message}
+    {redact(problem.message)}
   </p>{/each}
 <div class="workspace">
-  <nav class="card" aria-label={$t('插件')}>
-    {#each catalog.plugins as p (p.id)}
-      {@const attention = profile.issues.has(p.id)}
-      <button
-        class="btn tool"
-        class:attention
-        aria-describedby={attention ? 'attention-notice' : undefined}
-        aria-current={tool?.id === p.id ? 'true' : undefined}
-        disabled={busy}
-        onclick={() => tool?.id !== p.id && guarded(() => select(p))}
-      >
-        <span class="dot" class:enabled={p.enabled}></span><strong>
-          {label(p.name, $locale)}
-        </strong><small class="dim">
-          {p.enabled ? $t('已启用') : $t('未启用')}
-        </small>
-      </button>
-    {:else}
-      {#if !busy && !error}<p class="dim">{$t('暂无插件，可点击上方「安装插件包」。')}</p>{/if}
-    {/each}
-  </nav>
+  <PluginList {profile} {tool} {busy} {error} select={(p) => guarded(() => select(p))} />
   {#if tool}
     {@const p = tool}
     <section class="card settings-card detail">
@@ -205,7 +192,7 @@
             </button>{/if}
         </div>
       </header>
-      {#if p.error}<p role="alert">{p.error.message}</p>{/if}
+      {#if p.error}<p role="alert">{redact(p.error.message)}</p>{/if}
       {#if settings && Object.keys(p.settings_schema.properties ?? {}).length}
         {#key settings}<form
             bind:this={settingsForm}
@@ -243,47 +230,7 @@
       {/if}
     </section>
   {/if}
-  {#if profile.history.length}
-    <section class="card settings-card history">
-      <h2>{$t('插件任务')}</h2>
-      {#each profile.history as job (job.id)}
-        {@const p = catalog.plugins.find((p) => p.id === job.plugin_id)}
-        {@const failure = profile.pending.find((f) => f.id === job.id)}
-        <details open={active(job)}>
-          <summary
-            class:attention={!!failure}
-            aria-describedby={failure ? 'attention-notice' : undefined}
-          >
-            {label(p?.name, $locale) || job.plugin_id} · {label(
-              p?.actions.find((a) => a.id === job.action_id)?.name,
-              $locale,
-            ) || job.action_id} · {$t(
-              {
-                queued: '等待中',
-                running: '运行中',
-                succeeded: '已完成',
-                failed: failure?.timeout || job.error?.code === 'ACTION_TIMEOUT' ? '超时' : '失败',
-                cancelled: '已取消',
-              }[job.state] ?? job.state,
-            )}
-          </summary>
-          {#if active(job)}<button
-              class="btn"
-              disabled={busy}
-              onclick={() =>
-                guarded(async () => {
-                  const cancelled = await request<Job>('cancel', { job_id: job.id });
-                  await profile.refreshJobs(cancelled);
-                })}
-            >
-              {$t('取消')}
-            </button>{/if}
-          {#if job.error}<p role="alert">{job.error.message}</p>{/if}
-          {#if job.result !== undefined}<pre>{JSON.stringify(job.result, null, 2)}</pre>{/if}
-        </details>
-      {/each}
-    </section>
-  {/if}
+  <PluginHistory {profile} {busy} {cancel} />
 </div>
 
 <style>
@@ -298,41 +245,6 @@
     grid-template-columns: 250px minmax(0, 880px);
     gap: var(--page-card-gap) var(--space-20);
     align-items: start;
-  }
-  nav {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-6);
-  }
-  .tool {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    text-align: start;
-    gap: var(--space-8);
-    background: transparent;
-    border: 1px solid transparent;
-    padding: var(--space-9) var(--space-10);
-  }
-  .tool.attention {
-    grid-template-columns: auto 1fr auto auto;
-  }
-  .tool strong {
-    overflow-wrap: anywhere;
-  }
-  .tool[aria-current='true'] {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    background: var(--faint);
-    border-radius: var(--radius-circle);
-  }
-  .dot.enabled {
-    background: var(--ok);
   }
   .detail {
     padding: 0;
@@ -376,30 +288,9 @@
     padding-top: var(--space-10);
     border-top: 1px solid var(--border);
   }
-  .history {
-    grid-column: 2;
-  }
-  details + details {
-    border-top: 1px solid var(--border);
-  }
-  details {
-    padding-block: var(--space-8);
-  }
-  pre {
-    overflow: auto;
-    max-height: 24rem;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
   @container (max-width:720px) {
     .workspace {
       grid-template-columns: minmax(0, 1fr);
-    }
-    nav {
-      grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-    }
-    .history {
-      grid-column: 1;
     }
   }
 </style>

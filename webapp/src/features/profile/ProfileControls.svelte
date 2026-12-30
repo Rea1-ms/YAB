@@ -44,6 +44,7 @@
   });
   let showDelete = $state(false);
   const unavailable = $derived(!dir || !!configError);
+  const snapshot = $derived(unavailable ? undefined : editor(dir).args);
   const defaultProfile = $derived(dir.toLowerCase() === 'default_config');
 
   function openConfigDialog(action: ConfigAction): void {
@@ -130,7 +131,7 @@
     panelClass="cfg-btns"
     items={[
       { value: 'add', label: $t('新建') },
-      { value: 'rename', label: $t('重命名'), disabled: unavailable },
+      { value: 'rename', label: $t('重命名'), disabled: !$snapshot },
       {
         value: 'delete',
         label: $t('删除'),

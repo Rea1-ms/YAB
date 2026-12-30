@@ -4,7 +4,7 @@
   "version": "0.0.8",
   "type": "module",
   "engines": {
-    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,10 @@
     "format": "prettier --write src index.html package.json tsconfig.json vite.config.ts svelte.config.js eslint.config.js prettier.config.js",
     "format:check": "prettier --check src index.html package.json tsconfig.json vite.config.ts svelte.config.js eslint.config.js prettier.config.js",
     "lint": "eslint src vite.config.ts svelte.config.js eslint.config.js prettier.config.js --max-warnings 0",
-    "verify": "pnpm run format:check && pnpm run lint && pnpm run check"
+    "check:types": "uv run --directory .. --locked python -B develop_tools/generate_webapp_types.py --check",
+    "verify": "pnpm run format:check && pnpm run lint && pnpm run check && pnpm run test && pnpm run check:types",
+    "verify:backend": "pnpm run build --emptyOutDir false && uv run --directory .. --locked python -B -m unittest discover -s develop_tools/test -p \"test_webui_*.py\" && uv run --directory .. --locked python -B -m unittest develop_tools.test.test_generate_webapp_types develop_tools.test.test_schedule_revisions develop_tools.test.test_diagnostics",
+    "verify:all": "pnpm run verify && pnpm run verify:backend && pnpm -C ../desktop test"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

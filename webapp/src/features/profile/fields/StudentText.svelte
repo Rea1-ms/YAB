@@ -12,12 +12,14 @@
     value,
     onchange,
     onEdit,
+    recovered,
   }: {
     id?: string;
     descriptionId?: string;
     options: string[];
     value: unknown;
-    onEdit: () => () => Promise<boolean>;
+    onEdit: (raw: string) => () => Promise<boolean>;
+    recovered?: string;
     onchange: (v: string[]) => Promise<boolean>;
   } = $props();
 
@@ -35,7 +37,7 @@
 
   $effect(() => {
     const r = remote;
-    if (!focused && !edited) draft = r;
+    if (!focused && !edited) draft = recovered ?? r;
   });
 
   function parseDraft(s: string): string[] {
@@ -47,7 +49,7 @@
 
   function edit(raw: string): void {
     draft = raw;
-    const unchanged = onEdit();
+    const unchanged = onEdit(raw);
     const current = ++revision;
     edited = true;
     autoSave.schedule(async () => {

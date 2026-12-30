@@ -9,29 +9,29 @@ export interface ConfigValues {
   program_address: string;
   open_emulator_stat: boolean;
   emulator_wait_time: string;
-  ArenaLevelDiff: number;
-  ArenaComponentNumber: number;
+  ArenaLevelDiff: string | number;
+  ArenaComponentNumber: string | number;
   ArenaStopFightWhenRank1: boolean;
-  maxArenaRefreshTimes: number;
+  maxArenaRefreshTimes: string | number;
   createPriority_phase1: unknown[];
   createPriority_phase2: unknown[];
   createPriority_phase3: unknown[];
   create_phase_1_select_item_rule: string;
   create_phase_2_select_item_rule: string;
   create_phase_3_select_item_rule: string;
-  create_phase: number;
+  create_phase: string | number;
   create_item_holding_quantity: Record<string, unknown>;
   use_acceleration_ticket: boolean;
-  createTime: string;
-  last_refresh_config_time: string;
-  alreadyCreateTime: string;
+  createTime: string | number;
+  last_refresh_config_time: string | number;
+  alreadyCreateTime: string | number;
   final_restriction_rls_employ_formation_method: string;
-  final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count: number;
-  final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count: number;
+  final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count: string | number;
+  final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count: string | number;
   totalForceFightMode: string;
   totalForceFightDifficulty: string;
   totalForceFightManualDifficulty: string;
-  totalForceFightReserveTickets: number;
+  totalForceFightReserveTickets: string | number;
   totalForceFightUnfinishedAction: string;
   totalForceFightCollectAccumulatedReward: boolean;
   totalForceFightCollectSeasonReward: boolean;
@@ -60,16 +60,16 @@ export interface ConfigValues {
   push_telegram_chat_id: string;
   push_telegram_proxy: string;
   push_telegram_api: string;
-  cafe_reward_affection_pat_round: number;
+  cafe_reward_affection_pat_round: string | number;
   cafe_reward_lowest_affection_first: boolean;
   cafe_reward_invite1_criterion: string;
   favorStudent1: string[];
-  cafe_reward_invite1_starred_student_position: number;
+  cafe_reward_invite1_starred_student_position: string | number;
   cafe_reward_has_no2_cafe: boolean;
   cafe_reward_collect_hour_reward: boolean;
   cafe_reward_invite2_criterion: string;
   favorStudent2: string[];
-  cafe_reward_invite2_starred_student_position: number;
+  cafe_reward_invite2_starred_student_position: string | number;
   cafe_reward_use_invitation_ticket: boolean;
   cafe_reward_allow_duplicate_invite: boolean;
   cafe_reward_allow_exchange_student: boolean;
@@ -79,13 +79,13 @@ export interface ConfigValues {
   control_method: string;
   screenshot_method: string;
   adbIP: string;
-  adbPort: string;
-  lesson_region_catalog: unknown[];
-  lesson_times: number[];
+  adbPort: string | number;
+  lesson_region_catalog: unknown;
+  lesson_times: unknown;
   lesson_enableInviteFavorStudent: boolean;
   lesson_favorStudent: string[];
   lesson_relationship_first: boolean;
-  lesson_each_region_object_priority: string[][];
+  lesson_each_region_object_priority: unknown;
   purchase_lesson_ticket_times: string;
   explore_normal_task_list: string;
   explore_hard_task_list: string;
@@ -97,14 +97,14 @@ export interface ConfigValues {
   choose_team_method: string;
   side_team_attribute: string[][];
   preset_team_attribute: string[][];
-  activity_sweep_task_number: number;
+  activity_sweep_task_number: string | number;
   activity_sweep_times: string;
-  TacticalChallengeShopRefreshTime: string;
+  TacticalChallengeShopRefreshTime: string | number;
   TacticalChallengeShopCatalog: unknown[];
-  TacticalChallengeShopList: number[];
-  CommonShopRefreshTime: string;
+  TacticalChallengeShopList: (boolean | number)[];
+  CommonShopRefreshTime: string | number;
   CommonShopCatalog: unknown[];
-  CommonShopList: number[];
+  CommonShopList: (boolean | number)[];
   clear_friend_white_list: unknown[];
   drill_difficulty_list: number[];
   drill_fight_formation_list: number[];
@@ -120,6 +120,127 @@ export interface ConfigValues {
   assetsVisibility: boolean;
   hotkey_run: string;
 }
+
+export const configFields = {
+  name: 'string',
+  purchase_arena_ticket_times: 'string',
+  screenshot_interval: 'string',
+  autostart: 'boolean',
+  then: 'string',
+  program_address: 'string',
+  open_emulator_stat: 'boolean',
+  emulator_wait_time: 'string',
+  ArenaLevelDiff: 'string | number',
+  ArenaComponentNumber: 'string | number',
+  ArenaStopFightWhenRank1: 'boolean',
+  maxArenaRefreshTimes: 'string | number',
+  createPriority_phase1: 'unknown[]',
+  createPriority_phase2: 'unknown[]',
+  createPriority_phase3: 'unknown[]',
+  create_phase_1_select_item_rule: 'string',
+  create_phase_2_select_item_rule: 'string',
+  create_phase_3_select_item_rule: 'string',
+  create_phase: 'string | number',
+  create_item_holding_quantity: 'Record<string, unknown>',
+  use_acceleration_ticket: 'boolean',
+  createTime: 'string | number',
+  last_refresh_config_time: 'string | number',
+  alreadyCreateTime: 'string | number',
+  final_restriction_rls_employ_formation_method: 'string',
+  final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count: 'string | number',
+  final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count: 'string | number',
+  totalForceFightMode: 'string',
+  totalForceFightDifficulty: 'string',
+  totalForceFightManualDifficulty: 'string',
+  totalForceFightReserveTickets: 'string | number',
+  totalForceFightUnfinishedAction: 'string',
+  totalForceFightCollectAccumulatedReward: 'boolean',
+  totalForceFightCollectSeasonReward: 'boolean',
+  total_assault: 'Record<string, unknown>',
+  hardPriority: 'string',
+  unfinished_hard_tasks: 'unknown[]',
+  mainlinePriority: 'string',
+  unfinished_normal_tasks: 'unknown[]',
+  main_story_regions: 'string',
+  rewarded_task_times: 'string',
+  purchase_rewarded_task_ticket_times: 'string',
+  special_task_times: 'string',
+  purchase_scrimmage_ticket_times: 'string',
+  scrimmage_times: 'string',
+  patStyle: 'string',
+  antiHarmony: 'boolean',
+  bannerVisibility: 'boolean',
+  push_after_error: 'boolean',
+  push_after_completion: 'boolean',
+  push_onepush: 'unknown[]',
+  push_json: 'string',
+  push_serverchan: 'string',
+  push_feishu: 'string',
+  push_wecom: 'string',
+  push_telegram_bot_token: 'string',
+  push_telegram_chat_id: 'string',
+  push_telegram_proxy: 'string',
+  push_telegram_api: 'string',
+  cafe_reward_affection_pat_round: 'string | number',
+  cafe_reward_lowest_affection_first: 'boolean',
+  cafe_reward_invite1_criterion: 'string',
+  favorStudent1: 'string[]',
+  cafe_reward_invite1_starred_student_position: 'string | number',
+  cafe_reward_has_no2_cafe: 'boolean',
+  cafe_reward_collect_hour_reward: 'boolean',
+  cafe_reward_invite2_criterion: 'string',
+  favorStudent2: 'string[]',
+  cafe_reward_invite2_starred_student_position: 'string | number',
+  cafe_reward_use_invitation_ticket: 'boolean',
+  cafe_reward_allow_duplicate_invite: 'boolean',
+  cafe_reward_allow_exchange_student: 'boolean',
+  cafe_reward_interaction_shot_delay: 'number',
+  server: 'string',
+  android_global_ocr_language: 'string',
+  control_method: 'string',
+  screenshot_method: 'string',
+  adbIP: 'string',
+  adbPort: 'string | number',
+  lesson_region_catalog: 'unknown',
+  lesson_times: 'unknown',
+  lesson_enableInviteFavorStudent: 'boolean',
+  lesson_favorStudent: 'string[]',
+  lesson_relationship_first: 'boolean',
+  lesson_each_region_object_priority: 'unknown',
+  purchase_lesson_ticket_times: 'string',
+  explore_normal_task_list: 'string',
+  explore_hard_task_list: 'string',
+  emulatorIsMultiInstance: 'boolean',
+  emulatorMultiInstanceNumber: 'number',
+  multiEmulatorName: 'string',
+  manual_boss: 'boolean',
+  explore_task_use_simple_mode: 'boolean',
+  choose_team_method: 'string',
+  side_team_attribute: 'string[][]',
+  preset_team_attribute: 'string[][]',
+  activity_sweep_task_number: 'string | number',
+  activity_sweep_times: 'string',
+  TacticalChallengeShopRefreshTime: 'string | number',
+  TacticalChallengeShopCatalog: 'unknown[]',
+  TacticalChallengeShopList: '(boolean | number)[]',
+  CommonShopRefreshTime: 'string | number',
+  CommonShopCatalog: 'unknown[]',
+  CommonShopList: '(boolean | number)[]',
+  clear_friend_white_list: 'unknown[]',
+  drill_difficulty_list: 'number[]',
+  drill_fight_formation_list: 'number[]',
+  drill_enable_sweep: 'boolean',
+  new_event_enable_state: 'string',
+  ap: 'Record<string, unknown>',
+  final_restriction_rls: 'Record<string, unknown>',
+  creditpoints: 'Record<string, unknown>',
+  pyroxene: 'Record<string, unknown>',
+  tactical_challenge_coin: 'Record<string, unknown>',
+  bounty_coin: 'Record<string, unknown>',
+  _pass: 'Record<string, unknown>',
+  assetsVisibility: 'boolean',
+  hotkey_run: 'string',
+} as const;
 
 export type EventName =
   | 'activity_sweep'
@@ -164,7 +285,21 @@ export interface EventItem {
   disabled_time_range: DisabledRange[];
   pre_task: string[];
   post_task: string[];
+  _revision?: string;
 }
+
+export const eventFields = {
+  enabled: 'boolean',
+  priority: 'number',
+  interval: 'number',
+  daily_reset: 'Hms[]',
+  next_tick: 'number',
+  event_name: 'string',
+  func_name: 'EventName',
+  disabled_time_range: 'DisabledRange[]',
+  pre_task: 'string[]',
+  post_task: 'string[]',
+} as const;
 
 export type PanelPage = 'config' | 'schedule' | 'settings';
 

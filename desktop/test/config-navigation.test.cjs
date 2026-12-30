@@ -57,6 +57,44 @@ webTest(__filename, 'config-navigation', async ({
   assert.deepEqual(await profileFiles(), before);
 });
 
+webTest(__filename, 'recover-invalid-number', async ({open,until,click,run,profileFiles})=>{
+  const window = await open('#/account/advanced');
+  await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await until('!!document.querySelector(".adv-row input[type=number]")');
+  const before=await profileFiles();
+  const selector='.adv-row input[type=number]';
+  const previous=await run(`(() => {
+    const input=document.querySelector('${selector}');
+    const value=input.value;
+    input.focus(); input.value=''; input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();
+    return value;
+  })()`);
+  assert.notEqual(previous,'');
+  await until('document.body.textContent.includes("有效数字")');
+  await click('.nav a[href="#/account/home"]');
+  await until('!!document.querySelector(".run-toggle")');
+  await click('.nav a[href="#/account/advanced"]');
+  await until(`!!document.querySelector('${selector}')`);
+  assert.equal(await run(`document.querySelector('${selector}').value`),'');
+  assert.deepEqual(await profileFiles(),before);
+});
+webTest(__filename, 'update-page-rename', async ({ open, until, click, run }) => {
+  await open('#/update');
+  await until('document.querySelector(".cfg-block select")?.value === "account"');
+  await click('.cfg-toggle');
+  await until('!!document.querySelector(".cfg-btns button:nth-child(2):enabled")');
+  await click('.cfg-btns button:nth-child(2)');
+  await until('!!document.querySelector("dialog[open] input")');
+  await run(`(() => {
+    const input = document.querySelector('dialog[open] input');
+    input.value = '更新页改名';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await click('dialog[open] button[type=submit]');
+  await until('!document.querySelector("dialog[open]") && document.querySelector(".cfg-block option:checked")?.textContent.includes("更新页改名")');
+  await open('#/account/home');
+  await until('document.querySelector(".cfg-block option:checked")?.textContent.includes("更新页改名")');
+});
 webTest(__filename, 'story-save-before-launch', async ({
   open, run, until, click, profileFiles, scratch
 }) => {
@@ -255,7 +293,8 @@ webTest(__filename, 'profile-and-help-notices', async ({
   const regular = unreadCard('shopPriority');
   const arena = unreadCard('arenaShopPriority');
   const lesson = unreadCard('schedulePriority');
-  await until(`!!${regular} && !!${arena} && !!${lesson}`);
+  await until(`!!${lesson}`);
+  assert.equal(await run('document.querySelector("#config-shops").childElementCount'), 0, 'unvisited shop controls are not mounted');
   await setViewport(390, 620);
   await until(`!${badge}.querySelector('span').offsetWidth && getComputedStyle(${badge}, '::after').width === '8px'`);
   assert.equal(await run(`document.getElementById(${badge}.getAttribute('aria-describedby')).textContent`), '有新内容');
@@ -274,13 +313,17 @@ webTest(__filename, 'profile-and-help-notices', async ({
   await until(`!!${pendingReviews} && !!document.querySelector('#config-shops-tab.attention') && !!document.querySelector('#config-daily-tab.attention')`);
   assert.deepEqual(await profileFiles(), original, 'reading notices leaves all pending reviews intact');
   await open('#/account/config');
-  await until(`!!document.querySelector('#config-shops-tab') && !!document.querySelector('#config-panel-shopPriority [role=status]')`);
+  await until(`!!document.querySelector('#config-shops-tab.attention')`);
+  await click('#config-shops-tab');
+  await until(`!!document.querySelector('#config-panel-shopPriority [role=status]')`);
   assert.equal(await run(`!!${badge}`), false, 'reopening does not revive read notices');
   await until(`!!${pendingReviews}`);
   oldProfile.CommonShopList = [0, 1];
   await fs.writeFile(reviewFile, JSON.stringify(oldProfile));
   await open('#/account/config');
-  await until(`!!${regular} && !${arena} && !${lesson} && !!${badge}`);
+  await until(`!!document.querySelector('#config-shops-tab.unread') && !document.querySelector('#config-daily-tab.unread') && !!${badge}`);
+  await click('#config-shops-tab');
+  await until(`!${arena} && !${regular} && !${badge}`);
   await fs.writeFile(reviewFile, baseline);
   await open('#/account/home');
   await until(`!!document.querySelector('.run-toggle') && !${pendingReviews} && !${badge}`);

@@ -1,5 +1,5 @@
 import { pluginProfile } from './plugin-notices.svelte';
-import { pluginRequest, type Settings, type Plugin } from './plugins';
+import { pluginRequest, type Plugin } from './plugins';
 export const defaultLayout = {
   sections: ['tasks', 'assets', 'logs', 'shortcuts'],
   tools: [] as Plugin[],
@@ -13,7 +13,7 @@ export async function loadLayout(dir: string, signal: AbortSignal) {
   if (signal.aborted) return;
   const tools = catalog.plugins.filter((p) => p.enabled);
   if (!tools.some((p) => p.id === 'baas.home-editor')) return { ...defaultLayout, tools };
-  const { values } = await pluginRequest<Settings>(
+  const { values } = await pluginRequest(
     'settings',
     { config_id: dir, plugin_id: 'baas.home-editor' },
     signal,
