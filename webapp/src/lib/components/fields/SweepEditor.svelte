@@ -1,15 +1,24 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { useAutoSave } from '../../auto-save';
+  import SaveStatus from '../SaveStatus.svelte';
+  import { editor } from '../../stores';
   import { t } from '../../i18n';
   import type { StudentStages } from '../../types';
 
   let {
+    id,
+    descriptionId,
+    dir,
+    configKey,
     value,
     normal = true,
     studentStages = [],
     onSave,
   }: {
+    id?: string;
+    descriptionId?: string;
+    dir: string;
+    configKey: string;
     value: unknown; // 逗号分隔字符串 "1-1-1,1-2-3"
     normal: boolean; // 普通关（关卡 1..5、次数 1..3）或困难关（关卡 1..3、次数 1..3/max）
     studentStages: StudentStages[];
@@ -27,14 +36,14 @@
 
   let draft = $state('');
   let focused = $state(false);
+  let edited = $state(false);
+  let revision = 0;
   const autoSave = useAutoSave();
 
   // 自由文本草稿：未编辑时跟随远端
   $effect(() => {
     const r = remote;
-    untrack(() => {
-      if (!focused) draft = r;
-    });
+    if (!focused && !edited) draft = r;
   });
 
   // —— 添加行 ——
@@ -51,46 +60,51 @@
   let addStudent = $state('');
 
   function saveTokens(list: string[]): Promise<boolean> {
-    return onSave(list.join(','));
+    const raw = list.join(',');
+    return autoSave.commit(() => onSave(raw));
   }
 
   async function addEntry(): Promise<void> {
     const token = `${addRegion}-${addStage}-${addTimes}`;
-    if (tokens.includes(token)) return;
-    if (await saveTokens([...tokens, token])) draft = [...tokens, token].join(',');
+    if (!(await autoSave.flush(true)) || tokens.includes(token)) return;
+    await saveTokens([...tokens, token]);
   }
 
   async function removeToken(i: number): Promise<void> {
+    const token = tokens[i];
+    if (!(await autoSave.flush(true)) || tokens[i] !== token) return;
     const next = tokens.filter((_, idx) => idx !== i);
-    if (await saveTokens(next)) draft = next.join(',');
+    await saveTokens(next);
   }
 
   function editText(raw: string): void {
     draft = raw;
-    autoSave.schedule(() => commitText(raw));
-  }
-
-  async function commitText(raw: string): Promise<boolean> {
-    if (raw === remote) return true;
     const cleaned = raw
       .replace(/，/g, ',')
       .split(',')
       .map((x) => x.replace(/\s+/g, ''))
       .filter((x) => x !== '')
       .join(',');
-    const ok = await onSave(cleaned);
-    return ok;
+    const unchanged = editor(dir).trackText(configKey, cleaned);
+    const current = ++revision;
+    edited = true;
+    autoSave.schedule(async () => {
+      const saved = await (cleaned === remote ? unchanged() : onSave(cleaned));
+      if (saved && current === revision) edited = false;
+      return saved;
+    });
   }
 
   async function addStudentStages(): Promise<void> {
     const entry = studentStages.find((s) => s.student === addStudent);
     addStudent = '';
     if (!entry || entry.stages.length === 0) return;
+    if (!(await autoSave.flush(true))) return;
     const next = [...tokens];
     for (const stage of entry.stages) {
       if (!next.includes(stage)) next.push(stage);
     }
-    if (await saveTokens(next)) draft = next.join(',');
+    await saveTokens(next);
   }
 
   function onBlurText(): void {
@@ -104,7 +118,13 @@
     {#each tokens as token, i (token + i)}
       <span class="chip static">
         {token}
-        <button class="op" type="button" title={$t('移除')} onclick={() => void removeToken(i)}>
+        <button
+          class="op"
+          type="button"
+          title={$t('移除')}
+          aria-label={`${$t('移除')} ${token}`}
+          onclick={() => void removeToken(i)}
+        >
           ×
         </button>
       </span>
@@ -144,12 +164,16 @@
 
   <input
     class="input text"
+    {id}
+    aria-describedby={descriptionId}
+    data-config-key={configKey}
     placeholder={$t('自由编辑，格式 关卡-次数，如 1-1-1,1-2-3')}
     value={draft}
     oninput={(event) => editText(event.currentTarget.value)}
     onfocus={() => (focused = true)}
     onblur={onBlurText}
   />
+  <SaveStatus queue={autoSave} />
 </div>
 
 <style>
@@ -165,21 +189,7 @@
     align-items: center;
   }
   .chip.static {
-    cursor: default;
-    gap: 4px;
     font-family: var(--mono);
-  }
-  .op {
-    background: none;
-    border: none;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-    line-height: 1;
-  }
-  .op:hover {
-    color: var(--danger);
   }
   .add-row {
     display: flex;

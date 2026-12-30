@@ -134,6 +134,15 @@ class ShopSelectionTests(unittest.TestCase):
         self.assertEqual(choose.call_count, 3)
         self.assertEqual(choose.call_args.args[1][0][0], (1, 350))
 
+    def test_overlap_only_frame_swipes_again_without_renumbering(self):
+        frames = [self.row(y=480), self.row(y=330), self.row(y=430)]
+        with patch.object(shop, 'get_item_position', side_effect=frames), \
+                patch.object(shop, 'swipe_get_y_diff', return_value=150) as swipe, \
+                patch.object(shop, 'ensure_choose') as choose:
+            shop.buy(self.worker(), self.flags(6, length=8))
+        self.assertEqual(swipe.call_count, 2)
+        self.assertEqual(choose.call_args.args[1][0][0], (1, 430))
+
     def test_bottom_without_progress_stops_after_three_swipes(self):
         with patch.object(shop, 'get_item_position', return_value=self.row()), \
                 patch.object(shop, 'swipe_get_y_diff', return_value=0) as swipe, \

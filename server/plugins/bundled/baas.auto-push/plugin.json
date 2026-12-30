@@ -8,8 +8,8 @@
     "zh": "自动推图"
   },
   "description": {
-    "en": "Independent mission, story and activity runs with a saved team plan. Current-page takeover recognizes known screens and stops on unknown pages.",
-    "zh": "独立保存推图与编队设置，执行普通、困难、剧情和活动。当前页接管仅识别已知画面，未知画面会停止。"
+    "en": "Save team plans for missions, stories and events. Stage takeover supports normal and hard missions and the Quest tab of supported events.",
+    "zh": "独立保存推图与编队设置，执行普通、困难、剧情和活动。可从普通、困难关卡列表或已适配活动的任务页接管推图。"
   },
   "author": "BAAS contributors",
   "permissions": [

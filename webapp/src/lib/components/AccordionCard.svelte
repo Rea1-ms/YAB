@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '../i18n';
-  import { collapse } from '../motion';
+  import { collapse, motionDuration } from '../motion';
+  import { visiblePageTop } from '../input-behavior';
   import Icon from './Icon.svelte';
 
   let {
@@ -12,6 +13,8 @@
     defaultOpen = false,
     open = $bindable(defaultOpen),
     anchorId,
+    unread = false,
+    attention = false,
     children,
   }: {
     title: string;
@@ -21,10 +24,47 @@
     defaultOpen?: boolean;
     open?: boolean;
     anchorId?: string;
+    unread?: boolean;
+    attention?: boolean;
     children: Snippet;
   } = $props();
 
   const id = $props.id();
+  let openingTop: number | undefined;
+  let returnTop: number | undefined;
+
+  function scrollPage(page: Element, top: number): void {
+    page.scrollTo({ top, behavior: motionDuration() ? 'smooth' : 'instant' });
+  }
+
+  function toggle(button: HTMLButtonElement): void {
+    const page = button.closest('.page-viewport');
+    if (page) {
+      openingTop = open ? undefined : page.scrollTop;
+      if (open && returnTop !== undefined) scrollPage(page, returnTop);
+      returnTop = undefined;
+    }
+    open = !open;
+  }
+
+  function reveal(body: HTMLElement): void {
+    const before = openingTop;
+    openingTop = undefined;
+    const card = body.parentElement;
+    if (before === undefined || !card?.getClientRects().length) return;
+    const page = card.closest('.page-viewport');
+    // 展开动画期间用户已滚动时，保留用户选择的位置。
+    if (!page || page.scrollTop !== before) return;
+    const bounds = card.getBoundingClientRect();
+    const viewport = page.getBoundingClientRect();
+    if (bounds.bottom <= viewport.bottom) return;
+
+    const top = visiblePageTop(page, viewport);
+    const distance = Math.min(bounds.bottom - viewport.bottom + 12, bounds.top - top);
+    if (distance <= 0) return;
+    returnTop = before;
+    scrollPage(page, before + distance);
+  }
 </script>
 
 <div class="acc card {className}" id={anchorId} tabindex="-1">
@@ -32,18 +72,24 @@
     <button
       class="head"
       type="button"
-      onclick={() => (open = !open)}
+      onclick={(event) => toggle(event.currentTarget)}
       aria-expanded={open}
+      aria-describedby={unread ? 'new-notice' : attention ? 'attention-notice' : undefined}
       aria-controls={open ? id : undefined}
     >
       <span class="heading">
-        <span class="name">{$t(title)}</span>
+        <span class="name" class:unread class:attention={!unread && attention}>{$t(title)}</span>
         {#if tip}<span class="tip">{$t(tip)}</span>{/if}
       </span>
       <span class="chevron" class:open><Icon name="chevron" /></span>
     </button>
     {#if open}
-      <div class="body" {id} transition:collapse>
+      <div
+        class="body"
+        {id}
+        transition:collapse
+        onintroend={(event) => reveal(event.currentTarget)}
+      >
         {@render children()}
       </div>
     {/if}

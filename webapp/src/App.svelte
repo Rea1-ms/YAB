@@ -1,7 +1,16 @@
 <script lang="ts">
   import Sidebar from './lib/components/Sidebar.svelte';
   import ConfigConflict from './lib/components/ConfigConflict.svelte';
-  import { editor, configScan, setActiveDir } from './lib/stores';
+  import { connected, editor, configScan, getDirStores, setActiveDir } from './lib/stores';
+  import {
+    additions,
+    panelNotices,
+    type PanelNotices,
+    type ItemNotice,
+  } from './lib/notices.svelte';
+  import { watchSettings } from './lib/settings-notices.svelte';
+  import { watchPlugins } from './lib/plugin-notices.svelte';
+  import { watchHelp } from './lib/help-notices.svelte';
   import { navigate, pendingNavDir, route } from './lib/router';
   import { t } from './lib/i18n';
   import ToastHost from './lib/components/ToastHost.svelte';
@@ -41,6 +50,44 @@
 
   const active = $derived(routeDir && !configError ? editor(dir) : null);
   const generation = $derived(active?.generation);
+  const profile = $derived(active ? getDirStores(dir) : undefined);
+  const panels = $derived(profile?.panels);
+  const args = $derived(profile?.args);
+  const events = $derived(profile?.events);
+  let notices = $state.raw<PanelNotices>(new Map());
+  let tasks = $state.raw<ReadonlyMap<string, ItemNotice>>(new Map());
+  let pages = $state.raw<Record<string, { unread: boolean; attention: boolean }>>({});
+  $effect(() => {
+    if ($panels && $args) {
+      const next = panelNotices(dir, $panels, $args);
+      const summary: typeof pages = {};
+      for (const panel of $panels.panels) {
+        const badge = next.get(panel.id);
+        if (!badge) continue;
+        const status = (summary[panel.page] ??= { unread: false, attention: false });
+        status.unread ||= badge.unread;
+        status.attention ||= badge.attention;
+      }
+      notices = next;
+      pages = summary;
+    } else if (!globalPage) {
+      notices = new Map();
+      pages = {};
+    }
+  });
+  $effect(() => {
+    if ($events)
+      tasks = additions(
+        `yab.seen.${encodeURIComponent(dir)}.tasks`,
+        $events.map((e) => e.func_name),
+      );
+    else if (!globalPage) tasks = new Map();
+  });
+  $effect(() => watchHelp());
+  $effect(() => watchSettings(configError ? '' : dir));
+  $effect(() => {
+    if (dir && !configError && $connected) return watchPlugins(dir);
+  });
   function editing(event: Event) {
     if (!active || !['advanced', 'settings', 'config', 'schedule'].includes(page)) return;
     const el = event.target;
@@ -81,17 +128,31 @@
   });
 </script>
 
+<span hidden id="new-notice">{$t('有新内容')}</span>
+<span hidden id="attention-notice">{$t('有待处理事项')}</span>
+<span hidden id="release-notice">{$t('有新版本可用')}</span>
 <div class="shell">
-  <Sidebar {scan} {dir} {page} {globalPage} {currentName} {configError} />
+  <Sidebar
+    {scan}
+    {dir}
+    {page}
+    {globalPage}
+    {currentName}
+    {configError}
+    {pages}
+    newTasks={tasks.size > 0}
+  />
 
   <main class="main" oninputcapture={editing}>
     {#if globalPage === 'update'}
       <UpdatePage />
     {:else if !routeDir}
-      <div class="placeholder">{scan.length === 0 ? $t('等待后端连接…') : $t('暂无配置')}</div>
+      <div class="placeholder" role="status">
+        {!$connected ? $t('等待后端连接…') : $t('暂无配置，请从配置操作中选择「新建」。')}
+      </div>
     {:else if page === 'settings'}
       {#each [dir] as profileDir (profileDir + ':' + $generation)}
-        <Settings dir={profileDir} {configError} />
+        <Settings dir={profileDir} {configError} {notices} />
       {/each}
     {:else if configError}
       <div class="placeholder config-error" role="alert">{configError}</div>
@@ -100,9 +161,9 @@
         {#if page === 'home'}
           <Home dir={profileDir} />
         {:else if page === 'schedule'}
-          <Schedule dir={profileDir} />
+          <Schedule dir={profileDir} {tasks} {notices} />
         {:else if page === 'config'}
-          <ConfigPage dir={profileDir} />
+          <ConfigPage dir={profileDir} {notices} />
         {:else if page === 'plugins'}
           <Plugins dir={profileDir} />
         {:else}

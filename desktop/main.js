@@ -604,7 +604,6 @@ async function createMainWindow({ restoring = false, state = null } = {}) {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0f1115',
-    autoHideMenuBar: true,
     icon: path.join(__dirname, 'assets', 'logo.ico'),
     title: 'YAB',
     fullscreenable: true,
@@ -718,6 +717,8 @@ function createTray() {
 
 async function runGui() {
   try {
+    // Auto-hide still exposes Electron's default menu on Alt. The tray has its own menu.
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     desktopMigration = migrateDesktopData(desktopStorage, backendBundle);
     await app.whenReady();
     windowMode.closeAction = readWindowMode(windowModeFile);

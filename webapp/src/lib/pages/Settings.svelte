@@ -1,11 +1,12 @@
 <script lang="ts">
   import { readable } from 'svelte/store';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, type SvelteMap } from 'svelte/reactivity';
   import { useAutoSaveScope, useFlushAutoSaves } from '../auto-save';
   import { api } from '../api';
   import { connected, getDirStores, meta, setConfigFields, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { getProfileDraft } from '../settings-drafts.svelte';
+  import { shortcutSettings, webSettings } from '../settings-notices.svelte';
   import { t, tNow } from '../i18n';
   import AccordionCard from '../components/AccordionCard.svelte';
   import SectionPage from '../components/SectionPage.svelte';
@@ -18,7 +19,9 @@
   import PushSettings, { pushSettingsEntry } from '../components/PushSettings.svelte';
   import type { Meta } from '../types';
 
-  let { dir, configError }: { dir: string; configError?: string } = $props();
+  import type { PanelNotices } from '../notices.svelte';
+  let { dir, configError, notices }: { dir: string; configError?: string; notices: PanelNotices } =
+    $props();
   const empty = readable(null);
   const profileStores = $derived(configError ? null : getDirStores(dir));
   const argsStore = $derived(profileStores?.args ?? empty);
@@ -32,6 +35,7 @@
     label: string;
     kind: 'text' | 'switch' | 'select';
     optKey?: OptKey;
+    options?: [string, string][];
     hint?: string;
     placeholder?: string;
   }
@@ -61,7 +65,20 @@
       title: '游戏服务器与设备',
       adb: true,
       hint: '游戏服务器决定使用哪个版本的游戏，与设备类型无关。可以连接真机、模拟器或 redroid（容器安卓设备）。',
-      fields: [{ key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' }],
+      fields: [
+        { key: 'server', label: '游戏服务器', kind: 'select', optKey: 'servers' },
+        {
+          key: 'android_global_ocr_language',
+          label: '安卓国际服识别语言',
+          kind: 'select',
+          options: [
+            ['auto', '跟随游戏语言'],
+            ['en-us', 'English'],
+            ['zh-tw', '繁體中文'],
+            ['ko-kr', '한국어'],
+          ],
+        },
+      ],
     },
     {
       title: '脚本相关',
@@ -122,6 +139,7 @@
 
   /** 拉取下拉选项：multi_emulator_names 用中文显示名，其余原样 */
   function optEntries(f: FieldDef, m: Meta | null): [string, string][] {
+    if (f.options) return f.options;
     if (!f.optKey || !m) return [];
     if (f.optKey === 'multi_emulator_names') return Object.entries(m.multi_emulator_names ?? {});
     return (m[f.optKey] ?? []).map((o) => [o, o] as [string, string]);
@@ -208,11 +226,16 @@
   );
   const anchorPrefix = 'settings-panel-';
   const hasDesktopSettings = !!window.yabDesktop?.getCloseAction;
-  const globalDirectory = hasDesktopSettings
-    ? [webSettingsEntry, desktopSettingsEntry]
-    : [webSettingsEntry];
+  const globalDirectory = $derived([
+    { ...webSettingsEntry, attention: webSettings.pending },
+    ...(hasDesktopSettings ? [desktopSettingsEntry] : []),
+  ]);
   const sections = $derived([
-    { id: 'profile-settings', label: '设备与运行' },
+    {
+      id: 'profile-settings',
+      label: '设备与运行',
+      attention: !configError && !!shortcutSettings(dir)?.error,
+    },
     {
       id: 'push-settings',
       label: pushSettingsEntry.label,
@@ -221,9 +244,15 @@
     {
       id: 'task-settings',
       label: '任务与功能',
-      directory: configError ? undefined : panelDirectory(settingsPanels, anchorPrefix),
+      unread: settingsPanels.some((p) => notices.get(p.id)?.unread),
+      directory: configError ? undefined : panelDirectory(settingsPanels, anchorPrefix, notices),
     },
-    { id: 'global-settings', label: '应用全局设置', directory: globalDirectory },
+    {
+      id: 'global-settings',
+      label: '应用全局设置',
+      directory: globalDirectory,
+      attention: webSettings.pending,
+    },
   ] as const);
 </script>
 
@@ -260,9 +289,14 @@
     {:else}
       <fieldset class="section-cards" disabled={!$connected || !$argsStore}>
         {#if section.id === 'profile-settings'}
-          {@render deviceCards()}
+          {@render deviceCards(expanded)}
           {#key dir}
-            <ShortcutSettings {dir} />
+            <ShortcutSettings
+              {dir}
+              bind:open={
+                () => expanded.get('shortcut') ?? true, (open) => expanded.set('shortcut', open)
+              }
+            />
           {/key}
         {:else if section.id === 'push-settings'}
           <PushSettings
@@ -275,18 +309,26 @@
             }
           />
         {:else}
-          <PanelList {dir} {args} panels={settingsPanels} {expanded} {anchorPrefix} />
+          <PanelList {dir} {args} panels={settingsPanels} {expanded} {anchorPrefix} {notices} />
         {/if}
       </fieldset>
     {/if}
   {/snippet}
 </SectionPage>
 
-{#snippet deviceCards()}
+{#snippet deviceCards(expanded: SvelteMap<string, boolean>)}
   {#each SECTIONS as sec, index (sec.title)}
-    <AccordionCard title={sec.title} tip={sec.hint} defaultOpen={index === 0}>
+    <AccordionCard
+      title={sec.title}
+      tip={sec.hint}
+      bind:open={
+        () => expanded.get(sec.title) ?? index === 0, (open) => expanded.set(sec.title, open)
+      }
+    >
       {#each sec.fields as f (f.key)}
-        {@render deviceField(f)}
+        {#if f.key !== 'android_global_ocr_language' || ['国际服', '国际服青少年', '韩国ONE'].includes(String(args.server))}
+          {@render deviceField(f)}
+        {/if}
       {/each}
       {#if sec.adb}
         <form onsubmit={connectAdb}>
@@ -425,9 +467,6 @@
     gap: 8px;
     flex-wrap: wrap;
     margin-top: 8px;
-  }
-  .section-cards :global(.form-field:is(.switch-field, .short-number-field)) {
-    max-inline-size: 620px;
   }
   .device-results {
     min-width: 0;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { useAutoSave } from '../auto-save';
+  import SaveStatus from './SaveStatus.svelte';
 
   let {
     value,
@@ -69,3 +70,4 @@
     void autoSave.flush();
   }}
 />
+<SaveStatus queue={autoSave} />

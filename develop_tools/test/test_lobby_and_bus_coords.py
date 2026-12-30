@@ -75,7 +75,7 @@ class LobbyAndBusinessCoordsTests(unittest.TestCase):
             ("mini_story", lambda b: mini_story.to_mini_story(b)),
             ("main_story", lambda b: main_story.to_main_story(b)),
             ("serikaSummerRamenStall", lambda b: serikaSummerRamenStall.startGame(b)),
-            ("total_assault", lambda b: total_assault.to_total_assault(b, True)),
+            ("total_assault", total_assault.to_total_assault_menu),
         ]
         for server, expected_pos in self.EXPECTED_BUS_BTN.items():
             for name, fn in cases:
@@ -89,6 +89,7 @@ class LobbyAndBusinessCoordsTests(unittest.TestCase):
         expected_group = {"CN": (578, 648), "Global": (565, 648), "JP": (565, 648)}
         expected_bounty = {"CN": (731, 431), "Global": (731, 378), "JP": (731, 378)}
         expected_drill = {"CN": (1002, 439), "Global": (1002, 439), "JP": (1002, 439)}
+        expected_assault = {"CN": (893, 415), "Global": (910, 405), "JP": (879, 441)}
 
         for server in ("CN", "Global", "JP"):
             with self.subTest(server=server):
@@ -98,6 +99,7 @@ class LobbyAndBusinessCoordsTests(unittest.TestCase):
                 self.assertEqual(self._capture(lambda b: rewarded_task.to_bounty(b, 1), server)["img_possibles"]["main_page_bus"], expected_bounty[server])
                 self.assertEqual(self._capture(rewarded_task.to_choose_bounty, server)["img_possibles"]["main_page_bus"], expected_bounty[server])
                 self.assertEqual(self._capture(joint_firing_drill.to_joint_firing_menu, server)["img_possibles"]["main_page_bus"], expected_drill[server])
+                self.assertEqual(self._capture(total_assault.to_total_assault_menu, server)["img_possibles"]["main_page_bus"], expected_assault[server])
 
     def test_cn_credit_points_ocr_regions(self):
         from core.Baas_thread import Baas_thread

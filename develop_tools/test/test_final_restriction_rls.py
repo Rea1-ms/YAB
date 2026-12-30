@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,6 +14,8 @@ from core.image import check_geometry_pixels
 from module import final_restriction_rls as frr
 from module import battle
 from core import picture
+from develop_tools.test import test_main_page_popups as popup_tests
+from develop_tools.test.offline_support import ROOT, load_fixture
 
 
 class _DummyLogger:
@@ -46,53 +48,56 @@ class FinalRestrictionTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_parse_battle_open_time_handles_missing_spaces_and_separators(self):
-        now = datetime(2026, 11, 28, 20, 0)
+        local = timezone(timedelta(hours=8))
+        now = datetime(2026, 11, 28, 20, 0, tzinfo=local)
         # CN live dropped-space OCR output
         start, end = frr._parse_battle_open_time("11/2714:00~ 12/17 03:59", now=now)
-        assert start == datetime(2026, 11, 27, 14, 0)
-        assert end == datetime(2026, 12, 17, 3, 59)
+        assert start == datetime(2026, 11, 27, 14, 0, tzinfo=local)
+        assert end == datetime(2026, 12, 17, 3, 59, tzinfo=local)
 
         # Global_zh-tw live dropped-space OCR output with hyphens
         start, end = frr._parse_battle_open_time("11-1110:00~12-08 02:59", now=now)
-        assert start == datetime(2026, 11, 11, 10, 0)
-        assert end == datetime(2026, 12, 8, 2, 59)
+        assert start == datetime(2026, 11, 11, 10, 0, tzinfo=local)
+        assert end == datetime(2026, 12, 8, 2, 59, tzinfo=local)
 
         # Missing '~' separator (must not split on date hyphen)
         start, end = frr._parse_battle_open_time("11-11 10:00-12-08 02:59", now=now)
-        assert start == datetime(2026, 11, 11, 10, 0)
-        assert end == datetime(2026, 12, 8, 2, 59)
+        assert start == datetime(2026, 11, 11, 10, 0, tzinfo=local)
+        assert end == datetime(2026, 12, 8, 2, 59, tzinfo=local)
 
         # Cross-year rollover (Dec -> Jan when currently in Dec)
-        start, end = frr._parse_battle_open_time("12/20 10:00 ~ 01/15 02:59", now=datetime(2026, 12, 25, 12, 0))
-        assert start == datetime(2026, 12, 20, 10, 0)
-        assert end == datetime(2027, 1, 15, 2, 59)
+        start, end = frr._parse_battle_open_time("12/20 10:00 ~ 01/15 02:59", now=datetime(2026, 12, 25, 12, 0, tzinfo=local))
+        assert start == datetime(2026, 12, 20, 10, 0, tzinfo=local)
+        assert end == datetime(2027, 1, 15, 2, 59, tzinfo=local)
 
         # Cross-year rollover (Dec -> Jan when currently in Jan)
-        start, end = frr._parse_battle_open_time("12/20 10:00 ~ 01/15 02:59", now=datetime(2027, 1, 2, 12, 0))
-        assert start == datetime(2026, 12, 20, 10, 0)
-        assert end == datetime(2027, 1, 15, 2, 59)
+        start, end = frr._parse_battle_open_time("12/20 10:00 ~ 01/15 02:59", now=datetime(2027, 1, 2, 12, 0, tzinfo=local))
+        assert start == datetime(2026, 12, 20, 10, 0, tzinfo=local)
+        assert end == datetime(2027, 1, 15, 2, 59, tzinfo=local)
 
         # Unparseable text returns None instead of raising ValueError
         assert frr._parse_battle_open_time("garbage", now=now) is None
         assert frr._parse_battle_open_time("13/99 25:99 ~ 12/08 02:59", now=now) is None
 
     def test_parse_battle_next_open_time_supports_hyphen_and_slash(self):
-        now = datetime(2026, 11, 28, 20, 0)
-        assert frr._parse_battle_next_open_time("12-15", "Global", now=now) == datetime(2026, 12, 15, 10, 0)
-        assert frr._parse_battle_next_open_time("12/15", "CN", now=now) == datetime(2026, 12, 15, 11, 0)
+        local = timezone(timedelta(hours=8))
+        jp = timezone(timedelta(hours=9))
+        now = datetime(2026, 11, 28, 20, 0, tzinfo=local)
+        assert frr._parse_battle_next_open_time("12-15", "Global", now=now) == datetime(2026, 12, 15, 10, 0, tzinfo=local)
+        assert frr._parse_battle_next_open_time("12/15", "CN", now=now) == datetime(2026, 12, 15, 11, 0, tzinfo=local)
         # Cross-year rollover when parsed date is > 7 days in the past
-        assert frr._parse_battle_next_open_time("01-10", "JP", now=now) == datetime(2027, 1, 10, 10, 0)
+        assert frr._parse_battle_next_open_time("01-10", "JP", now=now) == datetime(2027, 1, 10, 10, 0, tzinfo=jp)
         assert frr._parse_battle_next_open_time("", "Global", now=now) is None
 
         # Opening-day delayed unlock (e.g. JP 11:00 or CN 14:00) must retry in +1h, NOT jump +1 year
-        jp_open_day = datetime(2026, 11, 26, 10, 1)
-        assert frr._parse_battle_next_open_time("11/26", "JP", now=jp_open_day) == datetime(2026, 11, 26, 11, 1)
-        cn_open_day = datetime(2026, 11, 27, 11, 5)
-        assert frr._parse_battle_next_open_time("11/27", "CN", now=cn_open_day) == datetime(2026, 11, 27, 12, 5)
-        # Exact tie and <= 7-day boundary retry in +1h; > 7 days rolls over +1 year
-        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 11, 26, 10, 0)) == datetime(2026, 11, 26, 11, 0)
-        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 12, 3, 10, 0)) == datetime(2026, 12, 3, 11, 0)
-        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 12, 3, 10, 1)) == datetime(2027, 11, 26, 10, 0)
+        jp_open_day = datetime(2026, 11, 26, 10, 1, tzinfo=jp)
+        assert frr._parse_battle_next_open_time("11/26", "JP", now=jp_open_day) == datetime(2026, 11, 26, 11, 1, tzinfo=jp)
+        cn_open_day = datetime(2026, 11, 27, 11, 5, tzinfo=local)
+        assert frr._parse_battle_next_open_time("11/27", "CN", now=cn_open_day) == datetime(2026, 11, 27, 12, 5, tzinfo=local)
+        # Exact tie and <= 7-day boundary retry in +1h; > 7 days would exceed the 60-day OCR guard
+        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 11, 26, 10, 0, tzinfo=jp)) == datetime(2026, 11, 26, 11, 0, tzinfo=jp)
+        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 12, 3, 10, 0, tzinfo=jp)) == datetime(2026, 12, 3, 11, 0, tzinfo=jp)
+        assert frr._parse_battle_next_open_time("11/26", "JP", now=datetime(2026, 12, 3, 10, 1, tzinfo=jp)) is None
 
     def test_parse_highest_passed_stage(self):
         assert frr._parse_highest_passed_stage("") == 0
@@ -413,6 +418,27 @@ class FinalRestrictionTests(unittest.TestCase):
         self.patch_attribute(battle, "set_auto", lambda self, **k: (calls.append("set_auto"), "fight_auto_on")[1])
         assert battle.set_acc_and_auto(baas_to) == "normal_task_fight-confirm"
         assert calls == ["set_acc"]
+
+    def test_global_skip_notice_during_battle_and_result(self):
+        harness = popup_tests.MainPagePopupTests()
+        harness.setUp()
+        self.addCleanup(harness.doCleanups)
+        skip = load_fixture('global_frr_skip')
+        # Same dialog without the Skip? text must not trigger a confirmation.
+        unrelated = skip.copy()
+        unrelated[300:365, 565:715] = unrelated[300, 565]
+        for detect, end, expected in (
+            (frr.enter_battle, 'global_frr_ready', 'final-restriction-rls-fighting-ready'),
+            (frr.wait_battle_result, 'global_frr_result', True),
+        ):
+            frames = [unrelated, skip, skip, skip, load_fixture(end)]
+            with self.subTest(phase=detect.__name__), harness.android_worker(frames) as worker:
+                worker.project_dir = str(ROOT)
+                self.assertTrue(worker.init_rgb())
+                self.assertEqual(detect(worker), expected)
+                self.assertEqual(worker.replay.index, len(frames) - 1)
+                self.assertEqual([(a['frame'], a['position']) for a in worker.replay.actions],
+                                 [(1, [769, 503])])
 
     def test_enter_battle_registers_fighting_ready_with_pause_button(self):
         base_pts = [[755, 694], [715, 678], [744, 681]]

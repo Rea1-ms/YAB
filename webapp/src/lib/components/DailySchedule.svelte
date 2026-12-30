@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { api } from '../api';
   import { getDirStores, meta, setEventEnabled } from '../stores';
   import { toast } from '../toast';
@@ -10,7 +10,8 @@
   import { collapse } from '../motion';
   import type { EventItem, Hms } from '../types';
 
-  let { dir }: { dir: string } = $props();
+  import { readWhenVisible, type ItemNotice } from '../notices.svelte';
+  let { dir, tasks }: { dir: string; tasks: ReadonlyMap<string, ItemNotice> } = $props();
   // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
   // svelte-ignore state_referenced_locally
   const { events: eventStore } = getDirStores(dir);
@@ -24,6 +25,19 @@
 
   let expanded = $state<string | null>(null);
   let drafts = $state<Record<string, EventDraft>>({});
+  const pending = new SvelteSet<string>();
+  let batching = $state(false);
+  const batchDisabled = $derived(batching || pending.size > 0 || !$eventStore?.length);
+
+  async function updateRow(fn: string, request: () => Promise<unknown>): Promise<void> {
+    if (batching || pending.has(fn)) return;
+    pending.add(fn);
+    try {
+      await request();
+    } finally {
+      pending.delete(fn);
+    }
+  }
 
   const scheduleId = $props.id();
   const eventNames = $derived($meta?.event_names ?? {});
@@ -60,15 +74,20 @@
     return Number.isFinite(n) ? Math.max(0, n) : 0;
   }
 
-  function closeEditor(fn: string): void {
-    if (expanded !== fn) return;
+  function focusToggle(fn: string): void {
     const editor = document.getElementById(scheduleId + '-editor-' + fn);
     if (editor?.contains(document.activeElement))
       document.getElementById(scheduleId + '-toggle-' + fn)?.focus();
+  }
+
+  function closeEditor(fn: string): void {
+    if (expanded !== fn) return;
+    focusToggle(fn);
     expanded = null;
   }
 
   async function saveDraft(fn: string, draft: EventDraft): Promise<void> {
+    focusToggle(fn);
     const r = await api.schedule.set(dir, fn, {
       daily_reset: draft.daily_reset.map((t) => [toInt(t[0]), toInt(t[1]), toInt(t[2])] as Hms),
       disabled_time_range: draft.disabled_time_range.map(
@@ -96,12 +115,15 @@
     if (!on && i >= 0) arr.splice(i, 1);
   }
 
-  function enableAll(enabled: boolean): void {
-    void api.schedule.enableAll(dir, enabled);
-  }
-
-  function refreshAll(): void {
-    void api.schedule.refreshAll(dir);
+  async function runBatch(action: 'enable' | 'disable' | 'refresh'): Promise<void> {
+    if (batchDisabled) return;
+    batching = true;
+    try {
+      if (action === 'refresh') await api.schedule.refreshAll(dir);
+      else await api.schedule.enableAll(dir, action === 'enable');
+    } finally {
+      batching = false;
+    }
   }
 
   function pad(n: number): string {
@@ -124,10 +146,33 @@
   }
 </script>
 
+{#snippet timeFields(time: number[], name: string)}
+  {#each ['时', '分', '秒'] as unit, index (unit)}
+    <label class="time-unit">
+      <input
+        class="input"
+        type="number"
+        aria-label={`${name} · ${$t(unit)}`}
+        min="0"
+        max={index === 0 ? 23 : 59}
+        value={time[index]}
+        oninput={(e) => (time[index] = toInt(e.currentTarget.value))}
+      />
+      {$t(unit)}
+    </label>
+  {/each}
+{/snippet}
+
 <div class="toolbar">
-  <button class="btn" type="button" onclick={() => enableAll(true)}>{$t('全部启用')}</button>
-  <button class="btn" type="button" onclick={() => enableAll(false)}>{$t('全部禁用')}</button>
-  <button class="btn" type="button" onclick={refreshAll}>{$t('刷新执行时间')}</button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('enable')}>
+    {$t('全部启用')}
+  </button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('disable')}>
+    {$t('全部禁用')}
+  </button>
+  <button class="btn" type="button" disabled={batchDisabled} onclick={() => runBatch('refresh')}>
+    {$t('刷新执行时间')}
+  </button>
   <span class="dim">
     {$t('共 {0} 个事件').replace('{0}', () => String($eventStore?.length ?? 0))}
   </span>
@@ -151,32 +196,57 @@
     <tbody>
       {#each $eventStore ?? [] as it (it.func_name)}
         {@const draft = drafts[it.func_name]}
+        {@const busy = batching || pending.has(it.func_name)}
         {@const isOpen = expanded === it.func_name}
         {@const toggleId = scheduleId + '-toggle-' + it.func_name}
         {@const editorId = scheduleId + '-editor-' + it.func_name}
+        {@const task = $t(it.event_name || it.func_name)}
+        {@const notice = tasks.get(it.func_name)}
         <tr>
           <td>
-            <Switch checked={it.enabled} onchange={(v) => setEventEnabled(dir, it.func_name, v)} />
+            <Switch
+              id={toggleId + '-enabled'}
+              label={`${$t('启用')} · ${task}`}
+              checked={it.enabled}
+              disabled={busy}
+              onchange={(v) => updateRow(it.func_name, () => setEventEnabled(dir, it.func_name, v))}
+            />
           </td>
-          <td>{$t(it.event_name || it.func_name)}</td>
+          <td class="task-name">
+            <label
+              class="switch-label"
+              class:unread={!!notice}
+              {@attach notice ? readWhenVisible(notice) : undefined}
+              for={toggleId + '-enabled'}
+            >
+              {task}
+            </label>
+          </td>
           {#if showFunction.current}
             <td class="function-name mono">{it.func_name}</td>
           {/if}
-          <td>
+          <td class="next-run">
+            <span class="compact-label" aria-hidden="true">{$t('下次执行')}</span>
             <DateTimePicker
-              label={`${$t('下次执行')} · ${$t(it.event_name || it.func_name)}`}
+              label={`${$t('下次执行')} · ${task}`}
               value={toLocalInput(it.next_tick)}
-              oncommit={(value) => saveNextTick(it, value)}
+              disabled={busy}
+              oncommit={(value) => updateRow(it.func_name, () => saveNextTick(it, value))}
             />
           </td>
-          <td class="numeric">{it.priority}</td>
-          <td class="numeric">{it.interval}</td>
-          <td>
+          <td class="numeric">
+            <span class="compact-label" aria-hidden="true">{$t('优先级')}</span>{it.priority}
+          </td>
+          <td class="numeric">
+            <span class="compact-label" aria-hidden="true">{$t('间隔（秒）')}</span>{it.interval}
+          </td>
+          <td class="edit-action">
             <button
               id={toggleId}
               class="mini editor-toggle"
               type="button"
               aria-expanded={isOpen}
+              aria-label={`${isOpen ? $t('收起') : $t('展开编辑')} · ${task}`}
               aria-controls={isOpen ? editorId : undefined}
               onclick={() => toggleRow(it.func_name, it)}
             >
@@ -189,41 +259,17 @@
           <tr>
             <td colspan={columnCount} class="editor-cell">
               <div id={editorId} class="editor-motion" transition:collapse>
-                <div class="editor">
+                <div class="editor" inert={pending.has(it.func_name)}>
                   <div>
                     <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
                     {#each draft.daily_reset as tm, i (i)}
+                      {@const reset = `${$t('每日重置')} ${i + 1}`}
                       <div class="hms-row">
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="23"
-                          value={tm[0]}
-                          oninput={(e) => (tm[0] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('时')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={tm[1]}
-                          oninput={(e) => (tm[1] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('分')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={tm[2]}
-                          oninput={(e) => (tm[2] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('秒')}
+                        {@render timeFields(tm, reset)}
                         <button
                           class="mini"
                           type="button"
+                          aria-label={`${$t('删除')} · ${reset}`}
                           onclick={() => draft.daily_reset.splice(i, 1)}
                         >
                           {$t('删除')}
@@ -244,65 +290,15 @@
                       {$t('禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）')}
                     </div>
                     {#each draft.disabled_time_range as rg, i (i)}
+                      {@const range = `${$t('禁用时段')} ${i + 1}`}
                       <div class="range-row">
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="23"
-                          value={rg[0][0]}
-                          oninput={(e) => (rg[0][0] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('时')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={rg[0][1]}
-                          oninput={(e) => (rg[0][1] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('分')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={rg[0][2]}
-                          oninput={(e) => (rg[0][2] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('秒')}
+                        {@render timeFields(rg[0], `${range} · ${$t('开始时间')}`)}
                         <span class="dim">—</span>
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="23"
-                          value={rg[1][0]}
-                          oninput={(e) => (rg[1][0] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('时')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={rg[1][1]}
-                          oninput={(e) => (rg[1][1] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('分')}
-                        <input
-                          class="input"
-                          type="number"
-                          min="0"
-                          max="59"
-                          value={rg[1][2]}
-                          oninput={(e) => (rg[1][2] = toInt(e.currentTarget.value))}
-                        />
-                        {$t('秒')}
+                        {@render timeFields(rg[1], `${range} · ${$t('结束时间')}`)}
                         <button
                           class="mini"
                           type="button"
+                          aria-label={`${$t('删除')} · ${range}`}
                           onclick={() => draft.disabled_time_range.splice(i, 1)}
                         >
                           {$t('删除')}
@@ -323,7 +319,7 @@
                   </div>
 
                   <div class="task-cols">
-                    <div class="task-col">
+                    <div class="task-col" role="group" aria-label={$t('前置任务 pre_task')}>
                       <div class="sec-title">{$t('前置任务 pre_task')}</div>
                       {#each Object.entries(eventNames) as [fn, name] (fn)}
                         <label class="check">
@@ -336,7 +332,7 @@
                         </label>
                       {/each}
                     </div>
-                    <div class="task-col">
+                    <div class="task-col" role="group" aria-label={$t('后续任务 post_task')}>
                       <div class="sec-title">{$t('后续任务 post_task')}</div>
                       {#each Object.entries(eventNames) as [fn, name] (fn)}
                         <label class="check">
@@ -355,7 +351,8 @@
                     <button
                       class="btn primary"
                       type="button"
-                      onclick={() => saveDraft(it.func_name, draft)}
+                      disabled={busy}
+                      onclick={() => updateRow(it.func_name, () => saveDraft(it.func_name, draft))}
                     >
                       {$t('保存')}
                     </button>
@@ -386,7 +383,11 @@
     flex-wrap: wrap;
   }
   .table-wrap {
+    container-type: inline-size;
     overflow: auto;
+  }
+  .compact-label {
+    display: none;
   }
   .event-name {
     width: 100%;
@@ -439,8 +440,12 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .hms-row .input,
-  .range-row .input {
+  .time-unit {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .time-unit .input {
     width: 68px;
     padding: 4px 6px;
   }
@@ -477,5 +482,74 @@
   .empty {
     text-align: center;
     padding: 20px;
+  }
+  @container (max-width: 760px) {
+    .table,
+    tbody,
+    tr:has(.editor-cell),
+    .table .editor-cell {
+      display: block;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    tr:has(.task-name) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: center;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .table tr:has(.task-name) td {
+      padding: 0;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+    .table tbody tr:hover td:not(.editor-cell) {
+      background: transparent;
+    }
+    .task-name {
+      grid-area: 1 / 1;
+      font-weight: 600;
+    }
+    .next-run,
+    .function-name {
+      grid-column: 1 / -1;
+      width: auto;
+    }
+    .next-run,
+    .table .numeric {
+      display: flex;
+      align-items: center;
+      gap: 4px 8px;
+      flex-wrap: wrap;
+    }
+    .next-run {
+      justify-content: space-between;
+    }
+    .table .numeric {
+      grid-column: 1;
+    }
+    tr:has(.task-name) > td:first-child,
+    .edit-action {
+      grid-column: 2;
+      justify-self: end;
+    }
+    .edit-action {
+      grid-row: 3 / 5;
+    }
+    .compact-label {
+      display: inline;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .editor {
+      overflow-wrap: anywhere;
+    }
   }
 </style>

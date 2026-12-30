@@ -20,6 +20,44 @@ def _query_adb_address(exe_path, instance):
         return f"127.0.0.1:{int(instance) * 32 + 16384}"
 
 
+def _mumu_layout(simulator_type):
+    import winreg
+
+    family = 'MuMuPlayer' if simulator_type == 'mumu' else 'MuMuPlayerGlobal'
+    for suffix in ('-12.0', ''):
+        path = rf'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{family}{suffix}'
+        try:
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path)
+        except OSError:
+            continue
+        try:
+            version = winreg.QueryValueEx(key, 'DisplayVersion')[0]
+            match = re.match(r'^(\d+)\.', str(version).strip())
+            if not match or int(match[1]) < 4:
+                continue
+            major = int(match[1])
+            if major >= 5:
+                try:
+                    location = winreg.QueryValueEx(key, 'InstallLocation')[0]
+                except OSError:
+                    location = None
+                if isinstance(location, str):
+                    install = location.strip().strip('"').strip()
+                    if os.path.isabs(install):
+                        return major, install, os.path.join(install, 'nx_main')
+            icon = winreg.QueryValueEx(key, 'DisplayIcon')[0]
+            if isinstance(icon, str):
+                icon = re.sub(r',\s*-?\d+$', '', icon.strip()).strip().strip('"')
+                home = os.path.dirname(icon)
+                if os.path.isabs(home):
+                    return major, os.path.dirname(home) if major >= 5 else home, home
+        except OSError:
+            continue
+        finally:
+            winreg.CloseKey(key)
+    return None
+
+
 def mumu_control_api_backend(simulator_type, multi_instance_number=0, operation="start"):
     if operation in ("start", "get_adb_address"):
         if multi_instance_number is None:
@@ -28,50 +66,11 @@ def mumu_control_api_backend(simulator_type, multi_instance_number=0, operation=
             raise ValueError("INVALID_INPUT")
 
     if os.name == 'nt':
-        try:
-            import winreg
-        # 读取注册表中的键值
-            if simulator_type == "mumu":
-                try:
-                    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer-12.0")
-                except:
-                    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer")
-            else:
-                try:
-                    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayerGlobal-12.0")#predict of mumu5.0 global
-
-                except:
-                    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayerGlobal")
-        except:
+        layout = _mumu_layout(simulator_type)
+        if layout is None:
             return None
-        nx_main_path = str
-        mumu_version, _ = winreg.QueryValueEx(key, "DisplayVersion")
-        def detect_major_version():
-            match = re.match(r'^(\d+)\.', mumu_version)
-            if match:
-                return int(match.group(1))
-        major_version_number = detect_major_version() #type: ignore
-        if major_version_number:
-            if major_version_number == 5 or major_version_number == 6:
-                try:
-                    install_path = os.path.abspath(winreg.QueryValueEx(key, "InstallLocation")[0]).strip('"')
-                    nx_main_path = os.path.join(install_path, "nx_main")
-                    exe_path = os.path.join(os.path.abspath(install_path), "nx_main", "MuMuManager.exe")
-                except:
-                    nx_main_path = os.path.dirname(winreg.QueryValueEx(key, "DisplayIcon")[0]).strip('"')
-                    install_path = os.path.dirname(nx_main_path)
-                    exe_path = exe_path = os.path.join(os.path.abspath(install_path), "nx_main", "MuMuManager.exe")
-            else:
-                install_path = os.path.dirname(winreg.QueryValueEx(key, "DisplayIcon")[0]).strip('"')
-                exe_path = os.path.join(install_path, "MuMu" ,"MuMuManager.exe")
-        else:
-            return None
-        winreg.CloseKey(key)
-        # 修改路径，使其指向MuMuManager.exe
+        major_version_number, install_path, nx_main_path = layout
+        exe_path = os.path.join(nx_main_path, 'MuMuManager.exe')
         def fetch_info(target_key: str) -> str:
             cmd = [exe_path, "info", "-v", str(multi_instance_number)]
             proc = subprocess.run(cmd, universal_newlines=True, capture_output=True, encoding="utf-8")
@@ -91,19 +90,16 @@ def mumu_control_api_backend(simulator_type, multi_instance_number=0, operation=
             command = [exe_path, "control", "-v", str(multi_instance_number), "shutdown"]
             subprocess.run(command)
         elif operation == "get_path":# 获取MuMuManager所在目录
-            if nx_main_path != "":
-                return nx_main_path
-            else:
-                return install_path
+            return nx_main_path
         elif operation == "get_device_path":# 获取MuMuNxDevice.exe所在的目录
-            if int(major_version_number) == 5 or int(major_version_number) == 6:  # type: ignore
+            if major_version_number >= 5:
                 return os.path.join(os.path.abspath(install_path), "nx_device", fetch_info("android_version"), "shell")
             else:
                 return install_path
         elif operation == "get_manager_path": # 获取MuMuManager.exe所在的路径
             return exe_path
         elif operation == "get_nemu_client_path":# 获取external_renderer_ipc.dll所在的路径
-            if int(major_version_number) == 5 or int(major_version_number) == 6: #type: ignore
+            if major_version_number >= 5:
                 path =  os.path.join(os.path.abspath(install_path), "nx_device", fetch_info("android_version"), "shell", "sdk", "external_renderer_ipc.dll")
             else:
                 path =  os.path.join(os.path.abspath(install_path), "sdk", "external_renderer_ipc.dll")

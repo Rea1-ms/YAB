@@ -1,11 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { useAutoSave } from '../../auto-save';
+  import SaveStatus from '../SaveStatus.svelte';
 
   let {
     value,
     onSave,
     max,
+    min,
+    integer = false,
     id,
     descriptionId,
   }: {
@@ -13,32 +16,47 @@
     /** 保存回调：收到的是输入框原始字符串 */
     onSave: (raw: string) => Promise<boolean>;
     max?: number;
+    min?: number;
+    integer?: boolean;
     id?: string;
     descriptionId?: string;
   } = $props();
 
   let draft = $state('');
   let focused = $state(false);
+  let edited = $state(false);
   const autoSave = useAutoSave();
 
   const remote = $derived(value == null ? '' : String(value));
+  const precision = $derived(remote.split('.')[1]?.length ?? 0);
 
   // 仅在远端值变化且未在编辑时同步草稿
   $effect(() => {
     const r = remote;
     untrack(() => {
-      if (!focused) draft = r;
+      if (!focused && !edited) draft = r;
     });
   });
 
   // type=number 不用 bind:value（Svelte 会把值转成 number/null），手动取字符串
   function commit(): void {
+    if (!edited) {
+      draft = remote;
+      return;
+    }
     const raw = draft;
-    void autoSave.commit(async () => raw === remote || (await onSave(raw)));
+    void autoSave.commit(async () => {
+      const saved = raw === remote || (await onSave(raw));
+      if (saved && draft === raw) {
+        edited = false;
+        if (!focused) draft = remote;
+      }
+      return saved;
+    });
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+    if (e.key === 'Enter' && !e.isComposing) (e.currentTarget as HTMLInputElement).blur();
   }
 </script>
 
@@ -47,10 +65,14 @@
   {id}
   aria-describedby={descriptionId}
   type="number"
+  {min}
   {max}
-  step="any"
+  step={integer ? 1 : precision ? `1e-${precision}` : 'any'}
   value={draft}
-  oninput={(e) => (draft = (e.currentTarget as HTMLInputElement).value)}
+  oninput={(e) => {
+    edited = true;
+    draft = e.currentTarget.value;
+  }}
   onfocus={() => (focused = true)}
   onblur={() => {
     focused = false;
@@ -58,3 +80,4 @@
   }}
   onkeydown={onKeydown}
 />
+<SaveStatus queue={autoSave} />

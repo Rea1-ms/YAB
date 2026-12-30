@@ -12,15 +12,15 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { api } from '../api';
+  import { webSettings } from '../settings-notices.svelte';
   import { useAutoSave } from '../auto-save';
   import { connected } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import AccordionCard from './AccordionCard.svelte';
+  import SaveStatus from './SaveStatus.svelte';
   import Icon from './Icon.svelte';
-  import type { WebSettings } from '../types';
 
   let { open = $bindable(webSettingsEntry.defaultOpen) }: { open?: boolean } = $props();
 
@@ -30,37 +30,20 @@
   }
 
   let draft = $state<AddressDraft>();
-  let info = $state<WebSettings>();
+  const info = $derived(webSettings.info);
+  const disabled = $derived(!info || !$connected || webSettings.error !== undefined);
   const autoSave = useAutoSave();
   const host = $derived(draft?.host ?? info?.saved.host ?? '127.0.0.1');
   const port = $derived(draft?.port ?? String(info?.saved.port ?? 22267));
+  const invalidPort = $derived(!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535);
   const address = window.location.origin;
   let addressLink: HTMLAnchorElement;
   function edit(host: string, port: string): void {
     draft = { host, port };
   }
-  const pending = $derived(
-    info?.active && (info.saved.host !== info.active.host || info.saved.port !== info.active.port),
-  );
-
-  $effect(() => {
-    if (!$connected) return;
-    const previous = untrack(() => info);
-    let cancelled = false;
-    void api.web.get().then((result) => {
-      if (result && !cancelled && info === previous) info = result;
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
-
   function commit(): void {
     if (!draft || !info) return;
-    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-      toast('error', tNow()('端口需要填写 1 至 65535 的整数'));
-      return;
-    }
+    if (invalidPort) return;
 
     const current = draft;
     void autoSave.commit(async () => {
@@ -69,7 +52,7 @@
       if (host !== info?.saved.host || port !== info.saved.port) {
         const result = await api.web.save(host, port);
         if (!result) return false;
-        info = result;
+        webSettings.accept(result);
       }
       if (draft === current) draft = undefined;
       return true;
@@ -101,28 +84,45 @@
   tip="适用于所有配置，修改自动保存，重启应用后生效。"
   className="web-settings"
   anchorId={webSettingsEntry.id}
+  attention={webSettings.pending}
   bind:open
 >
-  <div class="address" id={addressGroup.id} tabindex="-1">
-    <span class="hint">{$t(addressGroup.label)}</span>
-    <div class="address-row">
-      <a class="mono" href={address} bind:this={addressLink} target="_blank" rel="noreferrer">
-        {address}
-      </a>
+  {#if webSettings.error !== undefined}
+    <div role="status">
+      {$t('无法读取网页服务设置，请刷新。')}
+      {webSettings.error}
       <button
-        class="btn copy"
+        class="btn"
         type="button"
-        title={$t('复制地址')}
-        aria-label={$t('复制地址')}
-        onclick={copyAddress}
+        disabled={!$connected || webSettings.loading}
+        onclick={() => webSettings.refresh()}
       >
-        <Icon name="copy" />
+        {$t('刷新')}
       </button>
     </div>
-  </div>
-  {#if info?.active}
-    <p class="hint">{$t('当前监听：')}{info.active.host}:{info.active.port}</p>
   {/if}
+  <div class="address form-field" id={addressGroup.id} tabindex="-1">
+    <span class="form-field-label">{$t(addressGroup.label)}</span>
+    <div class="form-field-control">
+      <div class="address-row input">
+        <a class="mono" href={address} bind:this={addressLink} target="_blank" rel="noreferrer">
+          {address}
+        </a>
+        <button
+          class="btn copy"
+          type="button"
+          title={$t('复制地址')}
+          aria-label={$t('复制地址')}
+          onclick={copyAddress}
+        >
+          <Icon name="copy" />
+        </button>
+      </div>
+      {#if info?.active}
+        <p class="hint">{$t('当前监听：')}{info.active.host}:{info.active.port}</p>
+      {/if}
+    </div>
+  </div>
   <div class="form-field" id={listenerGroup.id} tabindex="-1">
     <label class="form-field-label" for="web-listen-host">{$t(listenerGroup.label)}</label>
     <div class="form-field-control">
@@ -134,9 +134,9 @@
         placeholder="127.0.0.1"
         onchange={commit}
         onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
-        disabled={!info || !$connected}
+        {disabled}
       />
       <p class="hint">{$t('127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。')}</p>
       <p class="hint">{$t('局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。')}</p>
@@ -150,39 +150,41 @@
         class="input"
         type="text"
         inputmode="numeric"
+        aria-invalid={invalidPort}
+        aria-describedby={invalidPort ? 'web-port-error' : undefined}
         value={port}
         oninput={(event) => edit(host, event.currentTarget.value)}
         onchange={commit}
         onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur();
         }}
-        disabled={!info || !$connected}
+        {disabled}
       />
+      {#if invalidPort}
+        <p class="hint" id="web-port-error" role="status" style:color="var(--danger)">
+          {$t('端口需要填写 1 至 65535 的整数')}
+        </p>
+      {/if}
       {#if info?.port_override}
         <p class="notice">
           {$t('当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。')}
         </p>
-      {:else if pending}
+      {/if}
+      {#if webSettings.pending}
         <p class="notice">{$t('设置已更改，重启应用后生效。')}</p>
       {/if}
     </div>
   </div>
+  {#if !invalidPort}<SaveStatus queue={autoSave} />{/if}
 </AccordionCard>
 
 <style>
-  .address {
-    margin: 14px 0 8px;
-  }
   .address-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-top: 6px;
-    padding: 4px 5px 4px 11px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
+    padding: 0 5px 0 10px;
   }
   a {
     color: var(--accent);

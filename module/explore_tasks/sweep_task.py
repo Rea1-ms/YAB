@@ -30,6 +30,11 @@ def print_task_list(self: Baas_thread, tasklist: list[list], title: str, isNorma
     self.logger.info("},requiring " + str(ap_required) + " AP.")
 
 
+def sweep_limit(static, normal):
+    bounds = static.explore_normal_task_region_range if normal else static.explore_hard_task_region_range
+    return bounds[1]
+
+
 def validate_row(row, normal, maximum):
     if not isinstance(row, (tuple, list)) or len(row) != 3:
         raise ValueError(f"无效的扫荡记录：{row}")
@@ -55,11 +60,12 @@ def build_queue(self, normal):
     queue = []
     if not isinstance(entries, (tuple, list)):
         raise ValueError("无效的扫荡清单")
+    maximum = sweep_limit(self.static_config, normal)
     for entry in entries:
         if isinstance(entry, str) and not entry.strip():
             continue
         try:
-            queue.append(read_task(entry, normal, self.static_config.max_region[self.server]))
+            queue.append(read_task(entry, normal, maximum))
         except ValueError as error:
             self.logger.error(str(error))
     return queue
@@ -80,9 +86,10 @@ def rebuild_normal_queue(self: Baas_thread):
 def _pending(self, normal):
     source = self.config.unfinished_normal_tasks if normal else self.config.unfinished_hard_tasks
     tasks = []
+    maximum = sweep_limit(self.static_config, normal)
     for row in source:
         try:
-            tasks.append(validate_row(row, normal, self.static_config.max_region[self.server]))
+            tasks.append(validate_row(row, normal, maximum))
         except ValueError as error:
             self.logger.error(str(error))
     return tasks

@@ -1,10 +1,12 @@
 import { getContext, onDestroy, setContext } from 'svelte';
+import { readonly, writable } from 'svelte/store';
 import { tNow } from './i18n';
 import { toast } from './toast';
 
 type Save = () => Promise<boolean>;
 const scopeKey = Symbol('autoSave');
 const inputDelay = 500;
+const feedbackDelay = 300;
 
 /** 一个可合并修改的保存队列，例如文本字段或需要一起保存的多个值。 */
 export function createAutoSave() {
@@ -12,6 +14,7 @@ export function createAutoSave() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | undefined;
   let failed: Save | undefined;
+  const status = writable<'idle' | 'saving' | 'failed'>('idle');
 
   function clearTimer(): void {
     clearTimeout(timer);
@@ -29,6 +32,7 @@ export function createAutoSave() {
 
       const save = queued;
       queued = undefined;
+      const feedback = setTimeout(() => status.set('saving'), feedbackDelay);
       saving = Promise.resolve()
         .then(save)
         .then((result) => {
@@ -39,13 +43,20 @@ export function createAutoSave() {
           toast('error', tNow()('设置保存失败，请重试'));
         })
         .finally(() => {
+          clearTimeout(feedback);
           saving = undefined;
+          if (!queued) status.set(failed ? 'failed' : 'idle');
         });
     }
   }
 
-  function schedule(save: Save): void {
+  function enqueue(save: Save): void {
     queued = save;
+    if (!saving) status.set('idle');
+  }
+
+  function schedule(save: Save): void {
+    enqueue(save);
     clearTimer();
     timer = setTimeout(() => {
       timer = undefined;
@@ -54,16 +65,16 @@ export function createAutoSave() {
   }
 
   function commit(save: Save): Promise<boolean> {
-    queued = save;
+    enqueue(save);
     return flush();
   }
 
   function flush(retry = false): Promise<boolean> {
-    if (retry && !queued && !saving) queued = failed;
+    if (retry && failed && !queued && !saving) enqueue(failed);
     return drain(true);
   }
 
-  return { schedule, commit, flush };
+  return { schedule, commit, flush, status: readonly(status) };
 }
 
 export function useAutoSaveScope(): void {

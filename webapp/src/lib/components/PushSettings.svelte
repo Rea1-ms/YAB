@@ -19,6 +19,7 @@
   import { toast } from '../toast';
   import { collapse } from '../motion';
   import AccordionCard from './AccordionCard.svelte';
+  import SaveStatus from './SaveStatus.svelte';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
   import type { ConfigArgs, PushChannel } from '../types';
@@ -210,13 +211,21 @@
     {$t(channelsGroup.label)}
   </h3>
   {#each channels as channel, index (index)}
-    <div class="push-channel">
+    {@const channelId = id + '-channel-' + index}
+    <div class="push-channel" role="group" aria-labelledby={channelId}>
       <div class="channel-head">
-        <strong>{$t(channelsGroup.label)} {index + 1}</strong>
+        <strong id={channelId}>
+          <label class="switch-label" for={channelId + '-enabled'}>
+            {$t(channelsGroup.label)}
+            {index + 1}
+          </label>
+        </strong>
         <Switch
+          id={channelId + '-enabled'}
           checked={channel.enabled}
           disabled={busy}
           label="启用渠道"
+          descriptionId={channelId}
           onchange={(value) => {
             editChannels().channels[index].enabled = value;
             requestSave();
@@ -226,6 +235,7 @@
           class="btn small"
           type="button"
           disabled={busy}
+          aria-describedby={channelId}
           onclick={() => removeChannel(index)}
         >
           {$t('移除渠道')}
@@ -245,15 +255,16 @@
               <option value={provider.id}>{$t(provider.label)}</option>
             {/each}
           </select>
+          {#if channel.provider === 'system'}
+            <p class="hint">
+              {$t(
+                '使用 Windows（视窗系统）通知，无需填写参数；通知显示在运行脚本的电脑上，关闭网页后仍可接收。',
+              )}
+            </p>
+          {/if}
         </div>
       </div>
-      {#if channel.provider === 'system'}
-        <p class="hint">
-          {$t(
-            '使用 Windows（视窗系统）通知，无需填写参数；通知显示在运行脚本的电脑上，关闭网页后仍可接收。',
-          )}
-        </p>
-      {:else}
+      {#if channel.provider !== 'system'}
         {#each requiredKeys(channel.provider) as key (key)}
           <div class="form-field">
             <label class="form-field-label" for={`push-${index}-${key}`}>
@@ -339,14 +350,22 @@
           {/if}
         </div>
       {/if}
-      <button class="btn small" type="button" disabled={busy} onclick={() => testChannel(index)}>
+      <button
+        class="btn small"
+        type="button"
+        aria-describedby={channelId}
+        disabled={busy}
+        onclick={() => testChannel(index)}
+      >
         {testing === index ? $t('发送中…') : $t('发送测试通知')}
       </button>
     </div>
   {/each}
   {#if channels.length === 0}<p class="hint empty">{$t('尚未配置推送渠道')}</p>{/if}
   {#if editor.validationError}
-    <p class="hint" role="status">{editor.validationError}</p>
+    <p class="hint validation-error" role="status">{editor.validationError}</p>
+  {:else}
+    <SaveStatus queue={editor.autoSave} />
   {/if}
   <div class="push-actions">
     <button
@@ -423,6 +442,9 @@
     max-width: 100%;
     font-family: monospace;
     resize: vertical;
+  }
+  .validation-error {
+    margin-bottom: 8px;
   }
   .empty {
     padding: 12px 0;

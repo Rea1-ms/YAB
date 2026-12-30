@@ -168,9 +168,9 @@ def _read_ap(baas, *, clock=time.monotonic, sleep=time.sleep):
 
 
 def _sweep_rows(baas, normal):
-    from module.explore_tasks.sweep_task import read_task, validate_row
+    from module.explore_tasks.sweep_task import read_task, sweep_limit, validate_row
     priority = getattr(baas.config, 'mainlinePriority' if normal else 'hardPriority', None)
-    maximum = baas.static_config.max_region[baas.server]
+    maximum = sweep_limit(baas.static_config, normal)
     try:
         if priority is None:
             # Older adapters expose only a pending list. Do not modify it.

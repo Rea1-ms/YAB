@@ -159,7 +159,7 @@ async function main() {
     await sleep(40);
     await assertInlineStatus();
   }
-  assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), false);
+  assert.equal(await run('document.querySelector("#update-schedule-enabled").getAttribute("aria-checked")'), 'false');
   assert.equal(await run('document.querySelector("#update-schedule-time") === null'), true);
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('!document.querySelector("#update-schedule-enabled").disabled && document.querySelector("#update-schedule-time")?.textContent.trim() === "08:00"');
@@ -181,7 +181,7 @@ async function main() {
   controller.setSchedule = async () => { throw new Error('private-fixture-value'); };
   await run('document.querySelector("#update-schedule-enabled").click()');
   await until('document.querySelector(".desktop-update .schedule-error")?.textContent === "更新检查设置保存失败，请重试"');
-  assert.equal(await run('document.querySelector("#update-schedule-enabled").checked'), true);
+  assert.equal(await run('document.querySelector("#update-schedule-enabled").getAttribute("aria-checked")'), 'true');
   assert.equal(await run('document.querySelector("#update-schedule-time")?.textContent.trim()'), '09:45');
   controller.setSchedule = setSchedule;
   await run('document.querySelector("#update-schedule-enabled").click()');
@@ -189,9 +189,25 @@ async function main() {
   assert.deepEqual(controller.snapshot().schedule, { enabled: false, time: '09:45' });
   assert.deepEqual(JSON.parse(await fs.readFile(settingsFile, 'utf8')), { enabled: false, time: '09:45' });
   manifestMissing = false;
+  const updateDot = `document.querySelector('.global-nav a[href="#/update"].unread')`;
+  await run('location.hash = "#/default_config/home"');
+  await until('!document.querySelector(".desktop-update")');
+  assert.equal(await run(`!!${updateDot}`), false, 'a failed update check is not an update');
+  await enterUpdate();
   await click('检查更新');
   await until('document.querySelector(".desktop-update .status")?.textContent === "有新版本可用"');
   assert.equal(manifestRequests(), 2, 'Manual retry bypasses the automatic cooldown');
+  await run('location.hash = "#/default_config/home"');
+  await until('!document.querySelector(".desktop-update")');
+  assert.equal(await run(`!!${updateDot}`), false, 'viewed release stays read');
+  const previousRelease = controller.snapshot().latestVersion;
+  controller.set({ phase: 'available', latestVersion: '0.0.99' });
+  await until(`!!${updateDot}`);
+  await run('location.hash = "#/default_config/settings"');
+  await until(`location.hash.endsWith('/settings') && !!${updateDot}`);
+  await enterUpdate();
+  await until(`!${updateDot}`);
+  controller.set({ latestVersion: previousRelease });
   for (let index = 0; index < 3; index++) await enterUpdate();
   assert.equal(manifestRequests(), 2, 'Rapid page switches reuse the previous check');
   now += 30001;
@@ -211,6 +227,10 @@ async function main() {
   corrupt = false;
   await click('下载更新');
   await until('document.querySelector(".desktop-update .status")?.textContent === "更新已下载"');
+  const pendingInstall = `document.querySelector('.global-nav a[href="#/update"].attention')`;
+  await until(`!!${pendingInstall} && !!document.querySelector('.desktop-update .attention')`);
+  await enterUpdate();
+  await until(`!!${pendingInstall} && !${updateDot}`);
   const files = await native.downloadUpdate();
   assert.deepEqual(await fs.readFile(files[0]), payload);
   assert.equal(installed.length, 0);
@@ -223,6 +243,7 @@ async function main() {
   await window.webContents.reload();
   await until('document.querySelector(".desktop-update .status")?.textContent === "更新已下载"');
   assert.equal(manifestRequests(), 3, 'Reloading the page preserves a downloaded update');
+  await until(`!!${pendingInstall}`);
   window.setSize(960, 640);
   assert.equal(await run('document.querySelector(".desktop-update").scrollWidth <= document.querySelector(".desktop-update").clientWidth'), true);
   await click('重启并更新');

@@ -145,6 +145,7 @@ export interface PanelField {
   type: PanelFieldType;
   label: string;
   help?: string;
+  min?: number;
   max?: number;
   coerce?: 'int' | 'int[]';
   options?: OptionItem[] | ShopRow[];
@@ -172,6 +173,7 @@ export interface Panel {
 /** Panels:<dir> topic full 数据（cards 为旧 switch.json 元数据，暂不渲染） */
 export interface PanelsData {
   panels: Panel[];
+  activity?: { server: string; id: string; revision: string | null };
   cards: unknown[];
 }
 
@@ -221,6 +223,7 @@ export interface ShaTestResult {
 export interface HelpLangEntry {
   lang: string;
   files: string[];
+  revisions?: Record<string, string>;
 }
 
 interface Listener {

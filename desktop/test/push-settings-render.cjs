@@ -21,7 +21,7 @@ async function main() {
   const url = await new Promise((resolve, reject) => {
     backend = spawn(path.join(root, '.venv/Scripts/python.exe'),
       ['-B', path.join(root, 'develop_tools/test/push_ui_server.py'), scratch],
-      { cwd: root, windowsHide: true, env: { ...process.env, PYTHONUTF8: '1' } });
+      { cwd: root, windowsHide: true, env: { ...process.env, PYTHONUTF8: '1', YAB_DESKTOP_PORT_OVERRIDE: '' } });
     for (const stream of [backend.stdout, backend.stderr]) {
       stream.on('data', data => {
         logs += data.toString();
@@ -73,6 +73,23 @@ async function main() {
   }
   const waitForConfig = (key, matches) => waitForSaved('set', params => params.key === key && matches(params.value));
   const section = id => run('document.querySelector("[aria-controls=' + id + ']").click()');
+  const settingsLink = '.sidebar a[href$="/settings"]';
+  const marked = selector => `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-describedby')?.split(' ').includes('attention-notice') === true`;
+  async function checkAttention(selectors, expected) {
+    for (const selector of selectors) {
+      const visibleMarker = await run(`(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        return element && (element.classList.contains('attention') || !!element.querySelector('.attention'));
+      })()`);
+      assert.equal(visibleMarker, expected, selector);
+      assert.equal(await run(marked(selector)), expected, selector);
+    }
+  }
+  const listenerMarkers = [settingsLink, '#global-settings-tab', '.web-settings .head'];
+  const shortcutMarkers = [settingsLink, '#profile-settings-tab', '.shortcut-settings .head'];
+  const webFile = path.join(scratch, 'config/webui.json');
+  const activePort = new URL(url).port;
+  const changedPort = activePort === '24467' ? '24468' : '24467';
   assert.equal(await run('!!document.querySelector(".shortcut-settings")'), false);
 
   await section('push-settings');
@@ -93,20 +110,40 @@ async function main() {
   await waitForConfig('adbPort', port => String(port) === '6550');
   await section('global-settings');
   await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
-  await input('#web-listen-port', '24467');
-  await input('#web-listen-port', '24467', 'change');
-  await waitForSaved('webui_save', values => values.port === 24467);
-  assert.equal(JSON.parse(await fs.readFile(path.join(scratch, 'config/webui.json'), 'utf8')).port, 24467);
+  await input('#web-listen-port', '65536');
+  await input('#web-listen-port', '65536', 'change');
+  await waitFor(`document.querySelector('#web-listen-port[aria-invalid=true]') && document.querySelector('#web-port-error')?.textContent.includes('65535')`);
+  await input('#web-listen-port', changedPort);
+  await input('#web-listen-port', changedPort, 'change');
+  await waitForSaved('webui_save', values => values.port === Number(changedPort));
+  assert.equal(await run(`document.querySelector('#web-port-error')`), null);
+  assert.equal(JSON.parse(await fs.readFile(webFile, 'utf8')).port, Number(changedPort));
+  await waitFor(marked('.web-settings .head'));
+  await checkAttention(listenerMarkers, true);
+  await checkAttention(['#profile-settings-tab'], false);
+  if (await run('innerWidth >= 1440')) await checkAttention(['.section-directory button'], true);
 
   await run('location.hash = "#/account/home"');
   await waitFor('!document.querySelector(".settings-page")');
+  await checkAttention([settingsLink], true);
   await run('history.back()');
   await waitFor('document.querySelector("#adbPort")?.value === "6550"');
   await section('push-settings');
   assert.equal(await run('document.querySelector("#push-1-webhook")?.value'), 'https://notify.invalid/offline-hook');
   await section('global-settings');
   await waitFor('document.querySelector("#web-listen-port")?.matches(":enabled")');
-  assert.equal(await run('document.querySelector("#web-listen-port").value'), '24467');
+  assert.equal(await run('document.querySelector("#web-listen-port").value'), changedPort);
+  await checkAttention(listenerMarkers, true);
+  await input('#web-listen-port', activePort);
+  await input('#web-listen-port', activePort, 'change');
+  await waitForSaved('webui_save', values => values.port === Number(activePort));
+  await waitFor(`!(${marked('.web-settings .head')})`);
+  await checkAttention(listenerMarkers, false);
+  assert.equal(await run(`(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return box('.address .copy').right <= box('.address-row').right &&
+      box('.address-row').bottom < box('.address .hint').top;
+  })()`), true);
   assert.equal(await run('getComputedStyle(document.querySelector(".address a")).textDecorationLine'), 'none');
   await run('navigator.clipboard.writeText = async text => { window.copiedAddress = text; }; document.querySelector(".address .copy").click()');
   await waitFor('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已复制地址"))');
@@ -142,14 +179,20 @@ async function main() {
   await section('push-settings');
   await input('.push-channel .extra-content textarea', '{"title":"offline"}');
   await waitForConfig('push_onepush', channels => channels[1]?.params.title === 'offline');
-  await waitFor('!document.querySelector(".push-settings [role=status]")');
-  assert.equal(await run('document.querySelector(".push-settings [role=status]")'), null);
+  await waitFor(`Array.from(document.querySelectorAll('.push-settings [role=status]')).every(status => !status.textContent.trim())`);
+  assert.equal(await run('document.querySelector(".push-settings .validation-error")'), null);
 
   // Native notifications have no credential or proxy controls. Test a disabled
   // channel with the task triggers still off, and preserve it across a reload.
   await click('添加渠道');
   await input('#push-proxy-2', 'http://127.0.0.1:1080');
   await input('#push-provider-2', 'system', 'change');
+  assert.equal(await run(`Array.from(document.querySelectorAll('.push-channel')).every((channel, i) => {
+    const title = document.getElementById(channel.getAttribute('aria-labelledby'));
+    return title?.textContent.trim().endsWith(String(i + 1)) && channel.contains(title)
+      && [...channel.querySelectorAll('.channel-head button, :scope > button')].every(button =>
+        button.getAttribute('aria-describedby') === title.id);
+  })`), true, 'each repeated channel action identifies its own channel');
   assert.equal(await run('document.querySelectorAll(".push-channel")[2].querySelectorAll("input, textarea").length'), 0);
   assert.equal(await run('document.querySelector("#push-proxy-2")'), null);
   await run('document.querySelectorAll(".push-channel")[2].querySelector(".channel-head [role=switch]").click()');
@@ -167,25 +210,35 @@ async function main() {
 
   await section('push-settings');
   const measurements = [];
-  for (const width of [1440, 900, 520, 360]) {
+  for (const width of [1800, 1440, 900, 520, 360]) {
     window.setSize(width, 1000);
     await sleep(100);
     const measured = await run(`(() => {
       const card = document.querySelector('.push-settings');
       const rect = card.getBoundingClientRect();
       const controls = [...card.querySelectorAll('input, select, textarea')].filter(item => item.getBoundingClientRect().width);
+      const edge = card.querySelector('#push-provider-2').getBoundingClientRect().right;
+      const switchOffsets = [...card.querySelectorAll('.switch-field [role=switch]')]
+        .map(toggle => Math.abs(toggle.getBoundingClientRect().right - edge));
       const page = document.querySelector('.settings-page');
       const nav = document.querySelector('.settings-page [role=tablist]');
-      return { width: innerWidth, cardWidth: rect.width, overflow: card.scrollWidth - card.clientWidth,
+      return { width: innerWidth, cardWidth: rect.width, switchOffsets, overflow: card.scrollWidth - card.clientWidth,
         pageOverflow: page.scrollWidth - page.clientWidth,
         sectionVisible: rect.width > 0 && nav.scrollWidth <= nav.clientWidth,
         controlsContained: controls.every(item => { const bounds = item.getBoundingClientRect(); return bounds.left >= rect.left && bounds.right <= rect.right + 1; }) };
     })()`);
     assert.ok(measured.overflow <= 1 && measured.pageOverflow <= 1, JSON.stringify(measured));
+    assert.equal(await run(`(() => {
+      const channel = document.querySelector('#push-provider-2').closest('.push-channel');
+      return channel.querySelector('.hint').getBoundingClientRect().bottom <
+        channel.querySelector(':scope > button').getBoundingClientRect().top;
+    })()`), true);
     assert.ok(measured.sectionVisible && measured.cardWidth <= 920, JSON.stringify(measured));
     assert.ok(measured.controlsContained, JSON.stringify(measured));
+    assert.ok(measured.switchOffsets.length >= 2 && measured.switchOffsets.every(offset => offset <= 1), JSON.stringify(measured));
     measurements.push(measured);
   }
+  assert.ok(measurements.some(item => item.cardWidth > 700), 'exercise a wide notification card');
 
   await click('移除渠道');
   await click('移除渠道');
@@ -295,6 +348,7 @@ async function main() {
   ipcMain.handle('yab-backend:get', () => ({ revision: 0, generation: 0, recovering: false, logs: [] }));
   ipcMain.handle('yab-update:get', () => ({ enabled: false, phase: 'idle' }));
   const keys = new Map();
+  let shortcutOnline = true, occupied = '';
   let signal, release, timedOut;
   let expectedTimeout = false, failures = 0;
   let rejectFence = false, commandFirst = false, holdStart, startSeen;
@@ -303,10 +357,10 @@ async function main() {
   const control = require('../hotkeys.cjs').attachHotkeys({
     ipcMain, filename: path.join(scratch, 'hotkeys.json'), getWindow: () => window, pageUrl: () => url,
     registry: {
-      register(key, fn) { if (keys.has(key)) return false; keys.set(key, fn); return true; },
+      register(key, fn) { if (key === occupied || keys.has(key)) return false; keys.set(key, fn); return true; },
       unregister(key) { keys.delete(key); }
     },
-    ready: () => true, failed: () => {
+    ready: () => shortcutOnline, failed: () => {
       if (expectedTimeout) failures++;
       else errors.push('shortcut failed');
     },
@@ -332,8 +386,39 @@ async function main() {
       return result;
     }
   });
+  // A failed background read remains retryable from the web settings card.
+  const savedWeb = await fs.readFile(webFile);
+  await fs.writeFile(webFile, '{');
   await window.loadURL(url + '/#/account/settings');
   const shortcutReady = 'document.querySelector(".shortcut-settings input")?.matches(":enabled")';
+  await waitFor(shortcutReady);
+  await section('global-settings');
+  await waitFor('document.querySelector(".web-settings [role=status] button:enabled")');
+  assert.equal(await run('document.querySelector("#web-listen-port").disabled'), true);
+  await fs.writeFile(webFile, savedWeb);
+  await run('document.querySelector(".web-settings [role=status] button").click()');
+  await waitFor('document.querySelector("#web-listen-port:enabled")?.value === ' + JSON.stringify(activePort));
+  await checkAttention(listenerMarkers, false);
+  await section('profile-settings');
+  const originalSize = window.getSize();
+  for (const width of [1200, 380]) {
+    window.setSize(width, 900);
+    await waitFor(width === 380 ? 'innerWidth < 500' : 'innerWidth > 900');
+    const layout = await run(`(() => {
+      const card = document.querySelector('.shortcut-settings');
+      const box = selector => card.querySelector(selector).getBoundingClientRect();
+      const input = box('input');
+      const actions = box('.actions');
+      return {
+        hintAbove: box('.tip').bottom < input.top,
+        statusBelow: box('[role=status]').top > Math.max(input.bottom, actions.bottom),
+        wrapped: actions.top >= input.bottom,
+        fits: card.scrollWidth <= card.clientWidth,
+      };
+    })()`);
+    assert.deepEqual(layout, { hintAbove: true, statusBelow: true, wrapped: width === 380, fits: true });
+  }
+  window.setSize(...originalSize);
   const bind = async key => {
     await waitFor(shortcutReady);
     await input('.shortcut-settings input', key);
@@ -345,21 +430,54 @@ async function main() {
   await waitFor('document.querySelector(".desktop-settings .head")');
   await run('document.querySelector(".desktop-settings .head").click()');
   await waitFor('document.querySelector("#desktop-close-action:enabled")?.value === "仅关闭窗口"');
+  assert.equal(await run(`document.querySelector('.desktop-settings .tip').getBoundingClientRect().bottom <
+    document.querySelector('#desktop-close-action').getBoundingClientRect().top`), true);
   await section('profile-settings');
   await waitFor(shortcutReady);
   assert.equal(keys.size, 0);
   await bind('F7');
   await waitFor('document.querySelector(".shortcut-settings").innerText.includes("格式不正确")');
+  await checkAttention(shortcutMarkers, true);
+  await run('location.hash = "#/default_config/settings"');
+  await waitFor('document.querySelector(".shortcut-settings input:enabled")?.value === ""');
+  await checkAttention(shortcutMarkers, false);
+  await run('location.hash = "#/account/settings"');
+  await waitFor('document.querySelector(".shortcut-settings input:enabled")?.value === "F7"');
+  await checkAttention(shortcutMarkers, true);
   await bind('ctrl+f7');
+  assert.ok(keys.has('Ctrl+F7'));
+  await checkAttention(shortcutMarkers, false);
+
+  // Losing a registration must be detected even while the user is on Home.
+  shortcutOnline = false;
+  control.poll();
+  const refreshShortcut = () => run('document.querySelector(".shortcut-settings .actions button:last-child").click()');
+  await refreshShortcut();
+  await waitFor('document.querySelector(".shortcut-settings").innerText.includes("无法确认快捷键状态")');
+  await checkAttention(shortcutMarkers, true);
+  occupied = 'Ctrl+F7';
+  shortcutOnline = true;
+  await run('location.hash = "#/account/home"');
+  await waitFor('!!document.querySelector(".run-toggle")');
+  await waitFor(marked(settingsLink));
+  await run('location.hash = "#/account/settings"');
+  await waitFor('document.querySelector(".shortcut-settings")?.innerText.includes("已被占用")');
+  await checkAttention(shortcutMarkers, true);
+  occupied = '';
+  await refreshShortcut();
+  await waitFor(shortcutReady);
+  await checkAttention(shortcutMarkers, false);
   assert.ok(keys.has('Ctrl+F7'));
   await run('location.hash = "#/default_config/settings"');
   await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
   await bind('Ctrl+F7');
   await waitFor('document.querySelector(".shortcut-settings").innerText.includes("已被占用")');
+  await checkAttention(shortcutMarkers, true);
   await bind('Alt+F6');
+  await checkAttention(shortcutMarkers, false);
   await bind('Alt+F9');
   assert.deepEqual([...keys.keys()], ['Ctrl+F7', 'Alt+F9']);
-  await run('document.querySelector(".shortcut-settings button:not(.primary)").click()');
+  await run('document.querySelector(".shortcut-settings .body button:not(.primary)").click()');
   await waitFor('document.querySelector(".shortcut-settings input")?.value === ""');
   assert.deepEqual([...keys.keys()], ['Ctrl+F7']);
   const trace = async () => (await fetch(url + '/fixture-trace')).json();

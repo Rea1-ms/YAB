@@ -11,7 +11,8 @@
 
 <script lang="ts" generics="Section extends PageSection">
   import type { Snippet } from 'svelte';
-  import { MediaQuery, SvelteMap } from 'svelte/reactivity';
+  import { MediaQuery, type SvelteMap } from 'svelte/reactivity';
+  import { pageMemory } from '../page-memory';
   import PageLayout from './PageLayout.svelte';
   import SectionDirectory from './SectionDirectory.svelte';
   import SectionPanel from './SectionPanel.svelte';
@@ -41,9 +42,9 @@
     children: Snippet<[Section, SvelteMap<string, boolean>]>;
   } = $props();
 
-  let page = $state<HTMLDivElement>();
-  let selectedId = $state<Section['id']>();
-  const expanded = new SvelteMap<string, boolean>();
+  const memory = pageMemory();
+  let selectedId = $state(memory.section);
+  const expanded = memory.expanded;
   const active = $derived(sections.find((section) => section.id === selectedId) ?? sections[0]);
   const wideNavigation = new MediaQuery('(min-width: 1280px)');
   const wideAuxiliary = new MediaQuery('(min-width: 1440px)');
@@ -61,8 +62,7 @@
 
   function select(id: Section['id']): void {
     if (id === active?.id) return;
-    selectedId = id;
-    page?.scrollTo({ top: 0 });
+    memory.section = selectedId = id;
   }
 </script>
 
@@ -72,7 +72,7 @@
   {/if}
 {/snippet}
 
-<PageLayout {title} className="section-page {className}" {maxWidth} bind:viewport={page}>
+<PageLayout {title} className="section-page {className}" {maxWidth} section={active?.id}>
   {#snippet navigation()}
     {#if !responsive}
       {@render tabs()}
@@ -146,5 +146,11 @@
   .section-auxiliary {
     position: sticky;
     top: var(--page-title-height);
+  }
+  @media (max-height: 440px) {
+    .section-navigation,
+    .section-auxiliary {
+      position: static;
+    }
   }
 </style>

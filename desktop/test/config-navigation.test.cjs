@@ -66,6 +66,37 @@ async function checkNavigation() {
         { width, height, deviceScaleFactor: 1, mobile: false });
       await until(`innerWidth === ${width} && innerHeight === ${height}`);
     }
+    async function checkCardScroll(selector, width, height, preference = 'no-preference') {
+      const button = selector + ' > .head';
+      const pageRef = `document.querySelector('${selector}').closest('.page-viewport')`;
+      await motion(preference);
+      await setViewport(width, height);
+      await until(`${pageRef}.querySelector('[role=tablist]').getAttribute('aria-orientation') === 'horizontal'`);
+      const onlyPageScrolls = `document.scrollingElement.scrollHeight === document.scrollingElement.clientHeight
+        && document.querySelector('.sidebar').getBoundingClientRect().top === 0`;
+      const before = await run(`(() => {
+        const page = ${pageRef};
+        page.scrollTop = page.scrollHeight - page.clientHeight - 24;
+        return page.scrollTop;
+      })()`);
+      await run(`document.querySelector('${button}').focus({preventScroll: true})`);
+      if (preference === 'reduce') await key('Enter', 13);
+      else await click(button);
+      await until(`(() => {
+        const page = ${pageRef};
+        const card = document.querySelector('${selector}');
+        const body = card.querySelector('.body');
+        if (!body || body.getAnimations().length || page.scrollTop <= ${before}) return false;
+        const bounds = card.getBoundingClientRect();
+        const top = page.querySelector('.section-navigation').getBoundingClientRect().bottom;
+        return bounds.top >= top - 1 && (bounds.top <= top + 1 || bounds.bottom <= page.getBoundingClientRect().bottom + 1);
+      })()`);
+      assert.equal(await run(`document.activeElement === document.querySelector('${button}')`), true);
+      assert.equal(await run(onlyPageScrolls), true, `no outer scroll with ${selector} open at ${width}px`);
+      await click(button);
+      await until(`!document.querySelector('${selector} .body') && Math.abs(${pageRef}.scrollTop - ${before}) <= 1`);
+      assert.equal(await run(onlyPageScrolls), true, `no outer scroll after closing ${selector} at ${width}px`);
+    }
     async function checkFormLayout(width, hasAuxiliary) {
       await setViewport(width);
       const orientation = width >= 1280 ? 'vertical' : 'horizontal';
@@ -154,6 +185,36 @@ async function checkNavigation() {
     await key('Escape', 27);
     await until('!document.querySelector(".status-tooltip:popover-open")');
     await until('document.querySelector(".home-page .page-layout").getAnimations().length === 0');
+    const navTip = `document.querySelector('.popover-surface[role=tooltip]:popover-open')`;
+    const originalWidth = await run('innerWidth');
+    const originalHeight = await run('innerHeight');
+    async function hoverLink(selector) {
+      const link = await run(`document.querySelector('${selector}').getBoundingClientRect().toJSON()`);
+      await hover(link.x + link.width / 2, link.y + link.height / 2);
+      await until(`document.querySelector('${selector}').matches(':hover')`);
+    }
+    for (const selector of ['.nav a[href$="/advanced"]', '.global-nav a']) {
+      await hoverLink(selector);
+      await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+      assert.equal(await run('!' + navTip), true, 'visible menu labels need no duplicate tip');
+    }
+    await setViewport(620);
+    await until('!document.querySelector(".nav a span").offsetWidth');
+    await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    await hoverLink('.nav a');
+    await until(`${navTip}?.textContent === '主页'`);
+    await hover(0, 0);
+    await until('!' + navTip);
+    await run('document.querySelector(".nav a").focus()');
+    await key('Tab', 9);
+    await until(`${navTip}?.textContent === '调度'`);
+    await key('Escape', 27);
+    await until('!' + navTip);
+    await hoverLink('.global-nav a');
+    await until(`${navTip}?.textContent === '更新与帮助'`);
+    await setViewport(originalWidth, originalHeight);
+    await until(`document.querySelector('.nav a span').offsetWidth && !${navTip}`);
+    await hover(0, 0);
     const assetToggleRect = 'document.querySelector(".asset-toggle").getBoundingClientRect()';
     const logTop = 'document.querySelector(".log-card").getBoundingClientRect().top';
     const logBottom = 'document.querySelector(".log-card").getBoundingClientRect().bottom';
@@ -198,7 +259,26 @@ async function checkNavigation() {
     const advancedWidth = await run('document.querySelector(".advanced-page .page-layout").offsetWidth');
     assert.equal(await run('document.querySelector(".advanced-page h1").textContent'), '高级');
     assert.equal(await run('document.querySelector(".adv-tools input").placeholder'), '搜索键名…');
+    await run(`(() => {
+      const search = document.querySelector('.adv-tools input');
+      search.value = 'no-such-key-1234';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until('!!document.querySelector(".advanced-page .empty button")');
+    await click('.advanced-page .empty button');
+    await until('document.activeElement.matches(".adv-tools input") && !document.activeElement.value && !!document.querySelector(".adv-row")');
+    const advancedControls = `(() => {
+      const rows = [...document.querySelectorAll('.adv-row')];
+      const switches = rows.filter(row => row.querySelector('[role=switch]'));
+      const edge = rows.find(row => row.querySelector('input')).querySelector('input').getBoundingClientRect().right;
+      return rows.every(row => row.querySelector('label')?.control === row.querySelector('input, textarea, [role=switch]'))
+        && switches.length > 0 && switches.every(row => {
+          const toggle = row.querySelector('[role=switch]').getBoundingClientRect();
+          return Math.abs(toggle.right - edge) <= 1 && row.querySelector('.k').getBoundingClientRect().right < toggle.left;
+        });
+    })()`;
     await setViewport(1920);
+    assert.equal(await run(advancedControls), true, 'advanced fields are labelled and switches align on wide screens');
     assert.equal(await run(`(() => {
       const page = document.querySelector('.advanced-page .page-layout');
       const row = [...page.querySelectorAll('.adv-row')].find(item => item.querySelector('textarea'));
@@ -208,6 +288,7 @@ async function checkNavigation() {
         && row.querySelector('textarea').getBoundingClientRect().width > 650;
     })()`), true);
     await setViewport(360, 640);
+    assert.equal(await run(advancedControls), true, 'long advanced keys leave room for their switches');
     assert.equal(await run(`(() => {
       const page = document.querySelector('.advanced-page');
       const row = [...page.querySelectorAll('.adv-row')].find(item => item.textContent.includes('create_phase_1_select_item_rule'));
@@ -223,6 +304,8 @@ async function checkNavigation() {
     await until('document.querySelector(".update-page .page-layout")?.getAnimations().some(animation => animation.animationName.endsWith("page-enter"))');
     await until('!!document.querySelector(".doc-frame") && !!document.querySelector(".version-bar .upstream a")');
     assert.equal(await run('document.querySelector(".update-page h1").textContent'), '更新与帮助');
+    assert.equal(await run('document.querySelector(".web-update .hint").textContent.includes("setup.toml")'), true);
+    assert.equal(await run('document.querySelector("#upd-repo")'), null);
     assert.ok(await run('document.querySelector(".update-page .page-layout").offsetWidth') >= advancedWidth);
     assert.equal(await run(`(() => {
       const first = document.querySelector('.help-files button');
@@ -297,6 +380,36 @@ async function checkNavigation() {
     await until('!!document.querySelector(".editor-motion")');
     assert.equal(await run('document.querySelector(".editor-cell").colSpan'), 6);
     assert.equal(await run('document.querySelector(".editor-motion").getAnimations().length'), 0);
+    assert.equal(await run(`Array.from(document.querySelectorAll('.schedule-page tbody [role=switch]')).every(toggle =>
+      toggle.getAttribute('aria-label').includes(toggle.closest('tr').cells[1].textContent.trim()))`), true);
+    await click('.editor > div:nth-child(2) > button');
+    const range = '.editor .range-row:last-of-type';
+    await until(`document.querySelectorAll('${range} input').length === 6`);
+    assert.deepEqual(await run(`Array.from(document.querySelectorAll('${range} input'), input =>
+      input.getAttribute('aria-label').split(' · ').slice(-2).join(' '))`),
+      ['开始时间 时', '开始时间 分', '开始时间 秒', '结束时间 时', '结束时间 分', '结束时间 秒']);
+    for (const width of [360, 520, 900]) {
+      await setViewport(width);
+      assert.equal(await run(dailyTableFits), true, `editing time ranges fits at ${width}px`);
+      if (width <= 520) {
+        assert.equal(await run(`Array.from(document.querySelectorAll('#schedule-daily .editor-toggle')).every(button => {
+          const toggle = button.closest('tr').querySelector('[role=switch]');
+          return Math.abs(toggle.getBoundingClientRect().right - button.getBoundingClientRect().right) <= 1;
+        })`), true, `compact schedule switches align at ${width}px`);
+      }
+      assert.equal(await run(`(() => {
+        const table = document.querySelector('#schedule-daily .table-wrap').getBoundingClientRect();
+        const controls = document.querySelectorAll('#schedule-daily .editor input[type=number], #schedule-daily .editor-toggle, #schedule-daily .date-time-trigger');
+        return [...controls].every(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= table.left && rect.right <= table.right;
+        });
+      })()`), true, `schedule actions stay in view at ${width}px`);
+    }
+    await setViewport(1180);
+    await run(`document.querySelector('${range} input').focus()`);
+    await key('Tab', 9);
+    await until(`document.activeElement === document.querySelectorAll('${range} input')[1] && getComputedStyle(document.activeElement).outlineStyle === 'solid'`);
     await click('.editor-toggle');
     await until('!document.querySelector(".editor-motion")');
     await motion('no-preference');
@@ -320,6 +433,7 @@ async function checkNavigation() {
       return first.left === second.left && first.width === second.width && first.bottom < second.top;
     })()`;
     assert.equal(await run(storyCardsStack), true);
+    await checkCardScroll(storyCard, 390, 480);
     await checkFormLayout(1440, true);
     assert.equal(await run(storyCardsStack), true);
     assert.deepEqual(await run(storyHeads), defaultStoryHeads);
@@ -344,6 +458,8 @@ async function checkNavigation() {
     assert.equal(await run('document.querySelector("#task-settings").offsetWidth'), 0);
     assert.deepEqual(await run('Array.from(document.querySelectorAll("#profile-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
       ['true', 'false', 'false']);
+    await checkCardScroll('#profile-settings .acc:last-child', 390, 480);
+    await checkFormLayout(1280, true);
     await run('document.querySelector("#profile-settings-tab").focus()');
     await key('ArrowDown', 40);
     await checkActiveTab('push-settings');
@@ -409,6 +525,11 @@ async function checkNavigation() {
     await run('document.querySelector("#config-daily-tab").focus()');
     await key('ArrowDown', 40);
     await until('document.activeElement?.id === "config-shops-tab" && document.querySelector(".section-directory button").textContent.trim() === "商店购买"');
+    await checkCardScroll('#config-panel-arenaShopPriority', 1166, 723);
+    await checkCardScroll('#config-panel-arenaShopPriority', 709, 920);
+    await checkCardScroll('#config-panel-arenaShopPriority', 390, 620, 'reduce');
+    await motion('no-preference');
+    await run('document.querySelector("#config-shops-tab").focus()');
     await checkFormLayout(1180, true);
     await key('ArrowLeft', 37);
     await until('document.activeElement?.id === "config-daily-tab"');
@@ -429,6 +550,44 @@ async function checkNavigation() {
     assert.equal(await run(`document.querySelector('${collapsedPanel} .head').getAttribute('aria-expanded')`), 'false');
     await click(collapsedPanel + ' .head');
     await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length > 0`);
+    await until(`document.querySelector('${collapsedPanel} .body')?.getAnimations().length === 0`);
+    assert.equal(await run(`(() => {
+      const inputs = [...document.querySelectorAll('#config-daily input[list]')];
+      return inputs.length > 1 && new Set(inputs.map(input => input.list)).size === inputs.length
+        && inputs.every(input => input.list && input.closest('.form-field').contains(input.list));
+    })()`), true, 'student fields have independent suggestion lists');
+    for (const width of [1920, 520, 360]) {
+      await setViewport(width);
+      await until(`document.querySelector('#config-daily-tab').parentElement.getAttribute('aria-orientation') === '${width >= 1280 ? 'vertical' : 'horizontal'}'`);
+      const lessonLayout = await run(`(() => {
+        const rows = [...document.querySelectorAll('${collapsedPanel} .row:has(.times)')];
+        return rows.map(row => {
+          const region = row.querySelector('.region').textContent.trim();
+          const controls = [...row.querySelectorAll('input')];
+          const names = controls.map(input => input.getAttribute('aria-label'));
+          const edge = row.closest('.form-field-control').getBoundingClientRect().right;
+          return { region, count: controls.length, named: new Set(names).size === 5 && names.every(name => name.includes(region)),
+            offset: row.querySelector('.times').getBoundingClientRect().right - edge,
+            overflow: row.scrollWidth - row.clientWidth,
+            clipped: row.querySelector('.region').scrollWidth - row.querySelector('.region').clientWidth };
+        });
+      })()`);
+      assert.ok(lessonLayout.length > 0);
+      for (const row of lessonLayout) {
+        assert.ok(row.named && row.count === 5 && Math.abs(row.offset) <= 1 && row.overflow <= 1 && row.clipped <= 1,
+          `lesson at ${width}px: ${JSON.stringify(row)}`);
+      }
+    }
+    await setViewport(390, 280);
+    await run(`document.querySelector('${collapsedPanel} .times').focus()`);
+    await key('Tab', 9);
+    await until(`(() => {
+      const input = document.activeElement;
+      const rect = input.getBoundingClientRect();
+      return input.matches('${collapsedPanel} input[type=checkbox]') &&
+        document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === input;
+    })()`);
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await click(collapsedPanel + ' .head');
     await until(`!document.querySelector('${collapsedPanel} .body')`);
     for (const [id, expected] of [
@@ -567,6 +726,21 @@ async function checkNavigation() {
     })()`);
     await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("模拟章节保存失败"))');
     await until(`document.querySelector('${startStory}')?.matches(':enabled')`);
+    const failedField = `document.querySelector('${chapterInput}').closest('.form-field')`;
+    await until(`${failedField}.textContent.includes('保存失败') && ${failedField}.querySelector('button')?.textContent.trim() === '重试'`);
+    const retryRequest = new Promise(resolve => {
+      function sent(_event, method, { response }) {
+        if (method !== 'Network.webSocketFrameSent' || response.opcode !== 1) return;
+        const frame = JSON.parse(response.payloadData);
+        if (frame.f !== 'set' || frame.v.key !== 'main_story_regions' || frame.v.value !== 'reject') return;
+        window.webContents.debugger.off('message', sent);
+        resolve(true);
+      }
+      window.webContents.debugger.on('message', sent);
+    });
+    await run(`${failedField}.querySelector('button').click()`);
+    assert.equal(await Promise.race([retryRequest, sleep(3000).then(() => false)]), true, 'retry sends the failed draft');
+    await until(`${failedField}.textContent.includes('保存失败')`);
     await assert.rejects(fs.access(taskRequest), { code: 'ENOENT' });
     assert.equal(JSON.parse(await fs.readFile(chapterPath, 'utf8')).main_story_regions, '1');
 
@@ -580,6 +754,7 @@ async function checkNavigation() {
     await until('Array.from(document.querySelectorAll(".toast")).some(item => item.textContent.includes("已提交任务"))');
     assert.deepEqual(JSON.parse(await fs.readFile(taskRequest, 'utf8')),
       { config: 'account', task: 'main_story', chapters: '1,2' });
+    assert.equal(await run(`${failedField}.textContent.includes('保存失败')`), false);
 
     await click('.nav a[href="#/account/settings"]');
     await until('document.querySelector(".settings-page .page-layout")?.getAnimations().length === 0 && document.querySelector("#adbIP:enabled")');
@@ -612,10 +787,7 @@ async function checkNavigation() {
     await checkFormLayout(1280, true);
     await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
     await click('.nav a[href="#/account/schedule"]');
-    await until('document.querySelector("#schedule-daily")?.offsetWidth > 0');
-    await click('#schedule-story-tab');
-    await until(`!!document.querySelector('${storyCard} .head:enabled')`);
-    await click(storyCard + ' .head');
+    await until('document.querySelector("#schedule-story")?.offsetWidth > 0');
     await until(`document.querySelector('${chapterInput}')?.value === '1,2' && document.querySelector('${startStory}:enabled') && !document.querySelector('#schedule-story .actions button:disabled')`);
     const enabledActions = await run('Array.from(document.querySelectorAll("#schedule-story .actions button:enabled"), button => button.textContent.trim())');
     for (const label of ['推活动剧情', '推活动任务', '推活动挑战', '开始推主线剧情', '开始推小组剧情', '开始推支线剧情', '开始推活动回顾剧情']) {
@@ -679,6 +851,8 @@ async function checkNavigation() {
     await key('Escape', 27);
     await until(`!document.querySelector('${datePanel}') && document.activeElement?.matches('.date-time-trigger')`);
     await click('.nav a[href="#/account/settings"]');
+    await until('document.querySelector("#global-settings")?.offsetWidth > 0');
+    await click('#profile-settings-tab');
     await until('!!document.querySelector("#adbPort")');
     assert.equal((await run(deviceFieldPosition)).sameRow, false, 'the device fields stack in narrow cards');
     await setViewport(1440);
@@ -721,7 +895,10 @@ async function checkNavigation() {
         const page = document.querySelector('.update-page');
         const titles = Array.from(document.querySelectorAll('.settings-card h2'));
         const fields = Array.from(document.querySelectorAll('.settings-card .form-field'));
-        return page.scrollWidth <= page.clientWidth && titles.length === 2 && fields.length === 2
+        const about = page.querySelector('.version-bar');
+        return about.getBoundingClientRect().bottom < page.querySelector('.web-update').getBoundingClientRect().top
+          && about.scrollWidth <= about.clientWidth && page.scrollWidth <= page.clientWidth
+          && titles.length === 2 && fields.length === 2
           && !document.querySelector('#upd-cdk')
           && !Array.from(document.querySelectorAll('#upd-sha option')).some(option => /mirror/i.test(option.value))
           && titles.every(title => getComputedStyle(title).color === getComputedStyle(title.closest('.settings-card')).color && getComputedStyle(title).fontSize === '15px')
@@ -937,9 +1114,253 @@ async function checkNavigation() {
       console.log('RENAME_SOURCES_OK');
       const { checkRenameReplies } = require('./rename-replies.cjs');
       await checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite });
+
+      await run("location.hash = '#/account/config'");
+      await until('!!document.querySelector("[aria-controls=config-sweep]")');
+      await click('[aria-controls=config-sweep]');
+      const hard = '#config-sweep input[data-config-key=hardPriority]';
+      await until(`!!document.querySelector('${hard}')?.value`);
+      async function sweep(value) {
+        await run(`(() => {
+          const el = document.querySelector('${hard}');
+          el.focus();
+          el.value = '${value}';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.blur();
+        })()`);
+        return localWrite('set_sweep', p => p.key === 'hardPriority' && p.value === value);
+      }
+      // A refresh has already saved this list and completed two stages. Do not refill them.
+      const priority = '29-3-3,29-2-3,29-1-3';
+      const refreshed = { ...await read('account'), hardPriority: priority, unfinished_hard_tasks: [[29, 1, 3]] };
+      await fs.writeFile(file, JSON.stringify(refreshed));
+      const matched = await sweep(priority);
+      assert.equal(matched.result.type, 'conflict');
+      await until(`document.querySelector('${hard}').value === '${priority}' && !document.querySelector('aside[role=alert]')`);
+      assert.deepEqual(await read('account'), refreshed);
+      const next = await sweep('29-1-3');
+      assert.equal(next.params.revision, matched.result.snapshot._revision);
+      assert.equal(next.result.type, 'ack');
+      assert.equal((await read('account')).hardPriority, '29-1-3');
+      await fs.writeFile(file, JSON.stringify(refreshed));
+      await sweep('29-2-3');
+      await until('!!document.querySelector("aside[role=alert] .primary")');
+      assert.deepEqual(await read('account'), refreshed);
+      await click('aside[role=alert] button:not(.primary)');
+      await until(`document.querySelector('${hard}').value === '${priority}'`);
     } finally {
       peer.destroy();
     }
+    await setViewport(390, 620);
+    await motion('reduce');
+    await click('#config-shops-tab');
+    const shopNumber = '#config-panel-shopPriority input[type=number]';
+    await until(`!!document.querySelector('${shopNumber}:enabled')`);
+    await click('#config-panel-arenaShopPriority > .head');
+    await until('!!document.querySelector("#config-panel-arenaShopPriority .body")');
+    await run(`(() => {
+      const input = document.querySelector('${shopNumber}');
+      const page = input.closest('.page-viewport');
+      page.scrollTop += input.getBoundingClientRect().top - page.getBoundingClientRect().top - 12;
+      input.focus({preventScroll: true});
+    })()`);
+    await until(`document.activeElement.matches('${shopNumber}') && document.activeElement.getBoundingClientRect().top >= document.querySelector('.section-navigation').getBoundingClientRect().bottom`);
+    const number = await run(`(() => {
+      const input = document.activeElement;
+      const rect = input.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, value: input.value,
+        top: input.closest('.page-viewport').scrollTop, selection: getSelection().toString() };
+    })()`);
+    assert.ok(number.value && number.selection === number.value, 'focus selects the current number');
+    await hover(number.x, number.y);
+    await until(`document.activeElement.matches('${shopNumber}:hover')`);
+    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: number.x, y: number.y, deltaX: 0, deltaY: 60,
+    });
+    await until(`document.querySelector('.config-page').scrollTop > ${number.top}`);
+    assert.equal(await run('window.scrollY'), 0);
+    assert.equal(await run('document.activeElement.value'), number.value);
+    const shopOffset = await run('document.querySelector(".config-page").scrollTop');
+    await click('#config-battle-tab');
+    await until('document.querySelector(".config-page").scrollTop === 0');
+    await click('#config-shops-tab');
+    const restoredShop = `document.querySelector('#config-shops')?.offsetWidth > 0 && document.querySelector('#config-panel-arenaShopPriority .body') && Math.abs(document.querySelector('.config-page').scrollTop - ${shopOffset}) <= 1`;
+    await until(restoredShop);
+    await run('location.hash = "#/second/config"');
+    await until('document.querySelector("#config-daily")?.offsetWidth > 0');
+    await run('location.hash = "#/account/config"');
+    await until(restoredShop);
+    await click('.nav a[href="#/account/home"]');
+    await until('!!document.querySelector(".log-search") && !!document.querySelector(".task-run button:enabled")');
+    await run(`(() => {
+      const search = document.querySelector('.log-search');
+      search.value = 'no-such-entry-1234';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until('!!document.querySelector(".log-empty button")');
+    await click('.log-empty button');
+    assert.equal(await run('document.querySelector(".log-search").value'), '');
+    let launches = 0;
+    window.webContents.debugger.on('message', (_event, method, { response }) => {
+      if (method === 'Network.webSocketFrameSent' && response.opcode === 1 && JSON.parse(response.payloadData).f === 'run_task') launches++;
+    });
+    await run(`(() => {
+      const task = document.querySelector('.task-run input');
+      task.value = 'main_story';
+      task.dispatchEvent(new Event('input', { bubbles: true }));
+      task.form.requestSubmit();
+      task.form.requestSubmit();
+    })()`);
+    await until('!!document.querySelector(".task-run button:enabled") && [...document.querySelectorAll(".toast")].some(el => el.textContent.includes("已提交任务"))');
+    assert.equal(launches, 1, 'duplicate task submissions send one request');
+    await click('.nav a[href="#/account/schedule"]');
+    await until('!!document.querySelector("#schedule-daily-tab")');
+    await click('#schedule-daily-tab');
+    const taskLabel = '#schedule-daily .task-name label';
+    await until(`!!document.querySelector('${taskLabel}')?.control`);
+    const taskSwitch = `document.querySelector('${taskLabel}').control`;
+    const checked = await run(`${taskSwitch}.getAttribute('aria-checked')`);
+    await click(taskLabel);
+    await until(`!${taskSwitch}.disabled && ${taskSwitch}.getAttribute('aria-checked') !== '${checked}'`);
+    await run(`${taskSwitch}.focus()`);
+    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await until(`!${taskSwitch}.disabled && ${taskSwitch}.getAttribute('aria-checked') === '${checked}'`);
+    // 隔离配置模拟两个商店的旧勾选及日程区域变化，查看不应确认或改写配置。
+    const reviewFile = path.join(scratch, 'config', 'account', 'config.json');
+    const baseline = await fs.readFile(reviewFile, 'utf8');
+    const oldProfile = JSON.parse(baseline);
+    Object.assign(oldProfile, { CommonShopList: [1], TacticalChallengeShopList: [1], lesson_region_catalog: ['旧区域'] });
+    await fs.writeFile(reviewFile, JSON.stringify(oldProfile));
+    await open('#/account/home');
+    const badge = `document.querySelector('.nav a[href="#/account/config"].unread')`;
+    await until(`!!${badge}`);
+    await run('location.hash = "#/second/config"');
+    await until('!!document.querySelector("#config-shops-tab")');
+    assert.equal(await run(`!!document.querySelector('#config-shops-tab.unread')`), false);
+    await run('location.hash = "#/account/home"');
+    await until(`!!${badge}`);
+    await run(`${badge}.click()`);
+    await until(`!!document.querySelector('#config-shops-tab.unread') && !!document.querySelector('#config-daily-tab.unread')`);
+    const unreadCard = id => `document.querySelector('#config-panel-' + ${JSON.stringify(id)} + ' .name.unread')`;
+    const regular = unreadCard('shopPriority');
+    const arena = unreadCard('arenaShopPriority');
+    const lesson = unreadCard('schedulePriority');
+    await until(`!!${regular} && !!${arena} && !!${lesson}`);
+    window.webContents.debugger.attach('1.3');
+    await setViewport(390, 620);
+    await until(`!${badge}.querySelector('span').offsetWidth && getComputedStyle(${badge}, '::after').width === '8px'`);
+    assert.equal(await run(`document.getElementById(${badge}.getAttribute('aria-describedby')).textContent`), '有新内容');
+    await setViewport(1600, 900);
+    await until(`!!document.querySelector('.section-directory button.unread')`);
+    const original = await profileFiles();
+    await click('#config-shops-tab');
+    await until(`!${regular} && !!${arena} && !!document.querySelector('#config-shops-tab.unread')`);
+    await until(`document.querySelector('.section-directory button.unread')?.textContent.trim() === '竞技场商店购买'`);
+    await clickDirectory('竞技场商店购买');
+    await until(`!${arena} && !document.querySelector('#config-shops-tab.unread') && !!${badge}`);
+    await click('#config-daily-tab');
+    await click('#config-panel-schedulePriority > .head');
+    await until(`!${lesson} && !${badge}`);
+    const pendingReviews = `document.querySelector('.nav a[href="#/account/config"].attention')`;
+    await until(`!!${pendingReviews} && !!document.querySelector('#config-shops-tab.attention') && !!document.querySelector('#config-daily-tab.attention')`);
+    assert.deepEqual(await profileFiles(), original, 'reading notices leaves all pending reviews intact');
+    await open('#/account/config');
+    await until(`!!document.querySelector('#config-shops-tab') && !!document.querySelector('#config-panel-shopPriority [role=status]')`);
+    assert.equal(await run(`!!${badge}`), false, 'reopening does not revive read notices');
+    await until(`!!${pendingReviews}`);
+    oldProfile.CommonShopList = [0, 1];
+    await fs.writeFile(reviewFile, JSON.stringify(oldProfile));
+    await open('#/account/config');
+    await until(`!!${regular} && !${arena} && !${lesson} && !!${badge}`);
+    await fs.writeFile(reviewFile, baseline);
+    await open('#/account/home');
+    await until(`!!document.querySelector('.run-toggle') && !${pendingReviews} && !${badge}`);
+
+    // Simulate a previous release's catalog in this isolated browser profile.
+    await until(`['fields', 'tasks', 'activity.CN'].every(key => localStorage.getItem('yab.seen.account.' + key))`);
+    const scheduleDot = `document.querySelector('.nav a[href="#/account/schedule"].unread')`;
+    assert.equal(await run(`!!${scheduleDot}`), false);
+    await run(`(() => {
+      for (const [key, id] of [['tasks', 'restart'], ['fields', 'cafe_reward_collect_hour_reward']]) {
+        const name = 'yab.seen.account.' + key;
+        const ids = JSON.parse(localStorage.getItem(name));
+        if (!ids.includes(id)) throw Error(id);
+        localStorage.setItem(name, JSON.stringify(ids.filter(value => value !== id)));
+      }
+      localStorage.setItem('yab.seen.account.activity.JP', 'other-server');
+    })()`);
+    await open('#/account/home');
+    await until(`!!${scheduleDot} && !!${badge}`);
+    await click('.nav a[href="#/account/schedule"]');
+    await until(`!!document.querySelector('#schedule-daily-tab.unread') && !!document.querySelector('.task-name .unread')`);
+    assert.equal(await run(`!!document.querySelector('#schedule-story-tab.unread')`), false);
+    await until(`!${scheduleDot} && !!${badge}`);
+    await click('.nav a[href="#/account/config"]');
+    await until(`!!document.querySelector('#config-panel-cafeInvite .form-field-label.unread')`);
+    await until(`!${badge} && !${pendingReviews}`);
+    const activity = await run(`JSON.parse(localStorage.getItem('yab.seen.account.activity.CN'))[0]`);
+    const stageDir = path.join(scratch, 'src', 'explore_task_data', 'activities');
+    await fs.mkdir(stageDir, { recursive: true });
+    await fs.writeFile(path.join(stageDir, activity + '.json'), '{}');
+    await open('#/account/schedule');
+    await until(`!!${scheduleDot} && !!document.querySelector('#schedule-story-tab.unread')`);
+    assert.equal(await run(`!!document.querySelector('#schedule-daily-tab.unread')`), false);
+    await click('#schedule-story-tab');
+    await until(`document.querySelector('#schedule-panel-eventMap')?.innerText.includes('活动支持已更新') && !${scheduleDot}`);
+    assert.equal(await run(`localStorage.getItem('yab.seen.account.activity.JP')`), 'other-server');
+
+    const helpDir = path.join(scratch, 'src', 'descriptions', 'zh_CN');
+    const firstDoc = (await fs.readdir(helpDir)).filter(file => file.endsWith('.html')).sort()[0];
+    await fs.appendFile(path.join(helpDir, firstDoc), '<p>新版说明</p>');
+    await fs.writeFile(path.join(helpDir, '新增文档.html'), '<p>新说明</p>');
+    const helpDot = `document.querySelector('.global-nav a.unread')`;
+    await open('#/account/home');
+    await until(`!!${helpDot}`);
+    await click('.global-nav a');
+    await until(`!!document.querySelector('.doc-frame') && document.querySelectorAll('.help-files .unread').length === 2`);
+    await selectLanguage('English');
+    await until(`!${helpDot} && !document.querySelector('.help-files .unread')`);
+    await selectLanguage('简体中文');
+    await until(`!!${helpDot} && !!document.querySelector('.help-files button.unread[aria-current=true]')`);
+    await click('.help-files button[aria-current=true]');
+    await until(`document.querySelectorAll('.help-files .unread').length === 1 && !!${helpDot}`);
+    await click('.help-files button.unread');
+    await until(`!${helpDot} && !document.querySelector('.help-files .unread')`);
+
+    const pluginDot = `document.querySelector('.nav a[href="#/account/plugins"].attention')`;
+    const plugin = 'baas.inventory-calculator';
+    const external = 'fixture.calculator';
+    const pluginDir = path.join(scratch, 'plugins', external);
+    await fs.mkdir(pluginDir, { recursive: true });
+    const manifest = JSON.parse(await fs.readFile(path.join(root, 'server/plugins/bundled', plugin, 'plugin.json'), 'utf8'));
+    await fs.writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify({ ...manifest, id: external }));
+    const pluginFile = path.join(scratch, 'config/account/plugins.json');
+    const pluginState = { schema_version: 1, plugins: { [plugin]: { enabled: true }, [external]: { enabled: true } } };
+    await fs.writeFile(pluginFile, JSON.stringify(pluginState));
+    await open('#/account/home');
+    await until(`!!${pluginDot}`);
+    await click('.nav a[href="#/account/plugins"]');
+    await until(`!!document.querySelector('.tool.attention') && !!${pluginDot}`);
+    pluginState.plugins[external].enabled = false;
+    await fs.writeFile(pluginFile, JSON.stringify(pluginState));
+    await open('#/account/plugins');
+    await until(`document.querySelectorAll('.tool').length > 1 && !${pluginDot}`);
+    async function calculate(empty_cells) {
+      const job = await run(`fetch('/api/plugins/run', {method: 'POST',
+        headers: {'X-YAB-Plugin': '1', 'Content-Type': 'application/json'},
+        body: JSON.stringify({config_id:'account', plugin_id:'${plugin}', action_id:'solve',
+          request_id:crypto.randomUUID(), input:{empty_cells:${JSON.stringify(empty_cells)}}})
+      }).then(r => r.json())`);
+      assert.ok(job.id, JSON.stringify(job));
+      await open('#/account/plugins');
+    }
+    await calculate([1, 1]);
+    await until(`!!${pluginDot} && !!document.querySelector('.history summary.attention')`);
+    await open('#/second/plugins');
+    await until(`!!document.querySelector('.tool') && !document.querySelector('.tool.attention')`);
+    await calculate([1]);
+    await until(`!${pluginDot} && document.querySelector('.history')?.innerText.includes('已完成') && !document.querySelector('.history summary.attention')`);
     assert.deepEqual(errors, []);
     console.log('CONFIG_NAVIGATION_OK');
     return 0;

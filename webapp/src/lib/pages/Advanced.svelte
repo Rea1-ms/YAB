@@ -1,22 +1,33 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import { editor, getDirStores, setConfigValue } from '../stores';
   import { toast } from '../toast';
   import { t, tNow } from '../i18n';
   import PageLayout from '../components/PageLayout.svelte';
   import Switch from '../components/Switch.svelte';
   import TextField from '../components/TextField.svelte';
+  import NumberField from '../components/fields/NumberField.svelte';
 
   let { dir }: { dir: string } = $props();
   // dir 由外层 {#key dir} 保证变化时重挂载，初始化读取即最终值
   // svelte-ignore state_referenced_locally
   const { args: argsStore } = getDirStores(dir);
 
+  const prefix = $props.id();
   let filter = $state('');
+  let searchInput: HTMLInputElement;
+  const saving = new SvelteSet<string>();
   let jsonDrafts = $state<Record<string, string>>({});
 
-  // 旧版首页头图字段仅为兼容配置保留，不在网页提供无效开关。
+  // 日程的三个字段只能在日程面板一起确认和保存。
+  const excluded = new Set([
+    'bannerVisibility',
+    'lesson_region_catalog',
+    'lesson_times',
+    'lesson_each_region_object_priority',
+  ]);
   const configurableEntries = $derived(
-    Object.entries($argsStore ?? {}).filter(([key]) => key !== 'bannerVisibility'),
+    Object.entries($argsStore ?? {}).filter(([key]) => !excluded.has(key)),
   );
   const entries = $derived(
     configurableEntries.filter(([k]) => k.toLowerCase().includes(filter.trim().toLowerCase())),
@@ -39,7 +50,7 @@
 
   async function applyJson(k: string): Promise<void> {
     const raw = jsonDrafts[k];
-    if (raw === undefined) return;
+    if (raw === undefined || saving.has(k)) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -50,25 +61,29 @@
       );
       return;
     }
-    if (await setConfigValue(dir, k, parsed)) {
-      delete jsonDrafts[k];
-    }
+    if ((await applyValue(k, parsed)) && jsonDrafts[k] === raw) delete jsonDrafts[k];
   }
 
-  async function saveNum(k: string, raw: string): Promise<void> {
+  async function saveNum(k: string, raw: string): Promise<boolean> {
     const n = Number(raw);
-    if (Number.isNaN(n)) {
+    if (!raw.trim() || !Number.isFinite(n)) {
       toast(
         'error',
         tNow()('{0}：不是有效数字').replace('{0}', () => k),
       );
-      return;
+      return false;
     }
-    await setConfigValue(dir, k, n);
+    return setConfigValue(dir, k, n);
   }
 
-  async function saveBool(k: string, v: boolean): Promise<void> {
-    await setConfigValue(dir, k, v);
+  async function applyValue(k: string, v: unknown): Promise<boolean> {
+    if (saving.has(k)) return false;
+    saving.add(k);
+    try {
+      return await setConfigValue(dir, k, v);
+    } finally {
+      saving.delete(k);
+    }
   }
 </script>
 
@@ -81,6 +96,7 @@
         class="input"
         aria-label={$t('搜索键名')}
         placeholder={$t('搜索键名…')}
+        bind:this={searchInput}
         bind:value={filter}
       />
       <span class="dim">{entries.length} / {configurableEntries.length} {$t('项')}</span>
@@ -88,23 +104,26 @@
 
     <div class="card adv-list">
       {#each entries as [k, v] (k)}
-        <div class="adv-row" data-config-key={k}>
+        {@const id = prefix + '-' + k}
+        <div class="adv-row" class:toggle={kindOf(v) === 'bool'} data-config-key={k}>
           <div class="k mono">
-            {k}
+            <label for={id}>{k}</label>
             <span class="type">{kindOf(v)}</span>
           </div>
           <div class="v">
             {#if kindOf(v) === 'bool'}
-              <Switch label={k} checked={v === true} onchange={(b) => saveBool(k, b)} />
-            {:else if kindOf(v) === 'num'}
-              <input
-                class="input"
-                type="number"
-                value={Number(v)}
-                onchange={(e) => saveNum(k, e.currentTarget.value)}
+              <Switch
+                {id}
+                label={k}
+                checked={v === true}
+                disabled={saving.has(k)}
+                onchange={(b) => applyValue(k, b)}
               />
+            {:else if kindOf(v) === 'num'}
+              <NumberField {id} value={v} onSave={(raw) => saveNum(k, raw)} />
             {:else if kindOf(v) === 'str'}
               <TextField
+                {id}
                 value={v}
                 onEdit={(raw) => editor(dir).trackText(k, raw)}
                 onSave={(raw) => setConfigValue(dir, k, raw)}
@@ -112,18 +131,42 @@
             {:else}
               <div class="v-with-btn">
                 <textarea
+                  {id}
                   class="input"
                   rows="3"
                   value={jsonDraft(k, v)}
                   oninput={(e) => onJsonInput(k, e.currentTarget.value)}></textarea>
-                <button class="btn" type="button" onclick={() => applyJson(k)}>{$t('应用')}</button>
+                <button
+                  class="btn"
+                  type="button"
+                  aria-label={`${$t('应用')} ${k}`}
+                  disabled={saving.has(k) || jsonDrafts[k] === undefined}
+                  aria-busy={saving.has(k)}
+                  onclick={() => applyJson(k)}
+                >
+                  {$t('应用')}
+                </button>
               </div>
             {/if}
           </div>
         </div>
       {/each}
       {#if entries.length === 0}
-        <div class="empty dim">{$t('无匹配配置项')}</div>
+        <div class="empty dim">
+          {$t('无匹配配置项')}
+          {#if filter.trim()}
+            <button
+              class="mini"
+              type="button"
+              onclick={() => {
+                filter = '';
+                searchInput.focus();
+              }}
+            >
+              {$t('清空搜索')}
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>
@@ -165,6 +208,19 @@
     padding: 10px 16px;
     border-bottom: 1px solid var(--border);
     align-items: flex-start;
+  }
+  .adv-row.toggle {
+    align-items: center;
+  }
+  .adv-row.toggle .k {
+    padding-top: 0;
+    width: auto;
+    flex: 1;
+    min-width: 0;
+  }
+  .adv-row.toggle .v {
+    flex: none;
+    width: auto;
   }
   .adv-row:last-child {
     border-bottom: none;
@@ -216,7 +272,7 @@
     padding: 24px;
   }
   @container (max-width: 440px) {
-    .adv-row {
+    .adv-row:not(.toggle) {
       flex-direction: column;
       gap: 8px;
     }

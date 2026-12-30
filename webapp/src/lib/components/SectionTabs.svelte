@@ -8,7 +8,7 @@
     vertical,
     onselect,
   }: {
-    sections: readonly { id: Id; label: string }[];
+    sections: readonly { id: Id; label: string; unread?: boolean; attention?: boolean }[];
     active: Id | '';
     label: string;
     vertical: boolean;
@@ -52,6 +52,13 @@
     <button
       type="button"
       role="tab"
+      class:unread={section.unread}
+      class:attention={!section.unread && section.attention}
+      aria-describedby={section.unread
+        ? 'new-notice'
+        : section.attention
+          ? 'attention-notice'
+          : undefined}
       id={section.id + '-tab'}
       aria-controls={section.id}
       aria-selected={active === section.id}

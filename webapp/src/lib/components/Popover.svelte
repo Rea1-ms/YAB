@@ -63,7 +63,10 @@
   aria-label={label}
   popover="auto"
   bind:this={panel}
-  onbeforetoggle={(event) => (open = event.newState === 'open')}
+  onbeforetoggle={(event) => {
+    open = event.newState === 'open';
+    if (open && document.activeElement !== button) button.focus({ preventScroll: true });
+  }}
   ontoggle={(event) => {
     if (event.newState === 'open') onopen?.(panel);
   }}

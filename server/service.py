@@ -1,14 +1,16 @@
 import asyncio
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
 import shutil
 import threading
 import time
-from uuid import uuid4
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
+from uuid import uuid4
 
 from core.config.config_io import (
     EVENT_SETTINGS,
@@ -82,6 +84,19 @@ class _ShortcutRun:
     keys: set[str]
     stopping: bool = False
     finished: bool = False
+
+
+@lru_cache(maxsize=256)
+def _content_revision(path, mtime_ns, size):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _revision_of(path):
+    try:
+        info = path.stat()
+        return _content_revision(path, info.st_mtime_ns, info.st_size)
+    except OSError:
+        return None
 
 
 class BaasService:
@@ -666,7 +681,7 @@ class BaasService:
     def set_sweep(self, config, params):
         """Set mainlinePriority / hardPriority and refresh the companion
         unfinished task lists, replicating the old GUI panel logic."""
-        from module.explore_tasks.sweep_task import read_task
+        from module.explore_tasks.sweep_task import read_task, sweep_limit
         self._usable_profile(config)
         key = params.get('key')
         if key not in ('mainlinePriority', 'hardPriority'):
@@ -677,7 +692,7 @@ class BaasService:
         companion = 'unfinished_normal_tasks' if is_normal else 'unfinished_hard_tasks'
         from core.config.config_set import ConfigSet
         cs = ConfigSet(config)
-        maximum = cs.static_config.max_region[cs.server_mode]
+        maximum = sweep_limit(cs.static_config, is_normal)
         tasks = [list(read_task(item, is_normal, maximum)) for item in content.split(',')] if content else []
         return self._write_fields(config, {key: content, companion: tasks}, params.get('revision'))
 
@@ -748,7 +763,12 @@ class BaasService:
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
         cs = ConfigSet(config)
-        return {'panels': resolve_schema(cs), 'cards': switch_cards()}
+        result = {'panels': resolve_schema(cs), 'cards': switch_cards()}
+        activity = cs.static_config.current_game_activity.get(cs.server_mode)
+        if activity:
+            stages = Path('src/explore_task_data/activities') / f'{activity}.json'
+            result['activity'] = {'server': cs.server_mode, 'id': activity, 'revision': _revision_of(stages)}
+        return result
 
     # ---------- update settings (setup.toml) ----------
 
@@ -860,9 +880,10 @@ class BaasService:
         res = []
         for lang in sorted(os.listdir(base)):
             lang_dir = base / lang
-            if lang_dir.is_dir():
-                res.append({'lang': lang,
-                            'files': sorted(f for f in os.listdir(lang_dir) if f.endswith('.html'))})
+            if lang_dir.is_dir() and not lang_dir.is_symlink():
+                revisions = {file.name: revision for file in sorted(lang_dir.glob('*.html'))
+                             if file.is_file() and not file.is_symlink() and (revision := _revision_of(file))}
+                res.append({'lang': lang, 'files': list(revisions), 'revisions': revisions})
         return res
 
     def help_content(self, params):

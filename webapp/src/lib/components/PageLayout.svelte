@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '../i18n';
+  import { pageMemory, rememberPosition } from '../page-memory';
+  import { assistInputs } from '../input-behavior';
 
   let {
     title,
@@ -8,7 +10,7 @@
     wide = false,
     maxWidth = 1440,
     fill = false,
-    viewport = $bindable<HTMLDivElement>(),
+    section = '',
     actions,
     navigation,
     children,
@@ -18,14 +20,19 @@
     wide?: boolean;
     maxWidth?: number;
     fill?: boolean;
-    viewport?: HTMLDivElement;
+    section?: string;
     actions?: Snippet;
     navigation?: Snippet;
     children: Snippet;
   } = $props();
+  const memory = pageMemory();
 </script>
 
-<div class="page-viewport {className}" bind:this={viewport}>
+<div
+  class="page-viewport {className}"
+  {@attach assistInputs}
+  {@attach (page) => rememberPosition(page, memory.offsets, section)}
+>
   <div
     class="page-layout"
     class:wide
@@ -46,6 +53,7 @@
 
 <style>
   .page-viewport {
+    position: relative;
     flex: 1;
     min-width: 0;
     overflow: auto;
@@ -89,6 +97,11 @@
     font-size: 23px;
     font-weight: 650;
     line-height: 28px;
+  }
+  @media (max-height: 440px) {
+    .section-header {
+      position: static;
+    }
   }
   @media (prefers-reduced-motion: no-preference) {
     .page-layout {

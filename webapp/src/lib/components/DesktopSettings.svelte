@@ -54,6 +54,7 @@
 {#if desktop?.getCloseAction}
   <AccordionCard
     title={desktopSettingsEntry.label}
+    tip="适用于当前桌面应用，选择后立即生效。"
     className="desktop-settings"
     anchorId={desktopSettingsEntry.id}
     bind:open
@@ -73,7 +74,6 @@
           {/each}
         </select>
         <p class="hint">{$t('仅关闭窗口会隐藏到托盘；轻量模式会释放界面，后台任务继续运行。')}</p>
-        <p class="hint">{$t('适用于当前桌面应用，选择后立即生效。')}</p>
       </div>
     </div>
   </AccordionCard>

@@ -4,18 +4,15 @@ import time
 import cv2
 
 from core import color, picture, image
+from core.config.lesson import refresh_lesson_settings
 from core.geometry.parallelogram import Parallelogram
 from core.utils import build_possible_string_dict_and_length, most_similar_string, purchase_ticket_times_to_int
 
 
 def implement(self):
+    if not refresh_lesson_settings(self):
+        return True
     self.update_screenshot_array()
-    # for i in range(0, 9):
-    #     print(check_region_availability(self, i))
-    # cv2.imshow("test", self.latest_img_array)
-    # cv2.waitKey(0)
-    #
-    # exit(0)
     self.to_main_page()
     self.lesson_times = self.config.lesson_times
     region_name = self.static_config.lesson_region_name[self.identifier].copy()
@@ -47,6 +44,8 @@ def implement(self):
         times = self.lesson_times[k]
         self.logger.info("Begin schedule in [" + region_name[k] + "]")
         cur_num = to_lesson_region(self, tar_num, cur_num)
+        if cur_num != tar_num:
+            continue
         for j in range(0, times):
             to_all_locations(self, True)
             res = [get_lesson_each_region_status(self), get_lesson_relationship_counts(self)]
@@ -96,18 +95,18 @@ def pre_process_lesson_name(self, name):
 def to_lesson_region(self, tar_num, cur_num=0):
     region_name = self.static_config.lesson_region_name[self.identifier]
     to_select_location(self, True)
+    if not isinstance(cur_num, int):
+        cur_num = get_lesson_region_num(self)
+        if not isinstance(cur_num, int):
+            self.logger.warning("Cannot confirm the current lesson region.")
+            return cur_num
     while cur_num != tar_num and self.flag_run:
         self.logger.info("now in page [ " + region_name[cur_num] + " ]")
-        if cur_num > tar_num:
-            res = switch_lesson_region_page(self, to_left_page=True, cur_num=cur_num)
-        else:
-            res = switch_lesson_region_page(self, to_left_page=False, cur_num=cur_num)
-        get_lesson_region_num(self)
-        if res != 'NOT FOUND':
-            cur_num = res
-        else:
-            self.logger.warning("fail to find region name, use last region name")
-            cur_num = tar_num
+        next_num = switch_lesson_region_page(self, to_left_page=cur_num > tar_num, cur_num=cur_num)
+        if not isinstance(next_num, int) or not min(cur_num, tar_num) <= next_num <= max(cur_num, tar_num):
+            self.logger.warning("Cannot reach lesson region [ " + region_name[tar_num] + " ], skipping.")
+            return next_num
+        cur_num = next_num
     self.logger.info("Reach lesson page [ " + region_name[cur_num] + " ]")
     return cur_num
 
@@ -124,12 +123,13 @@ def switch_lesson_region_page(self, to_left_page=False, cur_num=0):
     x = right_change_page_x
     if to_left_page:
         x = left_change_page_x
-    while True:
+    if self.flag_run:
         self.click(x, change_page_y, duration=0.5, wait_over=True)
         to_select_location(self)
         res = get_lesson_region_num(self)
-        if res != cur_num:  # if res == 'NOT FOUND', keep switching
+        if res != cur_num:
             return res
+    return 'NOT FOUND'
 
 
 def get_lesson_region_num(self):
@@ -465,6 +465,8 @@ def invite_favor_student(self):
         return
     to_select_location(self, True)
     start_num = get_lesson_region_num(self)
+    if not isinstance(start_num, int):
+        return
     cur_num = start_num
     tar_stu = favorStudentList[0]
     self.logger.info("Target Student : [ " + tar_stu + " ]")
@@ -522,7 +524,7 @@ def invite_favor_student(self):
                     return True
         to_select_location(self, True)
         cur_num = switch_lesson_region_page(self, to_left_page=False, cur_num=cur_num)
-        if cur_num == start_num:  # checked a round
+        if not isinstance(cur_num, int) or cur_num == start_num:
             break
     for student in favorStudentList[1:]:
         self.logger.info("Target Student : " + student)
@@ -535,7 +537,9 @@ def invite_favor_student(self):
             if len(_set) == 0:
                 break
             region, lesson_id = next(iter(_set))
-            to_lesson_region(self, region, start_num)
+            cur_num = to_lesson_region(self, region, cur_num)
+            if cur_num != region:
+                break
             to_all_locations(self, True)
             t = execute_lesson(self, lesson_id)
             if t == "inadequate_ticket":

@@ -74,6 +74,11 @@
       transition: none;
     }
   }
+  :global(label[for]:has(+ .switch:enabled)),
+  :global(.switch-field:has(.switch:enabled) label[for]),
+  :global(.switch-label) {
+    cursor: pointer;
+  }
   .switch:disabled {
     opacity: 0.5;
     cursor: not-allowed;

@@ -1,14 +1,19 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { useAutoSave } from '../../auto-save';
+  import SaveStatus from '../SaveStatus.svelte';
   import { toStringArray } from './shared';
   import { t } from '../../i18n';
 
+  const listId = $props.id();
   let {
+    id,
+    descriptionId,
     options = [],
     value,
     onchange,
   }: {
+    id?: string;
+    descriptionId?: string;
     options: string[];
     value: unknown;
     onchange: (v: string[]) => Promise<boolean>;
@@ -17,6 +22,8 @@
   let draft = $state('');
   let addName = $state('');
   let focused = $state(false);
+  let edited = $state(false);
+  let revision = 0;
   const autoSave = useAutoSave();
 
   // 远端值用逗号连接显示（参考旧 GUI）
@@ -24,12 +31,9 @@
   // 兼容含重名学生的候选列表，避免重复键导致整个配置页渲染失败。
   const studentOptions = $derived([...new Set(options)]);
 
-  // 仅在远端值变化且未在编辑时同步草稿
   $effect(() => {
     const r = remote;
-    untrack(() => {
-      if (!focused) draft = r;
-    });
+    if (!focused && !edited) draft = r;
   });
 
   function parseDraft(s: string): string[] {
@@ -41,7 +45,13 @@
 
   function edit(raw: string): void {
     draft = raw;
-    autoSave.schedule(async () => raw === remote || (await onchange(parseDraft(raw))));
+    const current = ++revision;
+    edited = true;
+    autoSave.schedule(async () => {
+      const saved = raw === remote || (await onchange(parseDraft(raw)));
+      if (saved && current === revision) edited = false;
+      return saved;
+    });
   }
 
   function onBlur(): void {
@@ -55,28 +65,32 @@
     if (!(await autoSave.flush(true))) return;
     if (addName.trim() === name) addName = '';
     const cur = toStringArray(value);
-    if (!cur.includes(name)) await onchange([...cur, name]);
+    if (!cur.includes(name)) await autoSave.commit(() => onchange([...cur, name]));
   }
 </script>
 
 <div class="wrap">
   <input
     class="input"
+    {id}
+    aria-describedby={descriptionId}
     placeholder={$t('学生名，逗号分隔')}
     value={draft}
     oninput={(event) => edit(event.currentTarget.value)}
     onfocus={() => (focused = true)}
     onblur={onBlur}
   />
+  <SaveStatus queue={autoSave} />
   <div class="add-row">
     <input
       class="input"
       placeholder={$t('从列表选择或输入学生名…')}
-      list="student-options"
+      aria-label={$t('从列表选择或输入学生名…')}
+      list={listId}
       bind:value={addName}
-      onkeydown={(e) => e.key === 'Enter' && void addStudent()}
+      onkeydown={(e) => e.key === 'Enter' && !e.isComposing && void addStudent()}
     />
-    <datalist id="student-options">
+    <datalist id={listId}>
       {#each studentOptions as s (s)}
         <option value={s}></option>
       {/each}
@@ -101,7 +115,6 @@
   }
   .add-row .input {
     width: 100%;
-    max-width: 360px;
     min-width: 0;
   }
   .add-row .btn {

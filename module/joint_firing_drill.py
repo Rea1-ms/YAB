@@ -1,6 +1,7 @@
 from core import picture, image
 from core.color import match_rgb_feature
 from core.image import compare_rgb
+from core.season_schedule import retry_samples
 from module.battle import auto_fight
 
 
@@ -79,6 +80,9 @@ def solve_drill(self, state):
     drill_state = state[1]
     to_drill(self, drill_name)
     drill_ticket = get_drill_ticket(self)
+    if drill_ticket is None:
+        self.logger.warning("无法确认演习券数量，跳过本次演习。")
+        return
 
     if drill_state == "fighting":
         finish_existing_drill(self)
@@ -135,17 +139,23 @@ def to_drill(self, drill_name):
 def get_drill_ticket(self):
     region = {
         "CN": (938, 95, 975, 117),
-        "Global_en-us": (938, 95, 975, 117),
+        "Global_en-us": (1046, 94, 1089, 121),
         "Global_zh-tw": (938, 95, 975, 117),
         "Global_ko-kr": (928, 95, 975, 117),
         "JP": (938, 95, 975, 117),
     }
-    text = self.ocr.get_region_res(self, region[self.identifier], 'en-us', "Drill Ticket Count")
-    if text[0] in ['0', '1', '2', '3', '4', '5']:
-        return int(text[0])
-    else:
-        self.logger.info("Drill Ticket Num Unknown. Assume Enough.")
-        return 3
+    seen = set()
+    for _ in retry_samples(self):
+        text = self.ocr.get_region_res(self, region[self.identifier], 'en-us', "Drill Ticket Count", "0123456789/")
+        count, _, limit = (text or "").strip().partition("/")
+        if len(count) != 1 or count not in "0123456":
+            continue
+        if self.identifier == "Global_en-us" and limit != "6":
+            continue
+        if count in seen:
+            return int(count)
+        seen.add(count)
+    return None
 
 
 def fight_one_drill(self, start=False, last=1):

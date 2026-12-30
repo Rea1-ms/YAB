@@ -5,7 +5,9 @@
   import SectionPage from '../components/SectionPage.svelte';
   import PanelList, { panelDirectory } from '../components/fields/PanelList.svelte';
 
-  let { dir }: { dir: string } = $props();
+  import type { PanelNotices } from '../notices.svelte';
+
+  let { dir, notices }: { dir: string; notices: PanelNotices } = $props();
   // svelte-ignore state_referenced_locally
   const { args, panels } = getDirStores(dir);
 
@@ -41,7 +43,12 @@
     });
     return groups
       .filter((group) => group.panels.length > 0)
-      .map((group) => ({ ...group, directory: panelDirectory(group.panels, anchorPrefix) }));
+      .map((group) => ({
+        ...group,
+        unread: group.panels.some((panel) => notices.get(panel.id)?.unread),
+        attention: group.panels.some((panel) => notices.get(panel.id)?.attention),
+        directory: panelDirectory(group.panels, anchorPrefix, notices),
+      }));
   });
 </script>
 
@@ -50,6 +57,13 @@
     <p class="dim">{$t($panels ? '暂无配置面板' : '面板加载中…')}</p>
   {/snippet}
   {#snippet children(section, expanded)}
-    <PanelList {dir} panels={section.panels} args={$args ?? {}} {expanded} {anchorPrefix} />
+    <PanelList
+      {dir}
+      panels={section.panels}
+      args={$args ?? {}}
+      {expanded}
+      {anchorPrefix}
+      {notices}
+    />
   {/snippet}
 </SectionPage>

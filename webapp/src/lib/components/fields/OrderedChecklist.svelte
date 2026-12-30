@@ -43,6 +43,7 @@
           class="op"
           type="button"
           title={$t('上移')}
+          aria-label={`${$t('上移')} ${$t(item)}`}
           disabled={i === 0}
           onclick={() => move(i, -1)}
         >
@@ -52,12 +53,21 @@
           class="op"
           type="button"
           title={$t('下移')}
+          aria-label={`${$t('下移')} ${$t(item)}`}
           disabled={i === current.length - 1}
           onclick={() => move(i, 1)}
         >
           ↓
         </button>
-        <button class="op" type="button" title={$t('移除')} onclick={() => remove(i)}>×</button>
+        <button
+          class="op"
+          type="button"
+          title={$t('移除')}
+          aria-label={`${$t('移除')} ${$t(item)}`}
+          onclick={() => remove(i)}
+        >
+          ×
+        </button>
       </span>
     {/each}
     {#if current.length === 0}
@@ -89,23 +99,9 @@
     gap: 6px;
     align-items: center;
   }
-  .chip.static {
-    cursor: default;
-    gap: 4px;
-  }
   .idx {
-    color: var(--faint);
-    font-size: 11px;
-    font-family: var(--mono);
-  }
-  .op {
-    background: none;
-    border: none;
     color: var(--muted);
-    cursor: pointer;
     font-size: 12px;
-    padding: 0 2px;
-    line-height: 1;
   }
   .op:hover:not(:disabled) {
     color: var(--accent);
