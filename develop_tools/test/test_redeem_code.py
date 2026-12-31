@@ -1,15 +1,57 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
-from core import coupons
+from core import coupon_news, coupons
 from develop_tools.test_output import new_test_directory
 from module import redeem_code
+
+
+class NoticeTests(unittest.TestCase):
+    def setUp(self):
+        self.entry = {'threadId': '123', 'communityId': '314', 'boardId': '3218', 'title': 'Special Gift!',
+                      'release': 'ON', 'isDelete': False, 'isWebHide': False, 'user': {'isAdmin': True}}
+        self.post = {**self.entry, 'createDate': 1798160400, 'content': (
+            '<p>Event Period</p><p>- 12/31 (Thu) 12:00 PM &ndash; 1/1 (Fri) 12:59 AM (UTC)</p>'
+            '<table><tr><td>Celebration Coupon Code</td></tr><tr><td><b>NEW</b>YEAR26</td></tr></table>'
+            '<p>Event Gift</p><table><tr><td>Celebration Gift</td></tr><tr><td>Pyroxene&nbsp;x300</td></tr></table>')}
+
+    def fetch(self):
+        boards = [{'threads': [{**self.entry, 'boardId': '3028', 'title': 'Maintenance'}]},
+                  {'threads': [self.entry]}, self.post]
+        with patch.object(coupon_news, '_get', side_effect=boards):
+            return coupon_news.fetch()
+
+    def test_gift_title_and_inclusive_end_across_new_year(self):
+        item = self.fetch()['NEWYEAR26']
+        self.assertEqual(item['start'], datetime(2026, 12, 31, 12, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertEqual(item['end'], datetime(2027, 1, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertEqual(item['reward'], 300)
+        self.assertEqual(item['source'], 'https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=123')
+
+    def test_mismatched_or_untrusted_announcements_are_excluded(self):
+        for change in [{'boardId': '3028'}, {'threadId': '124'}, {'communityId': '9'}, {'isDelete': True},
+                       {'user': {'isAdmin': False}}, {'release': 'OFF'}, {'title': 'Other'}]:
+            with self.subTest(change=change), patch.dict(self.post, change):
+                self.assertEqual(self.fetch(), {})
+
+    def test_ambiguous_and_malformed_details_are_excluded(self):
+        for old, new in [('UTC', 'JST'), ('Thu', 'Wed'), ('12/31', '12/32'), ('YEAR26', ' YEAR26'),
+                         ('x300', 'x?'), ('</table>', '<tr><td>Pyroxene x600</td></tr></table>')]:
+            with self.subTest(new=new), patch.dict(self.post, content=self.post['content'].replace(old, new)):
+                self.assertEqual(self.fetch(), {})
 
 
 class CouponTests(unittest.TestCase):
     def setUp(self):
         self.folder = new_test_directory(self, 'redeem-')
         self.item = coupons.COUPONS[0]
+        catalog = patch.object(coupons, 'catalog', coupons.Catalog())
+        catalog.start()
+        self.addCleanup(catalog.stop)
+        source = patch.object(coupon_news, 'fetch', return_value={item['code']: item for item in coupons.COUPONS})
+        self.fetch = source.start()
+        self.addCleanup(source.stop)
         self.code = self.item['code']
         self.worker = Mock(is_android_device=True, identifier='Global_en-us', server='Global',
                            package_name='com.nexon.bluearchive', config_path=self.folder, flag_run=True)
@@ -30,6 +72,38 @@ class CouponTests(unittest.TestCase):
         self.worker.is_android_device = False
         self.assertTrue(redeem_code.implement(self.worker))
         self.worker.to_main_page.assert_not_called()
+
+    def test_online_code_is_shared_with_scheduler_and_manual_marks(self):
+        item = {**self.item, 'code': 'NEWYEAR26'}
+        self.fetch.return_value = {item['code']: item}
+        with patch.object(redeem_code, '_open', return_value=True), \
+                patch.object(redeem_code, '_submit', return_value=True) as submit, \
+                patch.object(redeem_code, '_close', return_value=True):
+            self.assertTrue(redeem_code.implement(self.worker))
+            submit.assert_called_once_with(self.worker, item, '')
+            coupons.mark(self.folder, item['code'], True)
+            self.assertTrue(redeem_code.implement(self.worker))
+            submit.assert_called_once()
+        with self.assertRaises(ValueError):
+            coupons.mark(self.folder, self.code, True)
+
+    def test_refresh_failure_preserves_last_snapshot_then_accepts_withdrawal(self):
+        item = {**self.item, 'code': 'NEWYEAR26'}
+        self.fetch.side_effect = [TimeoutError(), {item['code']: item}, ValueError(), {}]
+        with patch.object(coupons, 'monotonic', return_value=0) as clock:
+            first = coupons.catalog.refresh()
+            self.assertTrue(first['stale'])
+            self.assertIn(self.item, first['rows'])
+            clock.return_value = 61
+            fresh = coupons.catalog.refresh()
+            self.assertFalse(fresh['stale'])
+            self.assertIn(item, fresh['rows'])
+            clock.return_value = 110
+            self.assertEqual(coupons.catalog.refresh(), fresh)
+            clock.return_value = 122
+            self.assertEqual(coupons.catalog.refresh(), {**fresh, 'stale': True})
+            clock.return_value = 183
+            self.assertNotIn(item, coupons.catalog.refresh()['rows'])
 
     def test_manual_skip_is_profile_local(self):
         coupons.mark(self.folder, self.code, True)

@@ -145,8 +145,13 @@ def implement(worker):
     if not worker.is_android_device or worker.identifier != 'Global_en-us':
         worker.logger.warning('自动兑换仅支持安卓国际服英文界面，已跳过')
         return True
+    feed = coupons.catalog.refresh()
+    if not worker.flag_run:
+        return False
+    if feed['stale']:
+        worker.logger.warning('国际服兑换码公告更新失败，使用已有资料')
     records = coupons.receipts(worker.config_path)
-    codes = [item for item in coupons.COUPONS if item['region'] == worker.server
+    codes = [item for item in feed['rows'] if item['region'] == worker.server
              and item['code'] not in records and coupons.available(item)]
     if not codes:
         worker.logger.info('暂无待自动兑换的有效兑换码')

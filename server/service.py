@@ -773,7 +773,6 @@ class BaasService:
         self._usable_profile(config)
         cs = ConfigSet(config)
         result = {'panels': resolve_schema(cs), 'cards': switch_cards()}
-        result['coupons'] = coupons.COUPONS
         result['couponReceipts'] = coupons.receipts(cs.config_dir)
         result['couponAndroid'] = cs.server_mode == 'Global' and cs.config.server != 'Steam国际服'
         activity = cs.static_config.current_game_activity.get(cs.server_mode)

@@ -183,8 +183,12 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             return JSONResponse([], status_code=400)
         return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
+    from core.coupons import catalog
     from server.game_calendar import GameCalendar
     calendar = GameCalendar()
+
+    async def game_coupons(_request):
+        return JSONResponse(await asyncio.to_thread(catalog.refresh), headers={'Cache-Control': 'no-store'})
 
     async def game_calendar(request):
         region = request.path_params['region']
@@ -254,6 +258,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         WebSocketRoute('/api/ws', ws_server.endpoint),
         Route('/api/diagnostics', diagnostics),
         Route('/api/game-calendar/{region}', game_calendar),
+        Route('/api/game-coupons', game_coupons),
         Route('/api/health', health),
         Route('/api/desktop-shortcuts', desktop_shortcuts, methods=['POST']),
         Route('/api/desktop-update', desktop_update, methods=['POST']),

@@ -1,4 +1,4 @@
-import type { Feed, Region } from './game';
+import type { Coupon, Feed, Region } from './game';
 import { tNow } from './i18n';
 import { toast } from './toast';
 import type {
@@ -32,12 +32,16 @@ async function request<Result>(
   }
 }
 
+async function gameFeed<T>(url: string, signal: AbortSignal): Promise<Feed<T>> {
+  const response = await fetch(url, { signal, redirect: 'error' });
+  if (!response.ok) throw new Error(response.statusText);
+  return response.json();
+}
+
 export const api = {
-  async calendar(region: Region, signal: AbortSignal): Promise<Feed> {
-    const response = await fetch(`/api/game-calendar/${region}`, { signal, redirect: 'error' });
-    if (!response.ok) throw new Error(response.statusText);
-    return response.json();
-  },
+  calendar: (region: Region, signal: AbortSignal): Promise<Feed> =>
+    gameFeed(`/api/game-calendar/${region}`, signal),
+  coupons: (signal: AbortSignal): Promise<Feed<Coupon>> => gameFeed('/api/game-coupons', signal),
   async diagnostics(): Promise<LogEntry[]> {
     const response = await fetch('/api/diagnostics', { cache: 'no-store', redirect: 'error' });
     if (!response.ok) throw new Error('无法读取系统日志');

@@ -12,7 +12,15 @@ export type GameEvent = {
   activity?: string;
   maintenance?: boolean;
 };
-export type Feed = { rows?: GameEvent[]; updated?: number; stale: boolean };
+export type Coupon = {
+  region: Region;
+  code: string;
+  reward: number;
+  start: number;
+  end: number;
+  source: string;
+};
+export type Feed<T = GameEvent> = { rows?: T[]; updated?: number | null; stale: boolean };
 
 const beijing = (date: string) => Date.parse(`${date}:00+08:00`);
 export const day = 86400000;

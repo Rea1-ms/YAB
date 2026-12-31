@@ -11,6 +11,7 @@
     regions,
     stamp,
     targets,
+    type Coupon,
     type Feed,
     type Region,
   } from '../game';
@@ -22,7 +23,8 @@
   let { dir }: { dir: string } = $props();
   // svelte-ignore state_referenced_locally
   const { panels, state: runtime } = getDirStores(dir);
-  const coupons = $derived($panels?.coupons ?? []);
+  let couponFeed = $state.raw<Feed<Coupon>>();
+  const coupons = $derived(couponFeed?.rows ?? []);
   const receipts = $derived($panels?.couponReceipts ?? {});
   let submitting = $state(false);
   const busy = $derived(!$connected || !$runtime || $runtime.running || submitting);
@@ -83,21 +85,28 @@
   });
 
   $effect(() => {
-    if (tab !== 'calendar') return;
+    const showCodes = tab === 'coupons';
     const key = region;
+    if (showCodes && key !== 'Global') return;
     const controller = new AbortController();
     void reload;
     refreshing = true;
-    api
-      .calendar(key, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) feeds = { ...feeds, [key]: result };
-      })
+    const { signal } = controller;
+    const update = showCodes
+      ? api.coupons(signal).then((result) => {
+          if (!signal.aborted) couponFeed = result;
+        })
+      : api.calendar(key, signal).then((result) => {
+          if (!signal.aborted) feeds = { ...feeds, [key]: result };
+        });
+    update
       .catch(() => {
-        if (!controller.signal.aborted) feeds = { ...feeds, [key]: { ...feeds[key], stale: true } };
+        if (signal.aborted) return;
+        if (showCodes) couponFeed = { ...couponFeed, stale: true };
+        else feeds = { ...feeds, [key]: { ...feeds[key], stale: true } };
       })
       .finally(() => {
-        if (!controller.signal.aborted) refreshing = false;
+        if (!signal.aborted) refreshing = false;
       });
     return () => {
       controller.abort();
@@ -275,7 +284,9 @@
         </button>
       </div>
     {/if}
-    {#if !available.length}<div class="card empty">{$t('本服暂无已收录的有效兑换码')}</div>{/if}
+    {#if !available.length && !refreshing}<div class="card empty">
+        {$t('本服暂无已收录的有效兑换码')}
+      </div>{/if}
     {#each available as c (c.code)}
       {@const status = receipts[c.code]}
       <article class="card coupon">
@@ -332,7 +343,27 @@
         {/each}
       </details>
     {/if}
-    <div class="hint">{$t('兑换码随版本更新。兑换标记仅保存在本机当前配置中。')}</div>
+    {#if region === 'Global'}
+      <div class="strip">
+        <div role="status">
+          <a
+            href="https://forum.nexon.com/bluearchive-en/board_list?board=3028"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {$t('官方公告')} ↗
+          </a>
+          {#if refreshing}
+            · {$t('更新中…')}
+          {:else if couponFeed?.stale}
+            · {$t('更新失败，显示已有资料')}{/if}
+          {#if couponFeed?.updated}
+            · {$t('上次更新')} {stamp(couponFeed.updated)}{/if}
+        </div>
+        <button class="mini" disabled={refreshing} onclick={() => reload++}>{$t('刷新')}</button>
+      </div>
+      <div class="hint">{$t('从国际服官方公告在线更新兑换码，兑换记录按配置保存。')}</div>
+    {/if}
   </SectionPanel>
 </PageLayout>
 
