@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts" generics="Section extends PageSection">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { MediaQuery, type SvelteMap } from 'svelte/reactivity';
   import { pageMemory } from '../page-memory';
   import PageLayout from './PageLayout.svelte';
@@ -45,6 +45,17 @@
   const memory = pageMemory();
   let selectedId = $state(memory.section);
   const expanded = memory.expanded;
+  onMount(() => {
+    if (!memory.target) return;
+    const target = document.getElementById(memory.target);
+    delete memory.target;
+    const page = target?.closest('.page-viewport');
+    const header = page?.querySelector('.section-header');
+    if (!target || !page || !header) return;
+    target.focus({ preventScroll: true });
+    page.scrollTop +=
+      target.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+  });
   const active = $derived(sections.find((section) => section.id === selectedId) ?? sections[0]);
   const wideNavigation = new MediaQuery('(min-width: 1280px)');
   const wideAuxiliary = new MediaQuery('(min-width: 1440px)');

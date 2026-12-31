@@ -15,6 +15,7 @@
   import { t } from './lib/i18n';
   import ToastHost from './lib/components/ToastHost.svelte';
   import Home from './lib/pages/Home.svelte';
+  import Game from './lib/pages/Game.svelte';
   import Schedule from './lib/pages/Schedule.svelte';
   import ConfigPage from './lib/pages/Config.svelte';
   import Settings from './lib/pages/Settings.svelte';
@@ -164,6 +165,8 @@
           <Schedule dir={profileDir} {tasks} {notices} />
         {:else if page === 'config'}
           <ConfigPage dir={profileDir} {notices} />
+        {:else if page === 'game'}
+          <Game dir={profileDir} />
         {:else if page === 'plugins'}
           <Plugins dir={profileDir} />
         {:else}

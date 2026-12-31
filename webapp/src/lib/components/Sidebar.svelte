@@ -277,7 +277,7 @@
   }
   @media (max-width: 620px) {
     .sidebar {
-      --nav-inline-padding: 9px;
+      --nav-inline-padding: clamp(4px, 2.1vw, 9px);
       width: 100%;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;

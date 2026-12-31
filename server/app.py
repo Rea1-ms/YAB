@@ -182,6 +182,15 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             return JSONResponse([], status_code=400)
         return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
+    from server.game_calendar import GameCalendar
+    calendar = GameCalendar()
+
+    async def game_calendar(request):
+        region = request.path_params['region']
+        if region not in calendar.sources:
+            return JSONResponse({}, status_code=404)
+        return JSONResponse(await calendar.get(region), headers={'Cache-Control': 'no-store'})
+
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': get_version(),
                              'ocr_ready': service.ocr_ready, 'ocr_error': service.ocr_error})
@@ -243,6 +252,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         Route('/api/plugins/{command}', plugin_endpoint(service), methods=['POST']),
         WebSocketRoute('/api/ws', ws_server.endpoint),
         Route('/api/diagnostics', diagnostics),
+        Route('/api/game-calendar/{region}', game_calendar),
         Route('/api/health', health),
         Route('/api/desktop-shortcuts', desktop_shortcuts, methods=['POST']),
         Route('/api/desktop-update', desktop_update, methods=['POST']),

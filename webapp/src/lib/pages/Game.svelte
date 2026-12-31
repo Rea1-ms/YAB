@@ -1,0 +1,524 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api } from '../api';
+  import PageLayout from '../components/PageLayout.svelte';
+  import SectionTabs from '../components/SectionTabs.svelte';
+  import SectionPanel from '../components/SectionPanel.svelte';
+  import {
+    calendar,
+    coupons,
+    day,
+    midnight,
+    regions,
+    stamp,
+    targets,
+    type Feed,
+    type Region,
+  } from '../game';
+  import { t } from '../i18n';
+  import { lastSeen, remember } from '../notices.svelte';
+  import { openPanel, pageMemory } from '../page-memory';
+  import { getDirStores } from '../stores';
+  import { toast } from '../toast';
+
+  let { dir }: { dir: string } = $props();
+  // svelte-ignore state_referenced_locally
+  const { panels } = getDirStores(dir);
+  const sections = [
+    { id: 'calendar', label: '活动日历' },
+    { id: 'coupons', label: '兑换码' },
+  ];
+  const memory = pageMemory();
+  let tab = $state(memory.section ?? 'calendar');
+  const profile = $derived($panels?.activity?.server);
+  let selected = $state<Region>();
+  const region = $derived(selected ?? (profile === 'Global' || profile === 'JP' ? profile : 'CN'));
+  const mismatched = $derived(profile !== region);
+  let now = $state(Date.now());
+  let feeds = $state.raw<Partial<Record<Region, Feed>>>({});
+  const feed = $derived(feeds[region]);
+  let refreshing = $state(false);
+  let reload = $state(0);
+  let history = $state(false);
+  const rows = $derived(calendar(region, feed?.rows ?? [], now));
+  const available = $derived(
+    coupons.filter((c) => c.region === region && c.start <= now && c.end > now),
+  );
+  const expired = $derived(coupons.filter((c) => c.region === region && c.end <= now));
+  const first = $derived(midnight(Math.min(now, ...rows.map((r) => r.start))));
+  const last = $derived(midnight(Math.max(now, ...rows.map((r) => r.exchange ?? r.end))) + day);
+  const position = (time: number) => (100 * (time - first)) / (last - first);
+  const tickStep = $derived(Math.max(1, Math.ceil((last - first) / day / 5)) * day);
+  const ticks = $derived(
+    Array.from({ length: Math.ceil((last - first) / tickStep) }, (_, i) => first + i * tickStep),
+  );
+
+  onMount(() => {
+    let clock: ReturnType<typeof setTimeout>;
+    function tick() {
+      now = Date.now();
+      clock = setTimeout(tick, 60000 - (now % 60000));
+    }
+    tick();
+    const update = setInterval(() => {
+      reload++;
+    }, 1800000);
+    return () => {
+      clearTimeout(clock);
+      clearInterval(update);
+    };
+  });
+
+  $effect(() => {
+    if (tab !== 'calendar') return;
+    const key = region;
+    const controller = new AbortController();
+    void reload;
+    refreshing = true;
+    api
+      .calendar(key, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) feeds = { ...feeds, [key]: result };
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) feeds = { ...feeds, [key]: { ...feeds[key], stale: true } };
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) refreshing = false;
+      });
+    return () => {
+      controller.abort();
+      refreshing = false;
+    };
+  });
+
+  function remaining(until: number) {
+    const minutes = Math.ceil((until - now) / 60000);
+    if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor(minutes / 60) % 24}h`;
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  }
+
+  async function copy(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast('success', $t('复制成功'));
+    } catch {
+      toast('error', $t('请手动选择并复制兑换码'));
+    }
+  }
+</script>
+
+<PageLayout title="游戏资讯" section={tab + region} maxWidth={1220}>
+  {#snippet actions()}
+    <div class="regions">
+      {#each Object.entries(regions) as [key, label] (key)}
+        <button
+          aria-pressed={region === key}
+          onclick={() => {
+            if (region === key) return;
+            selected = key as Region;
+            history = false;
+          }}
+        >
+          {$t(label)}
+        </button>
+      {/each}
+    </div>
+  {/snippet}
+  {#snippet navigation()}
+    <div class="tabs">
+      <SectionTabs
+        {sections}
+        active={tab}
+        label="游戏资讯"
+        vertical={false}
+        onselect={(id) => {
+          memory.section = tab = id;
+        }}
+      />
+    </div>
+  {/snippet}
+  <SectionPanel id="calendar" active={tab === 'calendar'}>
+    <div class="strip">
+      <div class="legend">
+        <span class="live">{$t('进行中')}</span><span class="next">{$t('即将开始')}</span><span
+          class="shop"
+        >
+          {$t('兑换期')}
+        </span>
+      </div>
+      <span>{$t('北京时间')} · {$t('排期仅供参考')}</span>
+    </div>
+    {#if mismatched && profile}<div class="hint">{$t('切回当前配置区服可查看任务设置')}</div>{/if}
+    {#if rows.length}
+      <div class="card chart">
+        <div class="line axis" aria-hidden="true">
+          <span>{$t('活动日历')} · {rows.length}</span>
+          <div class="track">
+            {#each ticks as time (time)}
+              {#if position(time) < 91}<span style:left={position(time) + '%'}>
+                  {stamp(time, true)}
+                </span>{/if}
+            {/each}
+          </div>
+          <span>{$t('任务设置')}</span>
+        </div>
+        {#each rows as row (row)}
+          {@const upcoming = now < row.start}
+          {@const grace = now >= row.end}
+          {@const limit = upcoming ? row.start : grace ? row.exchange! : row.end}
+          {@const links = targets(row, region, $panels, now)}
+          <article class="line">
+            <div class="info">
+              <strong>{row.name}</strong>
+              <div class="date">
+                {stamp(row.start, row.maintenance)}{row.maintenance ? $t('维护后') : ''} – {stamp(
+                  row.end - 1000,
+                )}
+              </div>
+              {#if row.exchange}<div class="date exchange">
+                  {$t('兑换至')}
+                  {stamp(row.exchange - 1000)}
+                </div>{/if}
+              {#if row.source}<a href={row.source} target="_blank" rel="noreferrer">
+                  {$t('官方公告')} ↗
+                </a>{/if}
+            </div>
+            <div class="duration">
+              <div class="track bar" aria-hidden="true">
+                <span
+                  class:upcoming
+                  class:grace
+                  style:left={position(row.start) + '%'}
+                  style:width={position(row.end) - position(row.start) + '%'}
+                ></span>
+                {#if row.exchange}<span
+                    class="extension"
+                    style:left={position(row.end) + '%'}
+                    style:width={position(row.exchange) - position(row.end) + '%'}
+                  ></span>{/if}
+                <i style:left={position(now) + '%'}></i>
+              </div>
+              <div class="status" class:soon={limit - now < day && !upcoming}>
+                {$t(upcoming ? '距开始' : grace ? '兑换剩余' : '剩余')}
+                {remaining(limit)}
+              </div>
+            </div>
+            <div class="links">
+              {#if grace}<span>{$t('手动兑换')}</span>
+              {:else if mismatched}<span>—</span>
+              {:else if links.length}
+                <span class="supported">{$t('已适配')}</span>
+                {#each links as link (link.panel)}
+                  <button
+                    class="mini"
+                    onclick={() => openPanel(dir, link.page, link.section, link.panel)}
+                  >
+                    {$t(link.label)} →
+                  </button>
+                {/each}
+              {:else}<span>{$t('暂无适配')}</span>{/if}
+            </div>
+          </article>
+        {/each}
+      </div>
+    {:else if !refreshing}<div class="card empty">{$t('暂无活动排期')}</div>{/if}
+    <div class="strip">
+      <div role="status">
+        <a
+          href="https://starrailassistant.top/reference/public-api/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {$t('星铁助手')} ↗
+        </a>
+        {#if refreshing}
+          · {$t('更新中…')}
+        {:else if feed?.stale}
+          · {$t('更新失败，显示已有资料')}{/if}
+        {#if feed?.updated}
+          · {$t('上次更新')} {stamp(feed.updated)}{/if}
+      </div>
+      <button class="mini" disabled={refreshing} onclick={() => reload++}>{$t('刷新')}</button>
+    </div>
+  </SectionPanel>
+  <SectionPanel id="coupons" active={tab === 'coupons'}>
+    <div class="strip">
+      <span>{$t('可兑换')} · {available.length} · {$t('北京时间')}</span>
+      {#if region === 'Global'}<a
+          class="btn primary"
+          href="https://mcoupon.nexon.com/bluearchive"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {$t('前往官方兑换')} ↗
+        </a>{/if}
+    </div>
+    {#if !available.length}<div class="card empty">{$t('本服暂无已收录的有效兑换码')}</div>{/if}
+    {#each available as c (c.code)}
+      {@const key = `yab.redeemed.${encodeURIComponent(dir)}.${region}.${c.code}`}
+      {@const redeemed = !!lastSeen(key)}
+      <article class="card coupon">
+        <div>
+          <code>{c.code}</code>
+          <p>{$t('青辉石')} × {c.reward} · {$t('兑换至')} {stamp(c.end - 1000)}</p>
+          <a href={c.source} target="_blank" rel="noreferrer">{$t('官方公告')} ↗</a>
+        </div>
+        <div class="tools">
+          <button class="btn" onclick={() => copy(c.code)}>{$t('复制兑换码')}</button>
+          {#if !mismatched}
+            <button
+              class="btn"
+              class:supported={redeemed}
+              aria-pressed={redeemed}
+              onclick={() => remember(key, redeemed ? '' : '1')}
+            >
+              {$t(redeemed ? '已兑换' : '标为已兑换')}
+            </button>
+          {/if}
+        </div>
+      </article>
+    {/each}
+    {#if expired.length}
+      <details class="card" bind:open={history}>
+        <summary>{$t('已过期')} · {expired.length}</summary>
+        {#each expired as c (c.code)}
+          <div class="strip old">
+            <code>{c.code}</code><span>{$t('青辉石')} × {c.reward} · {stamp(c.end - 1000)}</span><a
+              href={c.source}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {$t('官方公告')} ↗
+            </a>
+          </div>
+        {/each}
+      </details>
+    {/if}
+    <div class="hint">{$t('兑换码随版本更新。兑换标记仅保存在本机当前配置中。')}</div>
+  </SectionPanel>
+</PageLayout>
+
+<style>
+  .tabs {
+    flex-basis: 100%;
+    --section-tabs-margin: 0;
+  }
+  .strip,
+  .legend,
+  .regions,
+  .coupon,
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .strip,
+  .coupon {
+    justify-content: space-between;
+  }
+  .strip,
+  .date,
+  .links,
+  .status,
+  .axis,
+  .hint {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .regions {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .regions button {
+    border: none;
+    cursor: pointer;
+    font: inherit;
+    color: var(--muted);
+    padding: 5px 12px;
+    background: none;
+    border-radius: 6px;
+  }
+  .regions button:hover {
+    color: var(--text);
+  }
+  .regions button[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--panel2);
+  }
+  .legend span::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+  }
+  .live::before,
+  .bar span {
+    background: var(--accent);
+  }
+  .next::before,
+  .bar span.upcoming {
+    background: transparent;
+    border: 1px solid var(--accent);
+  }
+  .shop::before,
+  .bar span.extension {
+    background: var(--l4);
+  }
+  .chart {
+    padding: 0 18px;
+    overflow: hidden;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: minmax(230px, 34%) 1fr minmax(128px, 18%);
+    align-items: center;
+    gap: 20px;
+    padding: 16px 0;
+  }
+  .line + .line,
+  .old {
+    border-top: 1px solid var(--border);
+  }
+  .axis {
+    padding: 10px 0;
+  }
+  .axis > span:last-child {
+    text-align: right;
+  }
+  .track {
+    position: relative;
+  }
+  .track span,
+  .bar i {
+    position: absolute;
+  }
+  .axis .track span {
+    top: 50%;
+    transform: translateY(-50%);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar {
+    height: 10px;
+    border-radius: 4px;
+    background: var(--border);
+  }
+  .bar span {
+    height: 100%;
+    border-radius: 4px;
+    min-width: 2px;
+  }
+  .bar .grace {
+    opacity: 0.28;
+  }
+  .bar i {
+    top: -4px;
+    height: 18px;
+    width: 2px;
+    background: var(--text);
+    border-radius: 2px;
+  }
+  .info {
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  strong {
+    display: block;
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+  .status {
+    margin-top: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .exchange {
+    color: var(--l4);
+  }
+  .soon {
+    color: var(--l2);
+  }
+  .links {
+    display: flex;
+    align-items: end;
+    flex-direction: column;
+    gap: 5px;
+    text-align: right;
+  }
+  .supported {
+    color: var(--ok);
+  }
+  .mini,
+  a {
+    color: var(--accent);
+  }
+  a {
+    font-size: 13px;
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+  .empty {
+    padding: 40px 16px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .coupon,
+  details {
+    padding: 18px;
+  }
+  .coupon p {
+    margin: 8px 0;
+  }
+  code {
+    font: 600 18px var(--mono);
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+  }
+  .old {
+    padding-top: 12px;
+    margin-top: 12px;
+  }
+  .old code {
+    font-size: 14px;
+  }
+  @container (max-width: 780px) {
+    .chart {
+      padding: 0 12px;
+    }
+    .line {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+    }
+    .duration {
+      grid-column: 1/-1;
+      grid-row: 2;
+    }
+    .links {
+      max-width: 140px;
+    }
+    .axis {
+      display: block;
+      height: 36px;
+    }
+    .axis > span {
+      display: none;
+    }
+    .axis .track {
+      margin-top: 8px;
+    }
+    .regions button {
+      padding-inline: 7px;
+    }
+  }
+</style>

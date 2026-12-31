@@ -1,9 +1,10 @@
 import { get } from 'svelte/store';
 import { SvelteMap } from 'svelte/reactivity';
-import { route } from './router';
+import { navigate, route, type PageId } from './router';
 
 interface PageMemory {
   section?: string;
+  target?: string;
   expanded: SvelteMap<string, boolean>;
   offsets: Map<string, number>;
 }
@@ -17,8 +18,19 @@ export function forgetPageMemory(dir: string): void {
 
 export function pageMemory(): PageMemory {
   const current = get(route);
-  const dir = current?.dir;
-  const key = current?.global ?? current?.page ?? 'home';
+  return memoryFor(current?.dir, current?.global ?? current?.page ?? 'home');
+}
+
+export function openPanel(dir: string, page: PageId, section: string, panel: string) {
+  const memory = memoryFor(dir, page);
+  memory.section = section;
+  memory.target = `${page}-panel-${panel}`;
+  memory.expanded.set(memory.target, true);
+  memory.offsets.delete(section);
+  navigate(dir, page);
+}
+
+function memoryFor(dir: string | undefined, key: string): PageMemory {
   let profile = pages.get(dir);
   if (!profile) pages.set(dir, (profile = new Map()));
   let memory = profile.get(key);

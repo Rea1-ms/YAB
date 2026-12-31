@@ -5,6 +5,7 @@ export const PAGES = [
   { id: 'home', label: '主页' },
   { id: 'schedule', label: '调度' },
   { id: 'config', label: '配置' },
+  { id: 'game', label: '游戏资讯' },
   { id: 'settings', label: '设置' },
   { id: 'plugins', label: '插件' },
   { id: 'advanced', label: '高级' },
