@@ -192,6 +192,14 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(redact(text), row['provider'] + ' [***]')
         self.assertEqual(redact('pass\x1b[31mword=FAKE_MARK'), '[***]')
 
+    def test_provider_fields_and_nested_credentials_are_filtered(self):
+        from core.redact import redact, remember_private
+        for key in ('agent_id', 'endpoint', 'user', 'email', 'session_id', 'api_url', 'ciphertext'):
+            self.assertNotIn('SAMPLE_VALUE', redact(f'failed "{key}": "SAMPLE_VALUE"'))
+        remember_private({'advanced': [{'session_id': 'NESTED_SAMPLE_VALUE'}]})
+        self.assertEqual(redact('failed NESTED_SAMPLE_VALUE'), 'failed [***]')
+        self.assertEqual(redact('user action completed'), 'user action completed')
+
     def test_tail_rechecks_fields_and_caps_each_file(self):
         journal = Journal()
         journal.event(1, 'start')

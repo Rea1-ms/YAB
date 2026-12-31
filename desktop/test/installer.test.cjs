@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
-const { extractionWithProgress, installerTemplateRoot, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
+const { extractionWithProgress, installerTemplateRoot, installerTools, prepareInstallerProgress, uninstallerWithTheme } = require('../installer-progress.cjs');
 const { desktopLocations } = require('../runtime.cjs');
 const { runPolicy, verifyPolicy } = require('./uninstall-policy.cjs');
 const { checkCancel, checkThreadSample, checkWarning, validFrame, runPreview } = require('./native-preview.cjs');
@@ -14,16 +14,10 @@ const newTestDirectory = require('./output.cjs').testDirectories([
   'result.txt', 'result-*.txt', 'navigation.txt', 'navigation-*.txt', 'shield-*.raw', 'finish.txt', 'extraction.txt', 'palette-*.txt', 'targets.json', 'policy-*.jsonl',
 ]);
 
+let tools;
 async function nsisCompiler() {
-  const cache = path.resolve(__dirname, '../build/cache/electron-builder');
-  for (const version of await fs.readdir(cache).catch(() => [])) {
-    if (!version.startsWith('nsis-') || version.startsWith('nsis-resources-')) continue;
-    for (const folder of await fs.readdir(path.join(cache, version))) {
-      const executable = path.join(cache, version, folder, 'makensis.exe');
-      if (await fs.stat(executable).then(info => info.isFile()).catch(() => false)) return executable;
-    }
-  }
-  return null;
+  tools ??= await installerTools();
+  return tools.compiler;
 }
 
 function execute(command, args, options = {}) {
@@ -135,7 +129,7 @@ test('compiled multi-user initialization binds cleanup to the requested registra
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('uninstall-targets-');
-  require('./uninstall-targets.cjs')(path.resolve(__dirname, '..'), compiler, scratch);
+  require('./uninstall-targets.cjs')(path.resolve(__dirname, '..'), compiler, scratch, tools.plugins);
   t.diagnostic(`Mock registrations and cleanup paths: ${scratch}`);
 });
 
@@ -1395,13 +1389,7 @@ test('the packaged extraction template keeps builder retries and drives the real
 }, async t => {
   const compiler = await nsisCompiler();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
-  const cache = path.resolve(__dirname, '../build/cache/electron-builder');
-  const sevenZipRoot = path.join(cache, '7zip@1.0.0');
-  const sevenZipFolder = (await fs.readdir(sevenZipRoot)).find(name => /^7zip-win-x64-/.test(name) && !name.endsWith('.state'));
-  const sevenZip = path.join(sevenZipRoot, sevenZipFolder, 'bin/7za.exe');
-  const resourceRoot = path.join(cache, 'nsis-resources-3.4.1');
-  const resourceFolder = (await fs.readdir(resourceRoot)).find(name => name.startsWith('nsis-resources-3.4.1-') && !name.endsWith('.state'));
-  const plugins = path.join(resourceRoot, resourceFolder, 'plugins/x86-unicode');
+  const { sevenZip, plugins } = tools;
   const builderRoot = path.dirname(require.resolve('app-builder-lib/package.json', {
     paths: [path.dirname(require.resolve('electron-builder'))],
   }));
@@ -1552,10 +1540,7 @@ test('desktop updates keep the originating installation and show progress before
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('installer-update-scope-');
   const template = prepareInstallerProgress(scratch);
-  const resourceRoot = path.resolve(__dirname, '../build/cache/electron-builder/nsis-resources-3.4.1');
-  const resourceFolder = (await fs.readdir(resourceRoot, { withFileTypes: true }))
-    .find(entry => entry.isDirectory() && entry.name.startsWith('nsis-resources-3.4.1-')).name;
-  const plugins = path.join(resourceRoot, resourceFolder, 'plugins/x86-unicode');
+  const { plugins } = tools;
   const section = await fs.readFile(path.join(template, 'installSection.nsh'), 'utf8');
   const migration = section.match(/^\$\{if\} \$installMode == "all"\r?\n[^]*?uninstallOldVersion HKEY_CURRENT_USER[^]*?^\$\{endIf\}/m);
   assert.ok(migration, 'Exercise the generated cross-scope migration condition.');

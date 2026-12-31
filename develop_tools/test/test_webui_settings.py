@@ -126,7 +126,7 @@ class WebSettingsTests(unittest.TestCase):
             port = listener.getsockname()[1]
             saved = validate_settings({'host': '127.0.0.1', 'port': port})
             save_settings(saved)
-            app = create_app(access_token=token, listener=saved)
+            app = create_app(serve_webapp=False, access_token=token, listener=saved)
             server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
             thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
             with patch('server.app.bootstrap_configs'), patch('server.app.derive_ocr_needed', return_value=[]), \

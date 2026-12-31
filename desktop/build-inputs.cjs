@@ -1,19 +1,15 @@
 'use strict';
 
-const path = require('node:path');
+const { root, python: defaultPython, configureToolCache } = require('./cache-root.cjs');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 
-const root = path.resolve(__dirname, '..');
-const cache = path.join(__dirname, 'build', 'cache');
-
-function prepareBuildInput(kind, args = [], python = process.env.BAAS_PYTHON) {
-  const executable = python || path.join(root, '.venv',
-    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+function prepareBuildInput(kind, args = [], executable = defaultPython) {
+  configureToolCache();
   return new Promise((resolve, reject) => {
     const marker = 'YAB_BUILD_INPUT ';
     const child = spawn(executable, ['-B', '-m', 'desktop.build_cache', kind,
-      '--cache', cache, '--node-version', process.version, ...args], {
+      '--owner-pid', String(process.pid), '--node-version', process.version, ...args], {
       cwd: root, windowsHide: true,
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -35,4 +31,8 @@ function prepareBuildInput(kind, args = [], python = process.env.BAAS_PYTHON) {
   });
 }
 
-module.exports = { cache, prepareBuildInput };
+if (require.main === module) {
+  prepareBuildInput('frontend').catch(error => { console.error(error); process.exitCode = 1; });
+}
+
+module.exports = { prepareBuildInput };

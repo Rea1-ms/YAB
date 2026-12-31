@@ -1,0 +1,507 @@
+@import './tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+}
+
+#app {
+  height: 100vh;
+  height: 100dvh;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--track);
+  border-radius: var(--radius-sm);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--track-hover);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.unread::after,
+.attention::after {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: var(--space-6);
+  vertical-align: middle;
+  border-radius: var(--radius-circle);
+  background: var(--unread);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.attention::after {
+  background: var(--attention);
+}
+
+/* —— 表单基础 —— */
+.input,
+.btn,
+.mini {
+  background: var(--panel2);
+  border: var(--control-border);
+  color: var(--text);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-control);
+  font-family: inherit;
+}
+.input {
+  padding: var(--control-padding);
+  outline: none;
+}
+button:focus-visible,
+a:focus-visible,
+.input:focus-visible,
+input[type='checkbox']:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--space-2);
+}
+.input:focus {
+  border-color: var(--accent);
+}
+.input::placeholder {
+  color: var(--faint);
+}
+textarea.input {
+  resize: vertical;
+  width: 100%;
+  font-family: var(--mono);
+  line-height: var(--line-body);
+}
+select.input {
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+}
+select.input:disabled {
+  cursor: not-allowed;
+}
+
+.popover-surface {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - var(--space-16));
+  max-block-size: calc(100dvh - var(--space-16));
+  padding: var(--menu-padding);
+  border: var(--control-border);
+  border-radius: var(--menu-radius);
+  background: var(--menu-background);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.popover-surface[role='tooltip'] {
+  inset: auto;
+  margin: 0;
+  position-area: none;
+  position-try-fallbacks: none;
+  max-inline-size: min(32rem, 100vw - var(--space-16));
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  padding: var(--control-padding);
+}
+.popover-surface[role='menu'] {
+  min-inline-size: 120px;
+}
+.popover-surface .menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  inline-size: 100%;
+  min-block-size: var(--menu-item-height);
+  padding: var(--menu-item-padding);
+  border: 0;
+  border-radius: var(--menu-item-radius);
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.popover-surface .menu-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.popover-surface .menu-item[aria-checked='true'] {
+  color: var(--accent);
+}
+.popover-surface .menu-item:is(:focus-visible, [aria-checked='true']),
+.popover-surface .menu-item:hover:not(:disabled) {
+  background: var(--menu-item-highlight);
+  outline-offset: var(--focus-inset);
+}
+@supports (position-area: block-end span-inline-start) {
+  .popover-surface {
+    inset: auto;
+    margin: var(--space-5) 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline,
+      --popover-centered;
+  }
+  .popover-surface[data-placement='above'] {
+    position-area: block-start span-inline-start;
+  }
+  .popover-surface[data-placement='start'] {
+    position-area: block-end span-inline-end;
+  }
+  @media (max-width: 620px) {
+    /* Use the centered fallback immediately, including the opening frame. */
+    .popover-surface.date-time-panel[data-placement='start'] {
+      position-area: none;
+      position-try-fallbacks: none;
+      inset: 0;
+      margin: auto;
+    }
+    .popover-surface[data-placement='above'] {
+      position-area: block-end span-inline-start;
+    }
+  }
+  @position-try --popover-centered {
+    position-area: none;
+    inset: 0;
+    margin: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover-surface {
+    opacity: 0;
+    transition: var(--menu-transition);
+  }
+  .popover-surface:popover-open {
+    opacity: 1;
+  }
+  @starting-style {
+    .popover-surface:popover-open {
+      opacity: 0;
+    }
+  }
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select.input,
+  select.input::picker(select) {
+    appearance: base-select;
+  }
+  select.input {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-8);
+  }
+  select.input::picker-icon {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin: 0 var(--space-2) var(--space-3) auto;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    color: var(--muted);
+    transform: rotate(45deg);
+  }
+  select.input:open::picker-icon {
+    color: var(--accent);
+    transform: translateY(3px) rotate(225deg);
+  }
+  select.input::picker(select) {
+    margin-block: var(--space-5);
+    max-block-size: min(320px, 55dvh);
+    max-inline-size: calc(100vw - var(--space-16));
+    padding: var(--menu-padding);
+    border: var(--control-border);
+    border-radius: var(--menu-radius);
+    background: var(--menu-background);
+    color: var(--text);
+    box-shadow: var(--menu-shadow);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  select.input option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    min-block-size: var(--menu-item-height);
+    padding: var(--menu-item-padding);
+    border-radius: var(--menu-item-radius);
+    cursor: pointer;
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+  select.input option:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  select.input option:checked {
+    color: var(--accent);
+  }
+  select.input option:hover:not(:disabled),
+  select.input option:focus-visible,
+  select.input option:checked {
+    background: var(--menu-item-highlight);
+  }
+  select.input option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    select.input::picker-icon {
+      transition:
+        color var(--menu-motion),
+        transform var(--menu-motion);
+    }
+    select.input::picker(select) {
+      opacity: 0;
+      transition: var(--menu-transition);
+    }
+    select.input:open::picker(select) {
+      opacity: 1;
+    }
+    @starting-style {
+      select.input:open::picker(select) {
+        opacity: 0;
+      }
+    }
+  }
+}
+
+/* —— 按钮 —— */
+.btn,
+.mini {
+  cursor: pointer;
+  transition:
+    background var(--duration-control),
+    border-color var(--duration-control),
+    color var(--duration-control);
+}
+.btn {
+  padding: var(--space-6) var(--space-14);
+}
+.btn:hover:not(:disabled):not(.primary, .danger) {
+  border-color: var(--muted);
+}
+.mini {
+  padding: var(--space-3) var(--space-10);
+  font-size: var(--font-size-caption);
+  color: var(--muted);
+}
+.mini:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+.btn:disabled,
+.mini:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-semibold);
+}
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  color: var(--on-accent);
+}
+.btn.danger {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.btn.danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-10);
+}
+
+.mono {
+  font-family: var(--mono);
+}
+.dim {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+
+/* —— 卡片 —— */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+/* —— 设置卡片与字段 —— */
+.settings-card {
+  padding: var(--card-padding);
+  min-width: 0;
+}
+.settings-card h2 {
+  margin: 0 0 var(--space-10);
+  font-size: var(--font-size-subtitle);
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+.settings-card .hint,
+.form-field .hint {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-body);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings-card > .hint {
+  margin-bottom: var(--space-10);
+}
+.form-field {
+  display: grid;
+  gap: var(--space-6);
+  padding-block: var(--space-8);
+  min-width: 0;
+}
+.form-field-label {
+  color: var(--text);
+  font-size: var(--font-size-control);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.form-field-control {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+.form-field-control > .input {
+  width: 100%;
+  min-height: var(--control-height);
+}
+.form-field:is(.switch-field, .short-number-field) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-12);
+}
+.switch-field .form-field-control {
+  width: auto;
+  flex: none;
+}
+.short-number-field .form-field-control {
+  width: min(112px, 40%);
+  flex: none;
+}
+
+/* —— 分类内容 —— */
+.section-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--page-card-gap);
+  border: 0;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+}
+.section-cards[hidden] {
+  display: none;
+}
+
+.chevron {
+  display: inline-flex;
+  flex: none;
+  transition: transform var(--duration-normal) ease;
+}
+.chevron.open {
+  transform: rotate(90deg);
+}
+
+/* —— 表格 —— */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-control);
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--space-8) var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+.table th {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.table tbody tr:hover td {
+  background: var(--accent-hover);
+}
+
+/* —— 圆角标签 —— */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-12);
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  font-family: inherit;
+}
+.chip:hover {
+  border-color: var(--accent);
+}
+.chip.static {
+  cursor: default;
+  gap: var(--space-4);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding-inline-end: var(--space-4);
+}
+.chip .op {
+  min-width: var(--control-height-xs);
+  min-height: var(--control-height-xs);
+  flex: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-circle);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--font-size-body);
+  padding: 0;
+}
+.chip .op:hover:not(:disabled) {
+  color: var(--danger);
+}

@@ -15,15 +15,12 @@ function between(text, first, last) {
 
 // Compile the builder's actual selection and /D parser. Replace registry,
 // elevation, HWND reads and deletion with inputs and a log in the fixture.
-module.exports = function checkTargets(desktop, compiler, scratch) {
+module.exports = function checkTargets(desktop, compiler, scratch, plugins) {
   const templates = require(path.join(desktop, 'installer-progress.cjs')).prepareInstallerProgress(scratch);
   const read = file => fs.readFileSync(file, 'utf8').replaceAll('\r', '');
   const product = read(path.join(desktop, 'installer.nsh'));
   const ui = read(path.join(desktop, 'installer-ui.nsh'));
   const template = name => read(path.join(templates, name + '.nsh'));
-  const resources = path.join(desktop, 'build/cache/electron-builder/nsis-resources-3.4.1');
-  const plugins = path.join(resources, fs.readdirSync(resources).find(d => d.startsWith('nsis-resources-3.4.1-')
-    && fs.statSync(path.join(resources, d)).isDirectory()), 'plugins/x86-unicode');
   const registration = text => text.replace(/ReadRegStr (\$\w+) (HKLM|HKCU) "\S+" InstallLocation/g,
     (_, variable, hive) => 'ReadEnvStr ' + variable + ' "YAB_FIX_' + hive + '"');
   const routing = template('multiUser');

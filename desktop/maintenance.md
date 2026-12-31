@@ -16,7 +16,7 @@
 | 系统日志和标准输出、错误输出 | diagnostics.cjs（分行、脱敏和轮转）、main.js（进程管理） | test/diagnostics.test.cjs（拆分字符、异常、超长行和轮转），再用隔离网页核对筛选与实际导出 |
 | 全局启停快捷键 | hotkeys.cjs（绑定管理）、preload.js（主窗口接口） | test/hotkeys.test.cjs（模拟注册器）、test/push-settings.test.cjs（隔离网页与桌面入口）。覆盖回环地址、冲突、换绑失败、延迟回执期间跨配置换绑、超时迟到、拒读暂停和恢复、重建配置、关窗启停及退出清理，不占用系统热键 |
 | 运行期后端崩溃 | backend-recovery.cjs（服务恢复）、main.js（进程管理）、server/service.py（任务服务） | test/backend-recovery.test.cjs（恢复与实际网页回归），核对日志、停止状态及手动启动 |
-| 帮助页配色 | webapp/src/lib/help-document.ts（文档样式处理）、webapp/src/lib/pages/Update.svelte（更新与帮助页） | test/help.test.cjs（隐藏浏览器渲染检查） |
+| 帮助页配色 | webapp/src/features/update/help-document.ts（文档样式处理）、webapp/src/pages/Update.svelte（更新与帮助页） | test/help.test.cjs（隐藏浏览器渲染检查） |
 | 离线环境、配置迁移 | runtime.cjs（运行准备）、bundle.py（后端资源打包） | test/runtime.test.cjs（运行环境回归）及隔离数据下的完整发行验证 |
 | 轻量包、在线依赖、下载源、工具定位 | runtime-settings.cjs（环境设置）、runtime-window.cjs（独立设置窗口）、bundle.py（资源打包） | test/runtime.test.cjs（准备与失败恢复）、test/runtime-window.test.cjs（隐藏窗口）、test/online-smoke.cjs（显式联网验证） |
 | 远程构建、发行草稿 | .forgejo/workflows/yab-windows-build.yml（项目根目录下的构建工作流）、ci-release.ps1（发包脚本） | 构建账户连通性、三种产物与清单、日志编码、草稿正文与附件补传 |
@@ -145,7 +145,7 @@
 
 同一文件混有多项功能时，只暂存当前批次需要的改动，保留工作区其余内容；最后核对所有功能改动已收录。只在最终工作区通过回归时，记录这一验证范围，不声称每个中间提交都独立运行过完整测试。
 
-共享发包入口可以提交，本机编辑器模块、设备参数、账号配置、构建和测试缓存不一起提交。提交前检查暂存文件和凭据；本地提交完成不代表已经推送。缓存按使用者约定保留，供手动清理。
+共享发包入口可以提交，本机编辑器模块、设备参数、账号配置、构建和测试缓存不一起提交。提交前检查暂存文件和凭据；本地提交完成不代表已经推送。同源工作树共享按内容校验的构建缓存。查看占用、回收闲置版本和保留测试现场见[构建目录与清理](README.md#构建目录与清理)。
 
 ## 修改后的检查顺序
 
@@ -176,7 +176,7 @@
 先准备前端和桌面目录的锁文件依赖。后端使用项目已有的 Python 3.11（运行环境）虚拟环境。
 
 1. 在项目根目录运行 `.venv/Scripts/python.exe -B -m unittest -q develop_tools.test.test_webui_runtime develop_tools.test.test_webui_access develop_tools.test.test_adb_devices develop_tools.test.test_webui_settings`（后端回归）。
-2. 在前端目录运行 `pnpm run verify`（格式、静态规则和类型检查）与 `pnpm build --emptyOutDir false`（保留旧产物的网页构建）。
+2. 使用 Node.js 24，在前端目录运行 `pnpm run verify`（格式、静态规则、类型检查、单元测试和接口类型漂移检查）与 `pnpm build --emptyOutDir false`（保留旧产物的网页构建）。
 3. 在桌面目录运行 `pnpm test`（桌面回归）。安装器检查使用真实编译器，隐藏浏览器检查使用前端的 TypeScript（类型语言）依赖；不安装程序或删除真实数据。
 4. 涉及发行内容时运行 `pnpm run dist`（完整发行构建），确认安装包和完整压缩包都已生成。仅修改本文档时无需重复打包。
 5. 使用隔离配置验证完整压缩包的离线首启、识别就绪、再次启动、配置持久化和环境复用；监听变更还要检查修改端口后重启、认证及实际网页通信。不要连接用户设备或复用真实账号配置。

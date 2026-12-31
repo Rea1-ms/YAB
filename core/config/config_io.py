@@ -202,16 +202,17 @@ def backup_migration(path, original, version):
     _replace_bytes(target, original)
 
 
-def update_events(path, edit):
+def update_events(path, edit, *, guard_file=False):
     """Apply an edit to the latest task data shared by the scheduler and web UI."""
     with config_lock:
         main = path.with_name('config.json')
         if main.exists():
             read_main_config(main)
-        events, _ = read_events(path)
+        events, original = read_events(path)
+        expected = revision(path, original, path.stat()) if guard_file else None
         for event in events:
             if event['func_name'] in KNOWN_EVENTS:
                 validate_event_settings(path, event)
         if edit(events):
-            replace_json(path, events, indent=2)
+            replace_json(path, events, indent=2, expected=expected)
         return events

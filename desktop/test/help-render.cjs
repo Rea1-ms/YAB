@@ -10,7 +10,7 @@ app.setPath('userData', process.env.YAB_HELP_TEST_DATA);
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = path.resolve(__dirname, '../..');
-  const source = ts.transpileModule(fs.readFileSync(path.join(root, 'webapp/src/lib/help-document.ts'), 'utf8'),
+  const source = ts.transpileModule(fs.readFileSync(path.join(root, 'webapp/src/features/update/help-document.ts'), 'utf8'),
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const files = fs.readdirSync(path.join(root, 'src/descriptions'), { recursive: true })
     .filter(name => name.endsWith('.html'));

@@ -4,7 +4,6 @@ from copy import deepcopy
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +12,7 @@ from core.Baas_thread import Baas_thread
 from core.config.config_set import ConfigSet
 from core.config.default_config import STATIC_DEFAULT_CONFIG
 from core.config.generated_static_config import StaticConfig
+from develop_tools.test_output import new_test_directory
 
 
 class SweepRefreshTests(unittest.TestCase):
@@ -63,7 +63,8 @@ class SweepRefreshTests(unittest.TestCase):
                 for now, changed in [(day, False), (reset - timedelta(seconds=1), False),
                                      (reset, True), (reset + timedelta(seconds=1), True),
                                      (day + timedelta(days=4), True)]:
-                    with self.subTest(server=server, now=now), TemporaryDirectory() as folder:
+                    with self.subTest(server=server, now=now):
+                        folder = str(new_test_directory(self, 'sweep-day-'))
                         previous = (day - timedelta(minutes=1)).timestamp()
                         path = Path(folder) / 'config.json'
                         path.write_text(json.dumps(dict(
@@ -99,7 +100,8 @@ class SweepRefreshTests(unittest.TestCase):
         from module.explore_tasks import sweep_task as sweep
 
         for server in ('JP', 'Global', 'CN'):
-            with self.subTest(server=server), TemporaryDirectory() as folder:
+            with self.subTest(server=server):
+                folder = str(new_test_directory(self, 'sweep-save-'))
                 path = Path(folder) / 'config.json'
                 before = dict(last_refresh_config_time=0, alreadyCreateTime=2,
                               unfinished_normal_tasks=[[3, 1, 1]], unfinished_hard_tasks=[[4, 1, 1]])
@@ -210,7 +212,6 @@ class SweepRefreshTests(unittest.TestCase):
 class SweepStorageTests(unittest.TestCase):
     def setUp(self):
         import os
-        from develop_tools.test_output import new_test_directory
 
         root = new_test_directory(self, 'sweep-')
         self.path = root / 'profiles/test/config.json'

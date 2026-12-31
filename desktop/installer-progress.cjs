@@ -39,11 +39,61 @@ function extractionWithProgress(source) {
   return patched.replace(copyWarning, copyWarning.replace('$(appCannotBeClosed)', '$(yabCopyFailed)$yabCopyDebugHint'));
 }
 
-function installerTemplateRoot() {
-  const builderRoot = path.dirname(require.resolve('app-builder-lib/package.json', {
+function builderRoot() {
+  return path.dirname(require.resolve('app-builder-lib/package.json', {
     paths: [path.dirname(require.resolve('electron-builder'))],
   }));
-  return path.join(builderRoot, 'templates/nsis');
+}
+
+function installerTemplateRoot() {
+  return path.join(builderRoot(), 'templates/nsis');
+}
+
+function installerCaches() {
+  const { commonDir, toolCache } = require('./cache-root.cjs');
+  const shared = path.join(toolCache, 'electron-builder');
+  const configured = process.env.ELECTRON_BUILDER_CACHE?.trim();
+  if (configured && path.resolve(configured) !== shared) return [path.resolve(configured)];
+  const roots = [shared, path.join(__dirname, 'build/cache/electron-builder')];
+  if (commonDir && path.basename(commonDir) === '.git') {
+    roots.push(path.join(path.dirname(commonDir), 'desktop/build/cache/electron-builder'));
+  }
+  return [...new Set(roots)];
+}
+
+function plainDirectory(directory) {
+  const parent = path.dirname(directory);
+  return parent === directory || (plainDirectory(parent) && fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory());
+}
+
+// Tests stay offline. Only the actual builder may download, lock or repair its
+// toolsets. Use its completion and integrity checks even for pre-migration caches.
+async function installerTools(roots = installerCaches()) {
+  const { CacheState, readCacheStateFile, validateCacheDirectory } = require(path.join(builderRoot(), 'out/util/cacheState.js'));
+  async function find(release, prefix, relative) {
+    for (const root of roots) {
+      const parent = path.join(root, release);
+      if (!plainDirectory(parent)) continue;
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith(prefix + '-')) continue;
+        const folder = path.join(parent, entry.name);
+        if (!fs.lstatSync(folder + '.state', { throwIfNoEntry: false })?.isFile()) continue;
+        const state = await readCacheStateFile(folder);
+        if (state?.state !== CacheState.complete || !await validateCacheDirectory(folder, state.fileCount)) continue;
+        const target = path.join(folder, relative);
+        if (relative.endsWith('.exe') ? plainDirectory(path.dirname(target)) && fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()
+          : plainDirectory(target)) return target;
+      }
+    }
+    return null;
+  }
+  // Match the legacy Windows x64 toolset selected by the locked app-builder-lib.
+  const [compiler, plugins, sevenZip] = await Promise.all([
+    find('nsis-3.0.4.1', 'nsis-3.0.4.1', 'makensis.exe'),
+    find('nsis-resources-3.4.1', 'nsis-resources-3.4.1', 'plugins/x86-unicode'),
+    find('7zip@1.0.0', '7zip-win-x64', 'bin/7za.exe'),
+  ]);
+  return { compiler, plugins, sevenZip };
 }
 
 function prepareInstallerProgress(release) {
@@ -156,4 +206,4 @@ function uninstallerWithTheme(source) {
   return normalized.replace(anchor, anchor + '!define YAB_UNINSTALLER_EARLY_THEME\n  Call un.yabInitTheme\n');
 }
 
-module.exports = { extractionWithProgress, prepareInstallerProgress, uninstallerWithTheme, installerTemplateRoot };
+module.exports = { extractionWithProgress, prepareInstallerProgress, uninstallerWithTheme, installerTemplateRoot, installerTools };
