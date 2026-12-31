@@ -2,6 +2,7 @@
 export const pageWidths = {
   content: 968,
   withNavigation: 1180,
+  game: 1220,
   default: 1440,
 };
 

@@ -15,7 +15,7 @@ webTest(__filename, 'config-navigation', async ({
   const window = await open('#/second/home');
   await until('document.querySelector(".cfg-block select")?.value === "second" && document.querySelector(".run-toggle")?.textContent.trim() === "停止"');
   const before = await profileFiles();
-  for (const page of ['home', 'schedule', 'config', 'settings', 'advanced']) {
+  for (const page of ['home', 'schedule', 'config', 'game', 'settings', 'advanced']) {
     await click('.global-nav a[href="#/update"]');
     await until('location.hash === "#/update" && !document.querySelector(".run-toggle")');
     assert.equal(await run('document.querySelector(".cfg-block select").value'), 'second');
@@ -28,13 +28,20 @@ webTest(__filename, 'config-navigation', async ({
     await until(`!!document.querySelector(${JSON.stringify(selector)})`);
     await click(selector);
     await until(`location.hash === "#/second/${page}" && !!document.querySelector(".nav a.active")`);
+    if (page === 'game') {
+      await until('!!document.querySelector("#calendar:not([hidden])")');
+      await click('#coupons-tab');
+      await until('!!document.querySelector("#coupons:not([hidden])")');
+    }
   }
   assert.deepEqual(await profileFiles(), before, 'Navigation must not rewrite profile files');
   // Changing the selector on the global page explicitly selects that profile.
   await click('.global-nav a[href="#/update"]');
   await until('location.hash === "#/update"');
   await openPicker('.cfg-block select');
+  await until('document.activeElement.matches(".cfg-block option[value=second]")');
   await key('ArrowUp', 38);
+  await until('document.activeElement.matches(".cfg-block option[value=account]")');
   await key('Enter', 13);
   window.webContents.debugger.detach();
   await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');

@@ -1,5 +1,14 @@
 import { configFields, eventFields } from './generated';
-import type { ConfigArgs, EventItem, LogEntry, RpcCall, RpcMethods, ServerData } from './types';
+import type {
+  ConfigArgs,
+  Coupon,
+  EventItem,
+  Feed,
+  LogEntry,
+  RpcCall,
+  RpcMethods,
+  ServerData,
+} from './types';
 
 type Check = (value: unknown, path: string) => void;
 type Rules = Record<string, Check>;
@@ -185,6 +194,29 @@ const fields = list((v, p) => {
   if (isPlainObject(v) && 'options' in v)
     (v.type === 'shop_checklist' ? products : options)(v.options, `${p}.options`);
 });
+const calendarRows = list(shape({ name, kind: text, start: number, end: number }));
+const couponRows = list(
+  shape({
+    region: oneOf('Global'),
+    code: name,
+    reward: number,
+    start: number,
+    end: number,
+    source: name,
+  }),
+);
+const calendarSnapshot = shape({ stale: bool }, { updated: nullable(number), rows: calendarRows });
+const couponSnapshot = shape({ stale: bool, rows: couponRows, updated: nullable(number) });
+
+export function calendarFeed(value: unknown): asserts value is Feed {
+  calendarSnapshot(value, 'calendar');
+}
+
+export function couponFeed(value: unknown): asserts value is Feed<Coupon> {
+  couponSnapshot(value, 'coupons');
+}
+
+const receipt = oneOf('success', 'manual', 'pending');
 const panels = shape(
   {
     panels: list(
@@ -195,7 +227,14 @@ const panels = shape(
     ),
     cards: list(),
   },
-  { activity: shape({ server: text, id: text, revision: nullable(text) }) },
+  {
+    activity: shape({ server: text, id: text, revision: nullable(text) }),
+    couponAndroid: bool,
+    couponReceipts: (value, path) => {
+      if (!isPlainObject(value)) invalid(path, '对象');
+      for (const status of Object.values(value)) receipt(status, `${path}.*`);
+    },
+  },
 );
 const topics: Record<string, Rules> = {
   Meta: { full: shape(meta), set: shape({}, meta) },
@@ -265,6 +304,7 @@ const replies: Record<string, Rules> = {
     help_content: shape({ html: text }),
   },
   State: { start: empty, stop: empty, run_task: empty },
+  Panels: { mark_coupon: empty },
   ConfigScan: { add: empty, delete: empty, rename: configResult },
   ConfigArg: {
     set: configResult,

@@ -1,27 +1,6 @@
-import type { PanelsData } from './types';
+import type { GameEvent, PanelsData, Region } from '../../shared/api/types';
 
-export const regions = { CN: '国服', Global: '国际服', JP: '日服' } as const;
-export type Region = keyof typeof regions;
-export type GameEvent = {
-  name: string;
-  kind: string;
-  start: number;
-  end: number;
-  exchange?: number;
-  source?: string;
-  activity?: string;
-  maintenance?: boolean;
-};
-export type Coupon = {
-  region: Region;
-  code: string;
-  reward: number;
-  start: number;
-  end: number;
-  source: string;
-};
-export type Feed<T = GameEvent> = { rows?: T[]; updated?: number | null; stale: boolean };
-
+export const regions: Record<Region, string> = { CN: '国服', Global: '国际服', JP: '日服' };
 const beijing = (date: string) => Date.parse(`${date}:00+08:00`);
 export const day = 86400000;
 const offset = day / 3;

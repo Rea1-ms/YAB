@@ -18,6 +18,27 @@ export type {
   RpcMethods,
 } from './generated';
 
+export type Region = 'CN' | 'Global' | 'JP';
+export type GameEvent = {
+  name: string;
+  kind: string;
+  start: number;
+  end: number;
+  exchange?: number;
+  source?: string;
+  activity?: string;
+  maintenance?: boolean;
+};
+export type Coupon = {
+  region: Region;
+  code: string;
+  reward: number;
+  start: number;
+  end: number;
+  source: string;
+};
+export type Feed<T = GameEvent> = { rows?: T[]; updated?: number | null; stale: boolean };
+
 /** Meta topic：全局元信息 */
 export interface Meta {
   version: string;

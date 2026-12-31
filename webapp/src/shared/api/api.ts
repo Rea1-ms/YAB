@@ -1,11 +1,14 @@
 import { tNow } from '../i18n';
 import { toast } from '../utils/toast';
 import { requestJson } from './request';
-import { diagnostics } from './runtime';
+import { calendarFeed, couponFeed, diagnostics } from './runtime';
 import type {
   AssetsData,
   ConfigArgs,
   ConfigWriteMethod,
+  Coupon,
+  Feed,
+  Region,
   EventItem,
   EventPatch,
   HelpLangEntry,
@@ -30,13 +33,21 @@ async function request<Result>(...call: RpcCall): Promise<Result | undefined> {
   }
 }
 
-async function gameFeed<T>(url: string, signal: AbortSignal): Promise<Feed<T>> {
-  const response = await fetch(url, { signal, redirect: 'error' });
-  if (!response.ok) throw new Error(response.statusText);
-  return response.json();
-}
-
 export const api = {
+  calendar: (region: Region, signal: AbortSignal) =>
+    requestJson<Feed>(
+      `/api/game-calendar/${region}`,
+      { signal, redirect: 'error' },
+      undefined,
+      calendarFeed,
+    ),
+  coupons: (signal: AbortSignal) =>
+    requestJson<Feed<Coupon>>(
+      '/api/game-coupons',
+      { signal, redirect: 'error' },
+      undefined,
+      couponFeed,
+    ),
   diagnostics: () =>
     requestJson<LogEntry[]>(
       '/api/diagnostics',

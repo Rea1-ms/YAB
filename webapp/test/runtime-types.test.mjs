@@ -40,6 +40,16 @@ test('后端运行时数据契约', async (t) => {
     assert.throws(() => validateReply(['EventConfig:d', 'set_event'], { conflict: [{}] }), /conflict\[0\]/);
     validateReply(['EventConfig:d', 'set_event'], { conflict: [{...event, _revision: 'new'}] });
   });
+  await t.test('拒绝无效日历时间、兑换码奖励和兑换回执', async () => {
+    const { calendarFeed, couponFeed } = await loader.ssrLoadModule('/src/shared/api/runtime.ts');
+    const row = { name: '活动', kind: '挑战', start: 1, end: 'invalid' };
+    assert.throws(() => calendarFeed({ stale: false, rows: [row] }), /rows\[0\].end/);
+    const coupon = { region: 'Global', code: 'CODE', reward: '300', start: 1, end: 2, source: 'url' };
+    assert.throws(() => couponFeed({ stale: false, updated: null, rows: [coupon] }), /rows\[0\].reward/);
+    const v = { panels: [], cards: [], couponReceipts: { CODE: 'unknown' } };
+    assert.throws(() => validatePush({ t: 'Panels:d', o: 'full', v }), /couponReceipts/);
+    assert.throws(() => validateReply(['Panels:d', 'mark_coupon'], false), /mark_coupon/);
+  });
   await t.test('校验响应结构和订阅操作', () => {
     assert.throws(() => validateWrite(['ConfigArg:d', 'set', { key: 'autostart', value: 'false' }]), /autostart/);
     assert.throws(() => validateWrite(['ConfigArg:d', 'set_fields', { values: { adbIP: 7 } }]), /adbIP/);

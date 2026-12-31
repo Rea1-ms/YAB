@@ -1,28 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '../api';
-  import PageLayout from '../components/PageLayout.svelte';
-  import SectionTabs from '../components/SectionTabs.svelte';
-  import SectionPanel from '../components/SectionPanel.svelte';
-  import {
-    calendar,
-    day,
-    midnight,
-    regions,
-    stamp,
-    targets,
-    type Coupon,
-    type Feed,
-    type Region,
-  } from '../game';
-  import { t } from '../i18n';
-  import { openPanel, pageMemory } from '../page-memory';
-  import { connected, getDirStores } from '../stores';
-  import { toast } from '../toast';
+  import { navigate } from '../app/router';
+  import { getDirStores } from '../features/profile/stores';
+  import { calendar, day, midnight, regions, stamp, targets } from '../features/runtime/game';
+  import { getRuntime } from '../features/runtime/state';
+  import { api } from '../shared/api/api';
+  import { connected } from '../shared/api/connection';
+  import type { Coupon, Feed, Region } from '../shared/api/types';
+  import { t } from '../shared/i18n';
+  import { pageWidths } from '../shared/ui/layout';
+  import PageLayout from '../shared/ui/PageLayout.svelte';
+  import SectionTabs from '../shared/ui/SectionTabs.svelte';
+  import SectionPanel from '../shared/ui/SectionPanel.svelte';
+  import { pageMemory, preparePanel } from '../shared/utils/page-memory';
+  import { toast } from '../shared/utils/toast';
 
   let { dir }: { dir: string } = $props();
   // svelte-ignore state_referenced_locally
-  const { panels, state: runtime } = getDirStores(dir);
+  const { panels } = getDirStores(dir);
+  // svelte-ignore state_referenced_locally
+  const runtime = getRuntime(dir);
   let couponFeed = $state.raw<Feed<Coupon>>();
   const coupons = $derived(couponFeed?.rows ?? []);
   const receipts = $derived($panels?.couponReceipts ?? {});
@@ -130,7 +127,7 @@
   }
 </script>
 
-<PageLayout title="游戏资讯" section={tab + region} maxWidth={1220}>
+<PageLayout title="游戏资讯" section={tab + region} maxWidth={pageWidths.game}>
   {#snippet actions()}
     <div class="regions">
       {#each Object.entries(regions) as [key, label] (key)}
@@ -234,7 +231,10 @@
                 {#each links as link (link.panel)}
                   <button
                     class="mini"
-                    onclick={() => openPanel(dir, link.page, link.section, link.panel)}
+                    onclick={() => {
+                      preparePanel(dir, link.page, link.section, link.panel);
+                      navigate(dir, link.page);
+                    }}
                   >
                     {$t(link.label)} →
                   </button>

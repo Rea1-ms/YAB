@@ -19,6 +19,7 @@
   import { t } from '../shared/i18n';
   import ToastHost from '../shared/ui/ToastHost.svelte';
   import Home from '../pages/Home.svelte';
+  import Game from '../pages/Game.svelte';
   import Schedule from '../pages/Schedule.svelte';
   import ConfigPage from '../pages/Config.svelte';
   import Settings from '../pages/Settings.svelte';

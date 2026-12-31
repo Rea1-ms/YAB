@@ -19,6 +19,18 @@ export function forgetPageMemory(dir: string): void {
 
 export function pageMemory(): PageMemory {
   const { dir, key } = location()();
+  return memoryFor(dir, key);
+}
+
+export function preparePanel(dir: string, page: string, section: string, panel: string) {
+  const memory = memoryFor(dir, page);
+  memory.section = section;
+  memory.target = `${page}-panel-${panel}`;
+  memory.expanded.set(memory.target, true);
+  memory.offsets.delete(section);
+}
+
+function memoryFor(dir: string | undefined, key: string): PageMemory {
   let profile = pages.get(dir);
   if (!profile) pages.set(dir, (profile = new Map()));
   let memory = profile.get(key);

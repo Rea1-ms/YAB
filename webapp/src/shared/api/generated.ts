@@ -265,6 +265,7 @@ export type EventName =
   | 'no2_cafe_invite'
   | 'normal_task'
   | 'pass'
+  | 'redeem_code'
   | 'restart'
   | 'rewarded_task'
   | 'scrimmage'
@@ -334,5 +335,6 @@ export interface RpcMethods {
     | 'update_save'
     | 'webui_get'
     | 'webui_save';
+  Panels: 'mark_coupon';
   State: 'run_task' | 'start' | 'stop';
 }

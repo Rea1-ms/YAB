@@ -523,13 +523,16 @@ layoutTest('settings-config-and-language-layout', async ({
   await click('[aria-controls=config-sweep]');
   for (const width of [1280, 520, 360]) {
     await setViewport(width);
-    assert.equal(await run(`(() => {
+    const orientation = width >= 1280 ? 'vertical' : 'horizontal';
+    await until(`document.querySelector('.config-page [role=tablist]')?.getAttribute('aria-orientation') === '${orientation}'`);
+    const sweep = await run(`(() => {
       const page = document.querySelector('.config-page');
       const selects = Array.from(document.querySelectorAll('#config-sweep .add-row select')).slice(0, 3);
-      const bounds = selects.map(select => select.getBoundingClientRect());
-      return bounds.length === 3 && bounds.every(rect => rect.top === bounds[0].top && rect.width >= 48)
-        && page.scrollWidth <= page.clientWidth;
-    })()`), true);
+      const bounds = selects.map(select => select.getBoundingClientRect().toJSON());
+      return { bounds, overflow: page.scrollWidth - page.clientWidth };
+    })()`);
+    assert.ok(sweep.bounds.length === 3 && sweep.bounds.every(rect => rect.top === sweep.bounds[0].top && rect.width >= 48)
+      && sweep.overflow <= 0, `sweep at ${width}px: ${JSON.stringify(sweep)}`);
   }
   for (const width of [360, 780, 1280]) {
     await setViewport(width);

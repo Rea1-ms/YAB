@@ -30,6 +30,7 @@ SUITES = {
     'restriction': ('develop_tools.test.test_final_restriction_rls', 'develop_tools.test.test_season_schedule'),
     'shop': ('develop_tools.test.test_shop_selection',),
     'drill': ('develop_tools.test.test_joint_firing_drill',),
+    'coupons': ('develop_tools.test.test_redeem_code',),
     'version': ('develop_tools.test.test_launcher_save', 'develop_tools.test.test_version_info',),
     'screenshot': ('develop_tools.test.test_nemu_timing', 'develop_tools.test.test_screenshot_failures',
                    'develop_tools.test.test_device_platform'),
