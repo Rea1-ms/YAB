@@ -47,6 +47,8 @@ export const api = {
     create: (name: string) => request<null>('ConfigScan', 'add', { name }),
     remove: (dir: string) => request<null>('ConfigScan', 'delete', { name: dir }),
   },
+  markCoupon: (dir: string, code: string, redeemed: boolean) =>
+    request<null>(`Panels:${dir}`, 'mark_coupon', { code, redeemed }),
   tasks: {
     start: (dir: string) => request<null>(`State:${dir}`, 'start'),
     stop: (dir: string) => request<null>(`State:${dir}`, 'stop'),

@@ -36,6 +36,7 @@ SUITES = {
     'screenshot': ('develop_tools.test.test_nemu_timing', 'develop_tools.test.test_screenshot_failures',
                    'develop_tools.test.test_device_platform'),
     'infrastructure': ('develop_tools.test.test_offline_runner', 'develop_tools.test.test_task_errors'),
+    'coupons': ('develop_tools.test.test_redeem_code',),
 }
 
 

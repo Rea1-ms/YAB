@@ -6,7 +6,6 @@
   import SectionPanel from '../components/SectionPanel.svelte';
   import {
     calendar,
-    coupons,
     day,
     midnight,
     regions,
@@ -16,14 +15,27 @@
     type Region,
   } from '../game';
   import { t } from '../i18n';
-  import { lastSeen, remember } from '../notices.svelte';
   import { openPanel, pageMemory } from '../page-memory';
-  import { getDirStores } from '../stores';
+  import { connected, getDirStores } from '../stores';
   import { toast } from '../toast';
 
   let { dir }: { dir: string } = $props();
   // svelte-ignore state_referenced_locally
-  const { panels } = getDirStores(dir);
+  const { panels, state: runtime } = getDirStores(dir);
+  const coupons = $derived($panels?.coupons ?? []);
+  const receipts = $derived($panels?.couponReceipts ?? {});
+  let submitting = $state(false);
+  const busy = $derived(!$connected || !$runtime || $runtime.running || submitting);
+  async function redeem() {
+    if (busy) return;
+    submitting = true;
+    try {
+      if ((await api.tasks.run(dir, 'redeem_code')) !== undefined)
+        toast('info', $t('兑换任务已启动，请在主页查看日志'));
+    } finally {
+      submitting = false;
+    }
+  }
   const sections = [
     { id: 'calendar', label: '活动日历' },
     { id: 'coupons', label: '兑换码' },
@@ -45,6 +57,7 @@
     coupons.filter((c) => c.region === region && c.start <= now && c.end > now),
   );
   const expired = $derived(coupons.filter((c) => c.region === region && c.end <= now));
+  const remainingCodes = $derived(available.filter((c) => mismatched || !receipts[c.code]).length);
   const first = $derived(midnight(Math.min(now, ...rows.map((r) => r.start))));
   const last = $derived(midnight(Math.max(now, ...rows.map((r) => r.exchange ?? r.end))) + day);
   const position = (time: number) => (100 * (time - first)) / (last - first);
@@ -244,7 +257,7 @@
   </SectionPanel>
   <SectionPanel id="coupons" active={tab === 'coupons'}>
     <div class="strip">
-      <span>{$t('可兑换')} · {available.length} · {$t('北京时间')}</span>
+      <span>{$t('可兑换')} · {remainingCodes} · {$t('北京时间')}</span>
       {#if region === 'Global'}<a
           class="btn primary"
           href="https://mcoupon.nexon.com/bluearchive"
@@ -254,10 +267,17 @@
           {$t('前往官方兑换')} ↗
         </a>{/if}
     </div>
+    {#if !mismatched && $panels?.couponAndroid && available.length}
+      <div class="strip">
+        <span>{$t('仅支持安卓国际服英文界面，可在调度中启用自动兑换码。')}</span>
+        <button class="btn primary" disabled={busy || !remainingCodes} onclick={redeem}>
+          {$t('自动兑换全部有效码')}
+        </button>
+      </div>
+    {/if}
     {#if !available.length}<div class="card empty">{$t('本服暂无已收录的有效兑换码')}</div>{/if}
     {#each available as c (c.code)}
-      {@const key = `yab.redeemed.${encodeURIComponent(dir)}.${region}.${c.code}`}
-      {@const redeemed = !!lastSeen(key)}
+      {@const status = receipts[c.code]}
       <article class="card coupon">
         <div>
           <code>{c.code}</code>
@@ -267,14 +287,22 @@
         <div class="tools">
           <button class="btn" onclick={() => copy(c.code)}>{$t('复制兑换码')}</button>
           {#if !mismatched}
-            <button
-              class="btn"
-              class:supported={redeemed}
-              aria-pressed={redeemed}
-              onclick={() => remember(key, redeemed ? '' : '1')}
-            >
-              {$t(redeemed ? '已兑换' : '标为已兑换')}
-            </button>
+            {#if status === 'success'}
+              <span class="supported">{$t('兑换成功')}</span>
+            {:else}
+              {#if status === 'pending'}<span class="soon">
+                  {$t('回执待核对，已暂停重试')}
+                </span>{/if}
+              <button
+                class="btn"
+                disabled={busy}
+                class:supported={status === 'manual'}
+                aria-pressed={status === 'manual'}
+                onclick={() => api.markCoupon(dir, c.code, status !== 'manual')}
+              >
+                {$t(status === 'manual' ? '已兑换' : '标为已兑换')}
+              </button>
+            {/if}
           {/if}
         </div>
       </article>
@@ -284,6 +312,15 @@
         <summary>{$t('已过期')} · {expired.length}</summary>
         {#each expired as c (c.code)}
           <div class="strip old">
+            {#if !mismatched && receipts[c.code]}<span>
+                {$t(
+                  receipts[c.code] === 'success'
+                    ? '兑换成功'
+                    : receipts[c.code] === 'manual'
+                      ? '已兑换'
+                      : '回执待核对，已暂停重试',
+                )}
+              </span>{/if}
             <code>{c.code}</code><span>{$t('青辉石')} × {c.reward} · {stamp(c.end - 1000)}</span><a
               href={c.source}
               target="_blank"

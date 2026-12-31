@@ -174,6 +174,16 @@ export interface Panel {
 export interface PanelsData {
   panels: Panel[];
   activity?: { server: string; id: string; revision: string | null };
+  coupons?: {
+    region: string;
+    code: string;
+    reward: number;
+    start: number;
+    end: number;
+    source: string;
+  }[];
+  couponReceipts?: Record<string, 'success' | 'pending' | 'manual'>;
+  couponAndroid?: boolean;
   cards: unknown[];
 }
 

@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
+from core import coupons
 from core.config.config_io import (
     EVENT_SETTINGS,
     KNOWN_EVENTS,
@@ -283,6 +284,7 @@ class BaasService:
             update_signal=owned(self._on_update),
             exit_signal=owned(self._on_exit),
         )
+        task.coupon_signal = owned(lambda name: self.hub.push_full(f'Panels:{name}'))
         return task
 
     def control(self, config, action, params):
@@ -758,12 +760,22 @@ class BaasService:
 
     # ---------- panels / assets ----------
 
+    def mark_coupon(self, config, params):
+        folder = self._usable_profile(config)
+        if self._busy(config):
+            raise ValueError('配置正在运行，请先停止')
+        coupons.mark(folder, params.get('code'), params.get('redeemed'))
+        self.hub.push_full(f'Panels:{config}')
+
     def provide_panels(self, config):
         from server.panels import resolve_schema, switch_cards
         from core.config.config_set import ConfigSet
         self._usable_profile(config)
         cs = ConfigSet(config)
         result = {'panels': resolve_schema(cs), 'cards': switch_cards()}
+        result['coupons'] = coupons.COUPONS
+        result['couponReceipts'] = coupons.receipts(cs.config_dir)
+        result['couponAndroid'] = cs.server_mode == 'Global' and cs.config.server != 'Steam国际服'
         activity = cs.static_config.current_game_activity.get(cs.server_mode)
         if activity:
             stages = Path('src/explore_task_data/activities') / f'{activity}.json'

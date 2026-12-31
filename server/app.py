@@ -118,6 +118,7 @@ def register_topics(hub: Hub, service: BaasService):
     register_write('ConfigScan', 'rename',
                      lambda _config, params: service.config_rename(params['config'], params['name'], params.get('revision')))
 
+    register_write('Panels', 'mark_coupon', service.mark_coupon)
     register_write('ConfigArg', 'set', service.config_set)
     register_write('ConfigArg', 'set_fields', service.config_set_fields)
     register_write('ConfigArg', 'set_sweep', service.set_sweep)

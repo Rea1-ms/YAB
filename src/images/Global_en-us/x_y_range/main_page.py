@@ -1,6 +1,14 @@
 prefix = "main_page"
 path = "main_page"
 x_y_range = {
+    'coupon-menu': (1210, 21, 1243, 51),
+    'coupon-menu-title': (563, 165, 720, 203),
+    'coupon-account': (665, 238, 838, 282),
+    'coupon-heading': (570, 117, 706, 151),
+    'coupon-label': (326, 295, 409, 338),
+    'coupon-button': (840, 295, 942, 339),
+    'coupon-web': (480, 93, 796, 141),
+    'coupon-close': (1159, 95, 1196, 135),
     'play-ready': (118, 428, 230, 472),
     'play-update': (118, 418, 230, 460),
     'play-listing': (36, 182, 340, 272),

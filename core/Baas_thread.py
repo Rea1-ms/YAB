@@ -45,6 +45,7 @@ func_dict = {
     'create': module.create.implement,
     'explore_normal_task': module.explore_tasks.explore_task.explore_normal_task,
     'explore_hard_task': module.explore_tasks.explore_task.explore_hard_task,
+    'redeem_code': module.redeem_code.implement,
     'mail': module.mail.implement,
     'main_story': module.main_story.implement,
     'event_recap_story': module.event_recap_story.implement,
@@ -123,6 +124,7 @@ class Baas_thread:
         self.button_signal = button_signal
         self.update_signal = update_signal
         self.exit_signal = exit_signal
+        self.coupon_signal = None
         self.stage_data = {}
         self.activity_name = None
         self.control = None

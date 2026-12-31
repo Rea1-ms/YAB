@@ -165,22 +165,3 @@ export function targets(
     panels.panels.some((p) => p.id === link.panel && p.page === link.page),
   );
 }
-
-export const coupons = [
-  {
-    region: 'Global',
-    code: 'SNOWYTEAPARTY26',
-    reward: 300,
-    start: beijing('2026-12-25T09:00'),
-    end: beijing('2026-12-31T23:00'),
-    source: 'https://forum.nexon.com/bluearchive-en/board_view?board=3028&thread=3609682',
-  },
-  {
-    region: 'Global',
-    code: 'HANAWOTADOTTE',
-    reward: 600,
-    start: beijing('2026-10-23T18:00'),
-    end: beijing('2026-11-09T23:00'),
-    source: 'https://forum.nexon.com/bluearchive-en/board_view?board=3218&thread=3567607',
-  },
-];
