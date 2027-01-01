@@ -1,0 +1,46 @@
+name: WebUI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # Same-repository branches already run on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.11
+      - run: pnpm -C webapp install --frozen-lockfile
+      - name: Static checks, unit tests and generated contracts
+        if: runner.os == 'Linux'
+        run: pnpm -C webapp run verify
+      - name: Backend WebUI regressions
+        if: runner.os == 'Linux'
+        run: pnpm -C webapp run verify:backend
+      - name: Install desktop dependencies
+        if: runner.os == 'Windows'
+        run: pnpm -C desktop install --frozen-lockfile
+      - name: Desktop and page regressions
+        if: runner.os == 'Windows'
+        run: pnpm -C desktop test

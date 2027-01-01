@@ -1,10 +1,15 @@
 'use strict';
 
+if (!process.versions.node.startsWith('24.')) {
+  throw new Error(`桌面构建需要 Node.js 24，当前版本为 ${process.version}`);
+}
+
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+require('./cache-root.cjs').configureToolCache();
 const { build, Platform, Arch } = require('electron-builder');
-const { cache, prepareBuildInput } = require('./build-inputs.cjs');
+const { prepareBuildInput } = require('./build-inputs.cjs');
 const { prepareInstallerProgress, installerTemplateRoot } = require('./installer-progress.cjs');
 const { updateConfig, installerName, createUpdateManifest } = require('./update-config.cjs');
 
@@ -62,8 +67,6 @@ async function main() {
   const release = ciCommit
     ? path.join(projectDir, 'release', 'ci', ciCommit, variant)
     : path.join(projectDir, 'release', id);
-  process.env.ELECTRON_BUILDER_CACHE ||= path.join(cache, 'electron-builder');
-  process.env.ELECTRON_CACHE ||= path.join(cache, 'electron');
   const { backend, application } = await prepareBuildInput('backend', ['--uv', uvPath, '--mode', lite ? 'online' : 'offline',
     ...(systemUv ? ['--system-uv'] : [])], python);
   const staging = path.join(projectDir, 'build', 'staging');

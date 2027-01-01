@@ -4,11 +4,9 @@ import asyncio
 import io
 import json
 import os
-import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -18,6 +16,7 @@ from server.hub import Hub
 from server.plugins.errors import PluginError
 from server.service import BaasService
 from develop_tools.test import test_webui_access as access
+from develop_tools.test_output import new_test_directory
 
 
 class ActivityTakeoverTests(unittest.TestCase):
@@ -49,10 +48,8 @@ class ActivityTakeoverTests(unittest.TestCase):
 
 class WebPluginTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        env = patch.dict(os.environ, {'YAB_CONFIG_DIR': tmp.name, 'YAB_DATA_DIR': tmp.name})
+        self.root = new_test_directory(self, 'webui-plugins-')
+        env = patch.dict(os.environ, {'YAB_CONFIG_DIR': str(self.root), 'YAB_DATA_DIR': str(self.root)})
         env.start()
         self.addCleanup(env.stop)
         for name in ('first', 'second'):

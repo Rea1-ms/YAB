@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
+from core import coupons
 from core.config.config_io import (
     EVENT_SETTINGS,
     KNOWN_EVENTS,
@@ -283,6 +284,7 @@ class BaasService:
             update_signal=owned(self._on_update),
             exit_signal=owned(self._on_exit),
         )
+        task.coupon_signal = owned(lambda name: self.hub.push_full(f'Panels:{name}'))
         return task
 
     def control(self, config, action, params):
@@ -712,7 +714,24 @@ class BaasService:
         with config_lock:
             read_main_config(folder / 'config.json')
             events, _ = read_events(folder / 'event.json')
-        return [event for event in events if event['func_name'] in KNOWN_EVENTS]
+        return [dict(event, _revision=self._event_revision(config, event))
+                for event in events if event['func_name'] in KNOWN_EVENTS]
+
+    @staticmethod
+    def _event_revision(config, event):
+        payload = json.dumps([config, event], sort_keys=True, separators=(',', ':'))
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+    def _write_events(self, config, edit):
+        path = self._usable_profile(config) / 'event.json'
+        try:
+            update_events(path, lambda events: edit(path, events), guard_file=True)
+        except RevisionConflict:
+            result = {'conflict': self.provide_event_config(config)}
+        else:
+            result = None
+        self.hub.push_full(f'EventConfig:{config}')
+        return result
 
     # ---------- event rpcs ----------
 
@@ -722,41 +741,54 @@ class BaasService:
         if (not isinstance(func_name, str) or func_name not in KNOWN_EVENTS
                 or not isinstance(patch, dict) or patch.keys() - EVENT_SETTINGS):
             raise ValueError('调度任务或设置字段不合法')
-        path = self._usable_profile(config) / 'event.json'
 
-        def edit(events):
+        def edit(path, events):
             for event in events:
                 if event['func_name'] == func_name:
+                    if params.get('revision') != self._event_revision(config, event):
+                        raise RevisionConflict('调度任务已变化')
                     updated = {**event, **patch}
                     validate_event_settings(path, updated)
+                    if updated == event:
+                        return False
                     event.update(patch)
                     return True
             raise ValueError('调度任务不存在')
 
-        update_events(path, edit)
-        self.hub.push_full(f'EventConfig:{config}')
+        return self._write_events(config, edit)
 
     def event_enable_all(self, config, params):
-        self._set_all_events(config, 'enabled', bool(params.get('enabled', True)))
+        enabled = params.get('enabled', True)
+        if type(enabled) is not bool:
+            raise ValueError('调度任务启用状态不合法')
+        return self._set_all_events(config, params, 'enabled', enabled)
 
-    def event_refresh_all(self, config, _params):
-        self._set_all_events(config, 'next_tick', int(time.time()))
+    def event_refresh_all(self, config, params):
+        return self._set_all_events(config, params, 'next_tick', int(time.time()))
 
-    def _set_all_events(self, config, key, value):
-        path = self._usable_profile(config) / 'event.json'
-
-        def edit(events):
+    def _set_all_events(self, config, params, key, value):
+        def edit(_path, events):
+            current = {event['func_name']: self._event_revision(config, event)
+                       for event in events if event['func_name'] in KNOWN_EVENTS}
+            if params.get('revisions') != current:
+                raise RevisionConflict('调度任务已变化')
             changed = False
             for event in events:
-                if event['func_name'] in KNOWN_EVENTS and event[key] != value:
+                if event['func_name'] in current and event[key] != value:
                     event[key] = value
                     changed = True
             return changed
 
-        update_events(path, edit)
-        self.hub.push_full(f'EventConfig:{config}')
+        return self._write_events(config, edit)
 
     # ---------- panels / assets ----------
+
+    def mark_coupon(self, config, params):
+        folder = self._usable_profile(config)
+        if self._busy(config):
+            raise ValueError('配置正在运行，请先停止')
+        coupons.mark(folder, params.get('code'), params.get('redeemed'))
+        self.hub.push_full(f'Panels:{config}')
 
     def provide_panels(self, config):
         from server.panels import resolve_schema, switch_cards
@@ -764,6 +796,8 @@ class BaasService:
         self._usable_profile(config)
         cs = ConfigSet(config)
         result = {'panels': resolve_schema(cs), 'cards': switch_cards()}
+        result['couponReceipts'] = coupons.receipts(cs.config_dir)
+        result['couponAndroid'] = cs.server_mode == 'Global' and cs.config.server != 'Steam国际服'
         activity = cs.static_config.current_game_activity.get(cs.server_mode)
         if activity:
             stages = Path('src/explore_task_data/activities') / f'{activity}.json'

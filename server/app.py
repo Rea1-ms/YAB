@@ -118,6 +118,7 @@ def register_topics(hub: Hub, service: BaasService):
     register_write('ConfigScan', 'rename',
                      lambda _config, params: service.config_rename(params['config'], params['name'], params.get('revision')))
 
+    register_write('Panels', 'mark_coupon', service.mark_coupon)
     register_write('ConfigArg', 'set', service.config_set)
     register_write('ConfigArg', 'set_fields', service.config_set_fields)
     register_write('ConfigArg', 'set_sweep', service.set_sweep)
@@ -182,6 +183,19 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             return JSONResponse([], status_code=400)
         return JSONResponse(await asyncio.to_thread(hub.journal.tail), headers={'Cache-Control': 'no-store'})
 
+    from core.coupons import catalog
+    from server.game_calendar import GameCalendar
+    calendar = GameCalendar()
+
+    async def game_coupons(_request):
+        return JSONResponse(await asyncio.to_thread(catalog.refresh), headers={'Cache-Control': 'no-store'})
+
+    async def game_calendar(request):
+        region = request.path_params['region']
+        if region not in calendar.sources:
+            return JSONResponse({}, status_code=404)
+        return JSONResponse(await calendar.get(region), headers={'Cache-Control': 'no-store'})
+
     async def health(_request):
         return JSONResponse({'status': 'ok', 'version': get_version(),
                              'ocr_ready': service.ocr_ready, 'ocr_error': service.ocr_error})
@@ -243,6 +257,8 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
         Route('/api/plugins/{command}', plugin_endpoint(service), methods=['POST']),
         WebSocketRoute('/api/ws', ws_server.endpoint),
         Route('/api/diagnostics', diagnostics),
+        Route('/api/game-calendar/{region}', game_calendar),
+        Route('/api/game-coupons', game_coupons),
         Route('/api/health', health),
         Route('/api/desktop-shortcuts', desktop_shortcuts, methods=['POST']),
         Route('/api/desktop-update', desktop_update, methods=['POST']),

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+pnpm -C webapp run verify
+pnpm -C webapp run verify:backend
+if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+    exec xvfb-run -a pnpm -C desktop run test:web
+fi
+exec pnpm -C desktop run test:web

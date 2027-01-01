@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# 构建和草稿上传共用同一份检出目录及制品。
+concurrency:
+  group: yab-windows-build
+  cancel-in-progress: false
+
 jobs:
   build:
     if: (forgejo.ref == 'refs/heads/master' || startsWith(forgejo.ref, 'refs/tags/v')) && !forgejo.event.deleted
@@ -70,6 +75,10 @@ jobs:
           git checkout --detach $commit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          $nodeVersion = node --version
+          if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.\d+\.\d+$') {
+            throw "构建账号需要 Node.js 24，当前版本为 $nodeVersion。"
+          }
           uv sync --locked --python 3.11
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

@@ -5,15 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { prepareInstallerProgress } = require('../installer-progress.cjs');
+const { installerTools, prepareInstallerProgress } = require('../installer-progress.cjs');
 const { instrument, evidence, verifyFault } = require('./scope-evidence.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories(['navigation-*.txt', 'navigation-*.json']);
 
 test('uninstall confirms the data choice after scope selection and preserves it across Back', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const cache = path.resolve(__dirname, '../build/cache/electron-builder');
-  const [compiler] = await Array.fromAsync(fs.glob('nsis-*/*/makensis.exe', { cwd: cache }));
+  const { compiler } = await installerTools();
   if (!compiler) return t.skip('Build the desktop installer once to populate the NSIS cache.');
   const scratch = await newTestDirectory('uninstall-navigation-');
   const observed = path.join(scratch, 'observed.nsh');
@@ -276,7 +275,7 @@ SectionEnd
 `.replaceAll('@{', '${'));
   const execute = (command, args, env = process.env) =>
     execFileSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 30000, env });
-  execute(path.join(cache, compiler), ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
+  execute(compiler, ['/WX', '/V2', '/INPUTCHARSET', 'UTF8', source]);
   execute(generator, ['/S']);
   for (const [scope, forced] of [['none', ''], ['user', 'machine'], ['machine', 'user']]) {
     const id = '-reject-' + scope;

@@ -246,12 +246,8 @@ def handle_global_main_page_overlay(self, before_reaction=None):
         feature, click = 'main_page_request-failed-10010', (640, 505)
     elif image.compare_image(self, _UPDATE_NOTICE_SCHEDULE):
         feature, click = _UPDATE_NOTICE_SCHEDULE, (1173, 75)
-    # Recognize startup promotions by the footer icon and click the fixed close
-    # position. The close icon can vary with the banner artwork.
-    elif (image.compare_image(self, 'main_page_startup-promo-dismiss')
-            or image.compare_image(self, 'main_page_startup-promo-dismiss-2')
-            or image.compare_image(self, 'main_page_startup-promo-dismiss-light')
-            or image.compare_image(self, 'main_page_startup-promo-dismiss-dark')):
+    # The schedule has the same footer. Read it first; the X varies by banner.
+    elif image.match_startup_promo(self):
         feature, click = 'main_page_startup-promo-dismiss', (1173, 75)
     # The news list and article view select different toolbar icons.
     elif ((image.compare_image(self, 'main_page_news-webview')

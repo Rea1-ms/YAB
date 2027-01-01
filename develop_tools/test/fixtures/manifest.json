@@ -652,6 +652,28 @@
         ]
       ]
     },
+    "global_startup_promo_new_year": {
+      "path": "global_startup_promo_new_year.png",
+      "sha256": "477b04b076cbb609d0040e9ee1ad97c8260370f4f3569cc81fd88a5b16ebe2e0",
+      "size": [1264, 711],
+      "scene": "国际服新年赠礼活动提示，浅蓝色底栏",
+      "server": "Global",
+      "kind": "redacted_capture",
+      "used_by": [
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_year_promotion_retries_until_home",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_year_promotion_interrupts_arena_navigation",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_promotion_requires_a_visible_check_in_the_footer"
+      ],
+      "source": {
+        "description": "英文投屏窗口截图，裁去窗口边框，保持投屏原尺寸，遮盖右上角账号信息。",
+        "sha256": "9bfa67313ef17f4bebdce4537c2f07b6a03a20fcbb8cb036e2462c15334dac22",
+        "crop": [1, 38, 1265, 749],
+        "registered_on": "2027-01-01",
+        "captured_on": "2027-01-01",
+        "language": "en-us"
+      },
+      "redactions": [[1080, 0, 1264, 35], [1200, 35, 1264, 95]]
+    },
     "global_startup_promo_preregistration": {
       "path": "global_startup_promo_preregistration.png",
       "sha256": "f6f34a2ff29767169d681869a7ad373e353d860c54e4192687c605ca28dbdb21",
@@ -912,6 +934,7 @@
       "kind": "redacted_capture",
       "used_by": [
         "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_product_notice_retries_close_until_home",
+        "develop_tools.test.test_main_page_popups.MainPagePopupTests.test_new_year_promotion_retries_until_home",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_reported_home_is_recognized_through_native_capture",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_reference_rgb_and_yab_bgr_preserve_the_same_colors",
         "develop_tools.test.test_screenshot_failures.ScreenshotFailureTests.test_adb_nc_home_colors_match_png_for_supported_pixel_formats"

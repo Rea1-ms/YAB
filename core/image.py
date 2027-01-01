@@ -70,6 +70,28 @@ def search_in_area(self, name, area=(0, 0, 1280, 720), threshold=0.8, rgb_diff=2
     return upper_left
 
 
+def match_startup_promo(self):
+    """Locate the white checkmark independently of the banner color and language."""
+    template = position.image_dic[self.identifier].get('main_page_startup-promo-dismiss-2')
+    if template is None:
+        return False
+    # Different banners shift the checkmark a few pixels. Exclude the label and
+    # trim the template's outer background before comparing local contrast.
+    footer = screenshot_cut(self, (80, 626, 124, 666))
+    if self.ratio != 1:
+        footer = cv2.resize(footer, (44, 40), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(footer, cv2.COLOR_BGR2GRAY)
+    icon = cv2.cvtColor(template[3:-3, 3:-3], cv2.COLOR_BGR2GRAY)
+    scores = cv2.matchTemplate(gray, icon, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (x, y) = cv2.minMaxLoc(scores)
+    if score < 0.88:
+        return False
+    # Normalized correlation alone also accepts faint traces during transitions.
+    h, w = icon.shape
+    low, high, _, _ = cv2.minMaxLoc(gray[y:y+h, x:x+w])
+    return high >= 160 and high - low >= 16
+
+
 def match_scaled_icon(self, name, area, scales, threshold, rgb_diff):
     """Look for a web view icon inside a bounded region, in game coordinates."""
     template = position.image_dic[self.identifier].get(name)

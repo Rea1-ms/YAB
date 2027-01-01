@@ -1,5 +1,4 @@
+engineStrict: true
+
 packages:
   - '.'
-
-allowBuilds:
-  esbuild: true

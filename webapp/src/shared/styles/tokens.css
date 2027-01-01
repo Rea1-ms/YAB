@@ -1,0 +1,149 @@
+/* 主题色及状态。按用途定义前景、背景和边框，日志级别沿用现有编号。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel2: #1d212b;
+  --border: #262b36;
+  --track: #2c3242;
+  --track-hover: #3a4257;
+  --text: #e6e6e6;
+  --muted: #8a93a5;
+  --faint: #828da1;
+  --accent: #7aa2f7;
+  --on-accent: var(--bg);
+  --accent-hover: color-mix(in srgb, var(--accent) 4%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 35%, transparent);
+  --active-tab: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --active-directory: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  --ok: #9ece6a;
+  --warning: #e0af68;
+  --danger: #f7768e;
+  --ok-soft: color-mix(in srgb, var(--ok) 8%, transparent);
+  --ok-border: color-mix(in srgb, var(--ok) 30%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 8%, transparent);
+  --warning-border: color-mix(in srgb, var(--warning) 30%, transparent);
+  --danger-soft: color-mix(in srgb, var(--danger) 8%, transparent);
+  --danger-border: color-mix(in srgb, var(--danger) 30%, transparent);
+  --danger-hover: color-mix(in srgb, var(--danger) 12%, transparent);
+  --error-bg: #a8465020;
+  --error-border: #a8465080;
+  --error-text: #f2a3aa;
+  --unread: #ff5864;
+  --attention: #ffa53d;
+  --l1: #9aa5b8;
+  --l2: var(--warning);
+  --l3: var(--danger);
+  --l4: #bb9af7;
+  --backdrop: rgba(0, 0, 0, 0.55);
+  --menu-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  --toast-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  --modal-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+
+  /* 排版 */
+  --font-sans: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  --font-size-micro: 10px;
+  --font-size-tiny: 11px;
+  --font-size-caption: 12px;
+  --font-size-detail: 12.5px;
+  --font-size-control: 13px;
+  --font-size-body: 14px;
+  --font-size-subtitle: 15px;
+  --font-size-title: 16px;
+  --font-size-display: 22px;
+  --font-size-page: 23px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-strong: 650;
+  --weight-bold: 700;
+  --line-body: 1.5;
+  --line-page: 28px;
+
+  /* 间距和圆角 */
+  --space-2: 2px;
+  --space-3: 3px;
+  --space-4: 4px;
+  --space-5: 5px;
+  --space-6: 6px;
+  --space-7: 7px;
+  --space-8: 8px;
+  --space-9: 9px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-13: 13px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-control: 6px;
+  --radius-md: 7px;
+  --radius-panel: 8px;
+  --radius-lg: 9px;
+  --radius-card: 10px;
+  --radius-pill: 999px;
+  --radius-circle: 50%;
+
+  /* Svelte 过渡直接使用毫秒数，CSS 使用带单位的时长。 */
+  --duration-fast: 140ms;
+  --duration-control: 150ms;
+  --duration-normal-ms: 180;
+  --duration-normal: calc(var(--duration-normal-ms) * 1ms);
+  --ease-page: cubic-bezier(0.2, 0.65, 0.3, 1);
+
+  /* 输入框、按钮和弹出菜单 */
+  --control-height-xs: 24px;
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height: 34px;
+  --control-height-lg: 36px;
+  --control-padding: var(--space-6) var(--space-10);
+  --control-disabled-opacity: 0.45;
+  --control-border: 1px solid var(--border);
+  --focus-ring: 2px solid var(--accent);
+  --focus-inset: -2px;
+  --switch-width: 40px;
+  --switch-height: 22px;
+  --switch-thumb: 16px;
+  --switch-thumb-on: #fff;
+  --menu-radius: var(--radius-panel);
+  --menu-padding: var(--space-4);
+  --menu-background: var(--panel2);
+  --menu-item-radius: var(--radius-sm);
+  --menu-item-padding: var(--space-6) var(--space-9);
+  --menu-item-height: var(--control-height);
+  --menu-item-highlight: var(--panel);
+  --menu-motion: var(--duration-fast) ease;
+  --menu-transition:
+    opacity var(--menu-motion), display var(--menu-motion) allow-discrete,
+    overlay var(--menu-motion) allow-discrete;
+
+  /* 页面、标题栏和分栏 */
+  --page-padding: clamp(var(--space-12), 2vw, var(--space-24));
+  --page-card-gap: var(--space-12);
+  --page-header-position: sticky;
+  --card-padding: clamp(var(--space-14), 2vw, var(--space-20));
+  --section-nav-width: 180px;
+  --section-aux-width: 280px;
+  --section-column-gap: var(--space-32);
+}
+
+@media (max-height: 440px) {
+  :root {
+    --page-header-position: static;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-control: 0ms;
+    --duration-normal-ms: 0;
+  }
+}

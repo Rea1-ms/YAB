@@ -109,6 +109,18 @@ EVENT_DEFAULT_CONFIG = """
     "post_task": []
   },
   {
+    "enabled": false,
+    "priority": 2,
+    "interval": 0,
+    "daily_reset": [[10, 0, 0], [20, 0, 0]],
+    "next_tick": 0,
+    "event_name": "自动兑换码",
+    "func_name": "redeem_code",
+    "disabled_time_range": [],
+    "pre_task": [],
+    "post_task": []
+  },
+  {
     "enabled": true,
     "priority": 4,
     "interval": 0,

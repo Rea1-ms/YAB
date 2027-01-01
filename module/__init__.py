@@ -16,6 +16,7 @@ from module import final_restriction_rls
 from module import joint_firing_drill
 from module import lesson
 from module import mail
+from module import redeem_code
 from module import main_story
 from module import event_recap_story
 from module import mini_story

@@ -31,7 +31,7 @@ function holdNextName() {
   };
 }
 
-async function checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite }) {
+async function checkRenameReplies({ run, until, click, rename, cancelRename, read, peer, changeAddress, localWrite, externalName }) {
   const dialog = 'dialog[open]';
   const previousSecond = (await read('second')).name;
   async function route(dir) {
@@ -91,13 +91,16 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
 
   for (const [name, action] of [
     ['192.0.2.33', 'button'], ['old keyboard', 'key'], ['old keep', 'keep'], ['old same', 'reopen'],
-    ['old stale', 'conflict'], ['reject rename', 'error'], ['old submit', 'submit']
+    ['old stale', 'merge'], ['reject rename', 'error'], ['old submit', 'submit']
   ]) {
     await route('account');
     const before = (await read('account')).name;
     await rename(name);
-    if (action === 'conflict') await changeAddress('192.0.2.71');
-    const status = ['conflict', 'error'].includes(action) ? action : 'ack';
+    if (action === 'merge') {
+      await changeAddress('192.0.2.71');
+      await until('document.querySelector("#adbIP").value === "192.0.2.71"');
+    }
+    const status = action === 'error' ? action : 'ack';
     const releaseOld = await submit('account', name, status);
     await route('second');
     if (action === 'reopen') await route('account');
@@ -123,29 +126,40 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
     const expected = status === 'ack' ? name : before;
     await checkFiles(expected, action === 'submit' ? 'second only' : previousSecond);
     await route('account');
-    if (action === 'conflict') {
-      await until('!!document.querySelector("aside[role=alert] .primary")');
-      await click('aside[role=alert] button:not(.primary)');
+    if (action === 'merge') {
       await until('document.querySelector("#adbIP")?.value === "192.0.2.71"');
     }
     assert.equal(await run('document.querySelector(".cfg-block select").selectedOptions[0].textContent'),
       expected + '（account）');
     assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
   }
+  // A stale reply arriving after navigation belongs only to its original profile.
+  await rename('held conflict');
+  await externalName('outside rename');
+  const releaseConflict = await submit('account', 'held conflict', 'conflict');
+  await route('second');
+  await rename('second unaffected');
+  await releaseConflict();
+  await checkDialog('second unaffected', false);
+  await cancelRename(false);
+  await route('account');
+  await until('!!document.querySelector("aside[role=alert] .primary")');
+  await click('aside[role=alert] button:not(.primary)');
+  assert.equal((await read('account')).name, 'outside rename');
+  assert.equal((await read('second')).name, 'second only');
   // A later input belongs to a different draft even when it edits the same key.
   await run("location.hash = '#/account/advanced'");
   await until('!!document.querySelector(".adv-row")');
   const field = `[...document.querySelectorAll('.adv-row')].find(r =>
-    r.querySelector('.k').firstChild.textContent.trim() === 'name').querySelector('input')`;
+    r.querySelector('.k label').textContent.trim() === 'name').querySelector('input')`;
   const releaseForm = await submit('account', 'old form', 'ack', field);
   await typeName(field, 'later input', true);
   await changeAddress('192.0.2.72');
   await releaseForm();
-  await until('!!document.querySelector("aside[role=alert] .primary")');
-  assert.equal(await run(field + '.value'), 'later input');
-  await checkFiles('old form', 'second only');
-  await click('aside[role=alert] button:not(.primary)');
-  await until(`${field}.value === 'old form'`);
+  await localWrite('set', p => p.value === 'later input');
+  await until(`${field}.value === 'later input' && !document.querySelector('aside[role=alert]')`);
+  await checkFiles('later input', 'second only');
+  assert.equal((await read('account')).adbIP, '192.0.2.72');
 
   await route('account');
   await rename('first submit');
@@ -177,8 +191,9 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
     await rename();
     await checkDialog(visible, false);
     await typeName(nameInput, next);
+    let latest = written;
     if (external) {
-      await changeAddress('192.0.2.84');
+      latest = (await changeAddress('192.0.2.84')).result.snapshot._revision;
       await checkFiles(visible, other);
     }
     if (queued) {
@@ -191,31 +206,27 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
       await click(submitButton);
     }
     const reply = await localWrite('set', p => p.value === next);
-    const matches = failed || reply.params.revision === written;
+    const matches = failed || reply.params.revision === latest;
     console.log('REOPEN', first, visible, next, queued, reply.result.type, 'matching revision', matches);
     assert.equal(matches, true);
-    assert.equal(reply.result.type, external ? 'conflict' : 'ack');
+    assert.equal(reply.result.type, 'ack');
     await until('!document.querySelector("dialog[open]")');
     if (external) {
-      await until('!!document.querySelector("aside[role=alert] .primary")');
-      await click('aside[role=alert] summary');
-      const warning = await run('document.querySelector("aside[role=alert]").innerText');
-      assert.ok(warning.includes(next) && warning.includes(visible));
       assert.equal(reply.result.snapshot.adbIP, '192.0.2.84');
-      await checkFiles(visible, other);
       assert.equal((await read('account')).adbIP, '192.0.2.84');
-      await click('aside[role=alert] button:not(.primary)');
-      await until('document.querySelector("#adbIP").value === "192.0.2.84"');
-    } else {
-      await checkFiles(next, other);
-      await until(`document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${next}（account）'`);
-      assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
     }
+    await checkFiles(next, other);
+    await until(`document.querySelector('.cfg-block select').selectedOptions[0].textContent === '${next}（account）'`);
+    assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
   }
 
   await reopened('earlier', 'later', false);
   await reopened('early queued', 'later queued', true);
-  await reopened('later queued', 'after same name', true);
+  await rename('later queued');
+  await click(submitButton);
+  await until('!document.querySelector("dialog[open]")');
+  await checkFiles('later queued', 'second only');
+  await reopened('another queued', 'after same name', true);
   await reopened('reject rename', 'after rejection', false);
   await reopened('before peer', 'stale later', false, true);
 
@@ -304,11 +315,13 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
   await typeName("document.querySelector('.adv-row textarea')", '["other draft"]');
   await revert(original);
   await changeAddress('192.0.2.87');
-  await until('!!document.querySelector("aside[role=alert]")');
+  await until(`${field.replace("'name'", "'adbIP'")}.value === '192.0.2.87'`);
+  assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
+  await route('account');
+  await advanced();
   assert.equal(await run('document.querySelector(".adv-row textarea").value'), '["other draft"]');
   assert.equal(await run('window.textWrites.length'), 1);
-  await click('aside[role=alert] button:not(.primary)');
-  await until('!document.querySelector("aside[role=alert]")');
+  await run(`document.querySelector('.adv-row textarea').parentElement.querySelector('button:last-child').click()`);
 
   // The original value now represents a real change because a write is in flight.
   const releaseWrite = await submit('account', 'pending name', 'ack', field);
@@ -363,11 +376,12 @@ async function checkRenameReplies({ run, until, click, rename, cancelRename, rea
   await reject();
   await run(field + '.blur()');
   await changeAddress('192.0.2.91');
-  await until('!!document.querySelector("aside[role=alert]")');
+  await until(`${addressField}.value === '192.0.2.91'`);
+  assert.equal(await run('!!document.querySelector("aside[role=alert]")'), false);
   assert.equal(await run(field + '.value'), 'reject rename');
   assert.equal((await read('account')).name, 'pending dialog');
   assert.equal(await run('window.textWrites.length'), count + 1);
-  await click('aside[role=alert] button:not(.primary)');
+  await revert('pending dialog');
   await until(`${field}.value === 'pending dialog'`);
   console.log('REVERT_REJECTION_OK');
   console.log('TEXT_REVERT_OK');

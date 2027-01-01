@@ -5,10 +5,11 @@ import threading
 
 _PRIVATE = re.compile(
     r'(?i)(?:password|passwd|pwd|passphrase|secret|token|cookie|authorization|bearer|basic\s+|'
-    r'api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|sessionid|'
-    r'push_\w+|proxy|chat_id|(?:user_?id|group_id|corp_?id|device_keys?|pushkey|sckey|apikey)\b["\x27]?\s*[:=]|密码|令牌|密钥|凭据|口令|'
-    r'\b(?:key|auth|config|headers|params|配置)\b["\x27]?\s*[:=]|'
-    r'(?:https?|socks5?|wss?|ftp)://|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8})'
+    r'api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|webhook|sctkey|credential|session[_-]?id|'
+    r'push_\w+|proxy|chat_id|密码|令牌|密钥|凭据|口令|'
+    r'(?:\b[\w-]*(?:keys?|url)|\b(?:auth|config|headers?|params|sign|ciphertext|endpoint|'
+    r'user(?:name|_?id)?|group_id|corp_?id|agent_?id|openid|touser|qq|email|from|to)\b|配置)["\x27]?\s*[:=：]|'
+    r'(?:https?|socks5?h?|wss?|ftp)://|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|sk-)[\w-]{8})'
 )
 _CONTROL = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]|[\x00-\x08\x0b-\x1f\u200b-\u200f\ufeff]')
 
@@ -19,8 +20,8 @@ _lock = threading.Lock()
 
 _PARAM = re.compile(
     r'(?i)(?:.*(?:password|passwd|passphrase|token|secret|key|keys|webhook|proxy|url)|'
-    r'headers?|cookie|authorization|bearer|sign|ciphertext|credential|pwd|endpoint|'
-    r'user(?:name|_?id)?|group_id|chat_id|corp_?id|agentid|openid|touser|qq|email|from|to)'
+    r'headers?|cookie|authorization|bearer|sign|ciphertext|credential|pwd|endpoint|session[_-]?id|'
+    r'user(?:name|_?id)?|group_id|chat_id|corp_?id|agent_?id|openid|touser|qq|email|from|to)'
 )
 
 
@@ -38,10 +39,8 @@ def remember_private(data):
 
     with _lock:
         for key, value in data.items():
-            if key == 'push_onepush':
-                _values.update(collect(value))
-            elif key.startswith('push_') or _PARAM.fullmatch(key):
-                _values.update(collect(value, True))
+            private = key != 'push_onepush' and (key.startswith('push_') or bool(_PARAM.fullmatch(key)))
+            _values.update(collect(value, private))
 
 
 def _clean(value):

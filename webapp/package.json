@@ -1,33 +1,39 @@
 {
   "name": "yab-webapp",
   "private": true,
-  "version": "0.0.8",
+  "version": "0.0.9",
   "type": "module",
   "engines": {
-    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "test": "node --test test/*.test.mjs",
+    "build": "node build.mjs",
+    "cache:status": "node ../desktop/cache.cjs status",
+    "cache:prune": "node ../desktop/cache.cjs prune",
+    "cache:clean": "node ../desktop/cache.cjs clean",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "format": "prettier --write src index.html package.json tsconfig.json vite.config.ts svelte.config.js eslint.config.js prettier.config.js",
-    "format:check": "prettier --check src index.html package.json tsconfig.json vite.config.ts svelte.config.js eslint.config.js prettier.config.js",
-    "lint": "eslint src vite.config.ts svelte.config.js eslint.config.js prettier.config.js --max-warnings 0",
-    "verify": "pnpm run format:check && pnpm run lint && pnpm run check"
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "format": "oxfmt --write src index.html package.json tsconfig.json vite.config.ts svelte.config.js check-templates.mjs checks test/templates.test.mjs .oxfmtrc.json .oxlintrc.json",
+    "format:check": "oxfmt --check src index.html package.json tsconfig.json vite.config.ts svelte.config.js check-templates.mjs checks test/templates.test.mjs .oxfmtrc.json .oxlintrc.json",
+    "lint": "oxlint --deny-warnings src vite.config.ts svelte.config.js check-templates.mjs checks test/templates.test.mjs && node check-templates.mjs",
+    "check:types": "uv run --directory .. --locked python -B develop_tools/generate_webapp_types.py --check",
+    "verify": "pnpm run format:check && pnpm run lint && pnpm run check && pnpm run test && pnpm run check:types",
+    "verify:backend": "node ../desktop/build-inputs.cjs && uv run --directory .. --locked python -B -m unittest discover -s develop_tools/test -p \"test_webui_*.py\" && uv run --directory .. --locked python -B -m unittest develop_tools.test.test_generate_webapp_types develop_tools.test.test_schedule_revisions develop_tools.test.test_diagnostics desktop.test.cache_test desktop.test.bundle_test",
+    "verify:all": "pnpm run verify && pnpm run verify:backend && pnpm -C ../desktop test"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "eslint": "^9.39.5",
-    "eslint-plugin-svelte": "^3.24.1",
-    "globals": "^17.14.0",
-    "prettier": "^3.10.1",
-    "prettier-plugin-svelte": "^4.2.0",
-    "svelte": "^5.57.3",
-    "svelte-check": "^4.1.4",
-    "typescript": "~5.6.3",
-    "typescript-eslint": "^8.74.0",
-    "vite": "^8.3.5"
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "css-tree": "^3.2.1",
+    "mdn-data": "^2.39.0",
+    "oxfmt": "~0.85.0",
+    "oxlint": "^1.100.0",
+    "periscopic": "^4.0.3",
+    "svelte": "^5.64.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6"
   }
 }

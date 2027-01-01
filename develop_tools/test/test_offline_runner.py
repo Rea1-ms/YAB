@@ -15,7 +15,6 @@ from unittest.mock import patch
 from develop_tools.run_offline_tests import (
     OfflineResult,
     main,
-    output_directory,
     select_cases,
     successful,
 )
@@ -31,7 +30,7 @@ from develop_tools.test.offline_support import (
     recognition_diagnostics,
     validate_fixtures,
 )
-from develop_tools.test_output import RETENTION_SECONDS, archive_test_results, new_test_directory
+from develop_tools.test_output import manage_tests, new_test_directory, output_directory
 
 
 class OfflineRunnerTests(unittest.TestCase):
@@ -200,7 +199,7 @@ class OfflineRunnerTests(unittest.TestCase):
         self.assertFalse(successful(result))
 
     def test_entry_reports_preparation_errors_without_skipping(self):
-        scratch = new_test_directory(self, 'offline-contract-')
+        scratch = self.isolate_reports()
         for index, error in enumerate((FileNotFoundError('missing sample'), ValueError('corrupted sample'))):
             destination = scratch / f'report-{index}'
             with self.subTest(error=str(error)), \
@@ -222,7 +221,7 @@ class OfflineRunnerTests(unittest.TestCase):
             def runTest(self):
                 self.skipTest('controlled skip')
 
-        scratch = new_test_directory(self, 'offline-contract-')
+        scratch = self.isolate_reports()
         for case, expected in ((DeliberateFailure(), 'failed'), (Skipped(), 'skipped')):
             destination = scratch / expected
             with self.subTest(status=expected), \
@@ -231,37 +230,76 @@ class OfflineRunnerTests(unittest.TestCase):
                 self.assertEqual(main(['--out', str(destination)]), 1)
             report = json.loads((destination / 'result.json').read_text(encoding='utf-8'))
             self.assertEqual(report['counts'][expected], 1)
+        manage_tests('clean')
+        for expected in ('failed', 'skipped'):
+            self.assertTrue((scratch / expected / 'result.json').is_file())
+
+    def test_default_failure_retains_log_report_and_case_data_together(self):
+        scratch = self.isolate_reports()
+
+        class Failure(unittest.TestCase):
+            def runTest(self):
+                (new_test_directory(self, 'case-') / 'file').write_bytes(b'failed')
+                self.fail('controlled failure')
+
+        output = io.StringIO()
+        with redirect_stdout(output), \
+                patch('develop_tools.run_offline_tests.select_cases', return_value=[Failure()]), \
+                patch('develop_tools.run_offline_tests.validate_fixtures', return_value={}):
+            self.assertEqual(main([]), 1)
+        failure, = (scratch / '.cache/tests/python/failures').iterdir()
+        self.assertIn(str(failure), output.getvalue())
+        self.assertEqual(next(failure.glob('case-*/file')).read_bytes(), b'failed')
+        self.assertIn('controlled failure', (failure / 'output.log').read_text(encoding='utf-8'))
+        self.assertEqual(json.loads((failure / 'result.json').read_text(encoding='utf-8'))['counts']['failed'], 1)
+
+    def isolate_reports(self):
+        scratch = new_test_directory(self, 'offline-contract-')
+        for context in (patch('develop_tools.test_output.ROOT', scratch),
+                        patch.dict(os.environ, YAB_KEEP_TEST_SCRATCH='0')):
+            context.start()
+            self.addCleanup(context.stop)
+        return scratch
 
     def test_existing_report_directory_is_not_overwritten(self):
-        scratch = new_test_directory(self, 'offline-contract-')
-        with patch('develop_tools.run_offline_tests.RESULTS', scratch):
-            destination = output_directory()
-        self.assertEqual(destination.parent, scratch / 'offline-tests')
+        scratch = self.isolate_reports()
+        destination = output_directory(scratch / 'reports')
         marker = destination / 'preserved.txt'
         marker.write_text('keep', encoding='utf-8')
         with self.assertRaises(FileExistsError):
             output_directory(destination)
         self.assertEqual(marker.read_text(encoding='utf-8'), 'keep')
 
-    def test_archive_only_moves_expired_completed_reports(self):
-        scratch = new_test_directory(self, 'offline-archive-')
-        results, archive = scratch / 'results', scratch / 'archive'
-        source, target = results / 'offline-tests', archive / 'offline-tests'
-        for name in ('run-expired', 'run-current', 'run-active', 'run-conflict'):
-            run = source / name
-            run.mkdir(parents=True)
-            (run / 'result.json').write_text(name, encoding='utf-8')
-            if name != 'run-active':
-                marker = run / '.complete'
-                marker.touch()
-                if name != 'run-current':
-                    old = marker.stat().st_mtime - RETENTION_SECONDS - 60
-                    os.utime(marker, (old, old))
-        conflict = target / 'run-conflict'
-        conflict.mkdir(parents=True)
-        with patch('develop_tools.test_output.RESULTS', results), patch('develop_tools.test_output.ARCHIVE', archive):
-            self.assertEqual(archive_test_results(), [target / 'run-expired'])
-            self.assertEqual(archive_test_results(), [])
-        self.assertEqual((target / 'run-expired/result.json').read_text(encoding='utf-8'), 'run-expired')
-        self.assertEqual({path.name for path in source.iterdir()}, {'run-current', 'run-active', 'run-conflict'})
-        self.assertEqual(list(conflict.iterdir()), [])
+    def test_default_success_discards_reports_and_keep_preserves_the_run(self):
+        scratch = self.isolate_reports()
+
+        class Pass(unittest.TestCase):
+            def runTest(self):
+                (new_test_directory(self, 'case-') / 'file').write_bytes(b'pass')
+
+        for args in ([], ['--keep'], ['--out', str(scratch / 'baseline')]):
+            output = io.StringIO()
+            with self.subTest(args=args), redirect_stdout(output), \
+                    patch('develop_tools.run_offline_tests.select_cases', return_value=[Pass()]), \
+                    patch('develop_tools.run_offline_tests.validate_fixtures', return_value={}):
+                self.assertEqual(main(args), 0)
+            self.assertIn('离线结果', output.getvalue())
+            if not args:
+                self.assertNotIn(str(scratch), output.getvalue())
+                self.assertEqual(manage_tests('status')['running']['count'], 0)
+                self.assertEqual(list(scratch.rglob('result.json')), [])
+        self.assertEqual(manage_tests('clean')['debug']['count'], 1)
+        self.assertTrue((scratch / 'baseline/result.json').is_file())
+        debug, = (scratch / '.cache/tests/python/debug').iterdir()
+        self.assertTrue((debug / 'result.json').is_file())
+        self.assertEqual(next(debug.glob('case-*/file')).read_bytes(), b'pass')
+
+    def test_preparation_failure_reports_the_retained_location(self):
+        scratch = self.isolate_reports()
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(io.StringIO()), \
+                patch('develop_tools.run_offline_tests.validate_fixtures', side_effect=ValueError('invalid')):
+            self.assertEqual(main(['--suite', 'popups']), 2)
+        failure, = (scratch / '.cache/tests/python/failures').iterdir()
+        self.assertIn(str(failure), output.getvalue())
+        self.assertEqual(json.loads((failure / 'result.json').read_text(encoding='utf-8'))['error'], 'invalid')

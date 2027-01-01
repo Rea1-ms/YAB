@@ -4,14 +4,13 @@
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const ts = require('../../webapp/node_modules/typescript');
+const { stripTypeScriptTypes } = require('node:module');
 
 app.setPath('userData', process.env.YAB_HELP_TEST_DATA);
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const root = path.resolve(__dirname, '../..');
-  const source = ts.transpileModule(fs.readFileSync(path.join(root, 'webapp/src/lib/help-document.ts'), 'utf8'),
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const source = stripTypeScriptTypes(fs.readFileSync(path.join(root, 'webapp/src/features/update/help-document.ts'), 'utf8'));
   const files = fs.readdirSync(path.join(root, 'src/descriptions'), { recursive: true })
     .filter(name => name.endsWith('.html'));
   const documents = files.map(name => ({ name, html: fs.readFileSync(path.join(root, 'src/descriptions', name), 'utf8') }));
@@ -21,13 +20,12 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
   await window.loadURL('data:text/html,<html><body></body></html>');
   const result = await window.webContents.executeJavaScript(`(async () => {
-    const exports = {};
-    ${source}
+    const { styleHelpDocument } = await import('data:text/javascript;base64,${Buffer.from(source).toString('base64')}');
     const documents = ${JSON.stringify(documents)};
     for (const { name, html } of documents) {
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-same-origin';
-      frame.srcdoc = exports.styleHelpDocument(html);
+      frame.srcdoc = styleHelpDocument(html);
       const loaded = new Promise(resolve => frame.onload = resolve);
       document.body.append(frame);
       await loaded;

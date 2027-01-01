@@ -4,13 +4,13 @@
 
 ## 输入框宽度
 
-新建、重命名配置的弹窗共用 `webapp/src/lib/components/Modal.svelte`（弹窗组件）。输入框应占满弹窗内容区，保留左右内边距；同时检查弹窗最小宽度、窄屏最大宽度和输入框本身的宽度限制。
+新建、重命名配置的弹窗共用 `webapp/src/shared/ui/Modal.svelte`（弹窗组件）。输入框应占满弹窗内容区，保留左右内边距；同时检查弹窗最小宽度、窄屏最大宽度和输入框本身的宽度限制。
 
 修改后分别打开宽屏和窄屏页面，确认输入框左右边界与内容区对齐、没有横向溢出。前端检查和构建通过，只能证明代码可以构建，布局仍需要看实际页面。
 
 ## 网页图标
 
-浏览器标签和网页侧栏共用 `/favicon.ico`（网站图标），对应 `webapp/public/favicon.ico`（静态图标文件），素材来自 `assets/logo.ico`（应用图标）。标签引用在 `webapp/index.html`（网页入口），侧栏引用在 `webapp/src/lib/components/Sidebar.svelte`（侧栏组件）。更新品牌图标时，要一起检查这些位置。
+浏览器标签和网页侧栏共用 `/favicon.ico`（网站图标），对应 `webapp/public/favicon.ico`（静态图标文件），素材来自 `assets/logo.ico`（应用图标）。标签引用在 `webapp/index.html`（网页入口），侧栏引用在 `webapp/src/app/Sidebar.svelte`（侧栏组件）。更新品牌图标时，要一起检查这些位置。
 
 `server/frontend.py`（网页准备入口）会比较源文件与构建首页的修改时间，检查范围包括 `webapp/public`（静态资源目录）。只更新图标也应触发重新构建，不能继续复用旧产物。完整发行包直接使用内置网页，需重新打包才能包含更新后的资源。
 

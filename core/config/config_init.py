@@ -71,7 +71,7 @@ def _prepare_events(path, server, enable_state):
             fill_defaults(by_name[name], entry)
             validate_event_settings(path, by_name[name])
         else:
-            if enable_state in ('on', 'off'):
+            if name != 'redeem_code' and enable_state in ('on', 'off'):
                 entry['enabled'] = enable_state == 'on'
             events.insert(index, entry)
     return original, raw, events
