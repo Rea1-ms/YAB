@@ -554,11 +554,24 @@
     cursor: pointer;
   }
   .old {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     padding-top: 12px;
     margin-top: 12px;
+    font-variant-numeric: tabular-nums;
   }
   .old code {
+    grid-area: 1 / 1;
     font-size: 14px;
+  }
+  .old span:first-child {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  @container (max-width: 600px) {
+    .old {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px;
+    }
   }
   @container (max-width: 780px) {
     .chart {
