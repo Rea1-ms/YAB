@@ -37,23 +37,14 @@ app.on('window-all-closed', () => {});
 async function main() {
   await app.whenReady();
   const interval = setInterval(() => { ticks++; }, 20);
-  let serveFrontend = false;
-  const server = http.createServer(async (request, response) => {
+  const server = http.createServer((_request, response) => {
     requests++;
-    if (serveFrontend && request.url !== '/bridge-only') {
-      const pathname = new URL(request.url, 'http://localhost').pathname;
-      const filename = pathname.startsWith('/assets/') ? pathname.slice(1) : 'index.html';
-      const type = filename.endsWith('.js') ? 'text/javascript' : filename.endsWith('.css') ? 'text/css' : 'text/html';
-      response.setHeader('Content-Type', type);
-      try { response.end(await fs.readFile(path.join(process.env.YAB_LIGHT_MODE_FRONTEND, filename))); }
-      catch { response.writeHead(404); response.end(); }
-      return;
-    }
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
     response.end('<!doctype html><title>轻量模式回归</title><input id="draft"><script>window.ready = true;</script>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const url = `http://127.0.0.1:${server.address().port}/`;
+  let url = `http://127.0.0.1:${server.address().port}/`;
+  ipcMain.handle('yab-update:get', () => ({ enabled: false, phase: 'idle' }));
   const settingsFile = path.join(process.env.YAB_LIGHT_MODE_TEST_DATA, 'desktop-settings.json');
   attachWindowSettings(ipcMain, { mode, filename: settingsFile,
     getWindow: () => mode.window, pageUrl: () => url });
@@ -124,13 +115,14 @@ async function main() {
       assert.equal(window.isDestroyed(), true);
     }
     window = await mode.show(create);
-    serveFrontend = true;
+    // Settings requires a profile published by the backend over WebSocket.
+    url = process.env.YAB_WEB_URL + '/';
     window.webContents.debugger.attach('1.3');
     const motionPreference = value => window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value }],
     });
     await motionPreference('no-preference');
-    await window.loadURL(url + '?settings=1#/default_config/settings');
+    await window.loadURL(url + '#/account/settings');
     await waitForPage(window, '!!document.querySelector("[aria-controls=global-settings]")');
     await window.webContents.executeJavaScript('document.querySelector("[aria-controls=global-settings]").click()');
     assert.deepEqual(await window.webContents.executeJavaScript('Array.from(document.querySelectorAll("#global-settings .acc .head"), button => button.getAttribute("aria-expanded"))'),
@@ -301,7 +293,7 @@ async function main() {
     assert.equal(await window.webContents.executeJavaScript('window.yabDesktop.setCloseAction("invalid").then(() => false, () => true)'), true);
     const other = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true,
       preload: path.resolve(__dirname, '../preload.js') } });
-    await other.loadURL(url + 'bridge-only');
+    await other.loadURL(url);
     assert.equal(await other.webContents.executeJavaScript('window.yabDesktop.setCloseAction("开启轻量模式").then(() => false, () => true)'), true);
     other.destroy();
     mode.ask = owner => showMessage(owner, { message: '关闭窗口后开启轻量模式？',
