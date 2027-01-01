@@ -132,7 +132,8 @@
           }}
           onblur={() => (editing = false)}
           onchange={flush}
-          oninput={(event) => onextra(event.currentTarget.value)}></textarea>
+          oninput={(event) => onextra(event.currentTarget.value)}
+        ></textarea>
       </div>
     {/if}
   </div>

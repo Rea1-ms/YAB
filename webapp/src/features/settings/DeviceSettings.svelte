@@ -120,7 +120,10 @@
       }
     >
       {#each sec.fields as f (f.key)}
-        {#if f.key !== 'android_global_ocr_language' || ['国际服', '国际服青少年', '韩国ONE'].includes(String(args.server))}
+        {#if
+          f.key !== 'android_global_ocr_language' ||
+          ['国际服', '国际服青少年', '韩国ONE'].includes(String(args.server))
+        }
           {@render deviceField(f)}
         {/if}
       {/each}

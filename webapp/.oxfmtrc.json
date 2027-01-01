@@ -1,0 +1,6 @@
+{
+  "singleQuote": true,
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "ignorePatterns": ["src/shared/i18n/locales/", "src/shared/api/generated.ts"]
+}

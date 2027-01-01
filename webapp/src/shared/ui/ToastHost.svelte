@@ -60,7 +60,10 @@
 <div class="toast-host">
   {#each $toasts as t (t.id)}
     <div class="toast {t.kind}" role="status" use:lifetime={t} transition:toastMotion>
-      <span class="toast-timer" aria-hidden="true" style:animation-duration={`${t.duration}ms`}
+      <span
+        class="toast-timer"
+        aria-hidden="true"
+        style:animation-duration={`${t.duration}ms`}
       ></span>
       <span class="toast-text">{t.text}</span>
       <button

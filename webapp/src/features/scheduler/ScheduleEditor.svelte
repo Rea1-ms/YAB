@@ -82,7 +82,8 @@
         draft.disabled_time_range.push([
           [0, 0, 0],
           [0, 0, 0],
-        ])}
+        ])
+      }
     >
       {$t('添加时段')}
     </button>

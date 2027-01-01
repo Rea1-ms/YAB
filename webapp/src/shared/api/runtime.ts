@@ -77,7 +77,8 @@ function clock(value: unknown, path: string, reset = false) {
   }
 }
 type GeneratedKind =
-  (typeof configFields)[keyof typeof configFields] | (typeof eventFields)[keyof typeof eventFields];
+  | (typeof configFields)[keyof typeof configFields]
+  | (typeof eventFields)[keyof typeof eventFields];
 const generated: Rules = {
   boolean: bool,
   string: text,

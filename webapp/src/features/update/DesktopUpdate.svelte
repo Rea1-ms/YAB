@@ -135,7 +135,8 @@
 <UpdateVersionBar {upstream}>
   {#snippet current()}
     {$t('当前版本：')}{updateState?.currentVersion ?? '…'}{#if updateState?.enabled}
-      · {$t(variant)}{/if}
+      · {$t(variant)}
+    {/if}
   {/snippet}
 </UpdateVersionBar>
 <section class="card settings-card desktop-update" aria-busy={busy}>
@@ -155,7 +156,10 @@
         {$t(message)}
       </span>
       {#if updateState?.enabled}
-        {#if updateState.phase === 'available' || (updateState.phase === 'error' && updateState.latestVersion)}
+        {#if
+          updateState.phase === 'available' ||
+          (updateState.phase === 'error' && updateState.latestVersion)
+        }
           <button class="btn primary" onclick={() => void run('downloadUpdate')}>
             {$t('下载更新')}
           </button>
@@ -210,9 +214,8 @@
     ></progress>
     {#if updateState.total}
       <p class="transfer">
-        {updateState.percent.toFixed(1)}% · {(updateState.transferred / 1048576).toFixed(1)} / {(
-          updateState.total / 1048576
-        ).toFixed(1)}
+        {updateState.percent.toFixed(1)}% · {(updateState.transferred / 1048576).toFixed(1)} /
+        {(updateState.total / 1048576).toFixed(1)}
         {$t('兆字节')}
       </p>
     {/if}

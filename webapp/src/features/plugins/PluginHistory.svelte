@@ -26,10 +26,9 @@
           class:attention={!!failure}
           aria-describedby={failure ? 'attention-notice' : undefined}
         >
-          {label(p?.name, $locale) || job.plugin_id} · {label(
-            p?.actions.find((a) => a.id === job.action_id)?.name,
-            $locale,
-          ) || job.action_id} · {$t(
+          {label(p?.name, $locale) || job.plugin_id} ·
+          {label(p?.actions.find((a) => a.id === job.action_id)?.name, $locale) || job.action_id} ·
+          {$t(
             {
               queued: '等待中',
               running: '运行中',
@@ -39,9 +38,11 @@
             }[job.state] ?? job.state,
           )}
         </summary>
-        {#if active(job)}<button class="btn" disabled={busy} onclick={() => cancel(job.id)}>
+        {#if active(job)}
+          <button class="btn" disabled={busy} onclick={() => cancel(job.id)}>
             {$t('取消')}
-          </button>{/if}
+          </button>
+        {/if}
         {#if job.error}<p role="alert">{redact(job.error.message)}</p>{/if}
         {#if job.result !== undefined}<pre>{display(job.result)}</pre>{/if}
       </details>

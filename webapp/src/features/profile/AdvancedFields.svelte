@@ -164,7 +164,9 @@
                   jsonDrafts.set(k, {
                     raw: event.currentTarget.value,
                     cancel: editor(dir).trackDraft(k, v),
-                  })}></textarea>
+                  })
+                }
+              ></textarea>
               <button
                 class="btn"
                 type="button"

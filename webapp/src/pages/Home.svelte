@@ -57,24 +57,20 @@
 </script>
 
 <PageLayout className="home-page" wide fill>
-  {#if showEdit}<div>
+  {#if showEdit}
+    <div>
       <button type="button" class="mini" onclick={() => openTool('baas.home-editor')}>
         {$t('编辑主页')}
       </button>
-    </div>{/if}
+    </div>
+  {/if}
   {#each sections as section (section)}
-    {#if section === 'tasks' && showTasks}<TaskControl
-        {dir}
-        {assetsId}
-        {assetsHidden}
-        {toggleAssets}
-      />
-    {:else if section === 'assets' && showAssets}<AssetBar
-        {dir}
-        id={assetsId}
-        visible={!assetsHidden || !showTasks}
-      />
-    {:else if section === 'logs'}{#key dir}<RunLog {entries} />{/key}
+    {#if section === 'tasks' && showTasks}
+      <TaskControl {dir} {assetsId} {assetsHidden} {toggleAssets} />
+    {:else if section === 'assets' && showAssets}
+      <AssetBar {dir} id={assetsId} visible={!assetsHidden || !showTasks} />
+    {:else if section === 'logs'}
+      {#key dir}<RunLog {entries} />{/key}
     {:else if section === 'shortcuts' && showShortcuts}
       {#each tools as tool (tool.id)}
         {#each tool.contributions?.home ?? [] as card (card.id)}

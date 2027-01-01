@@ -168,7 +168,12 @@
   <h3 class="group-heading" id={triggers.id} tabindex="-1">
     {$t(triggers.label)}
   </h3>
-  {#each [['push_after_error', '出错时推送'], ['push_after_completion', '完成后推送']] as [key, label] (key)}
+  {#each
+    [
+      ['push_after_error', '出错时推送'],
+      ['push_after_completion', '完成后推送'],
+    ] as [key, label] (key)
+  }
     <div class="form-field switch-field">
       <label class="form-field-label" for={key}>{$t(label)}</label>
       <Switch

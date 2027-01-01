@@ -152,9 +152,11 @@
 {#if decision}
   <ConflictPanel
     {dir}
-    title={decision.task
-      ? $t(decision.task) + ' · ' + $t('调度已在其他地方修改')
-      : $t('调度已在其他地方修改')}
+    title={
+      decision.task
+        ? $t(decision.task) + ' · ' + $t('调度已在其他地方修改')
+        : $t('调度已在其他地方修改')
+    }
     rows={decision.rows.map(({ key, base, latest, mine }) => ({
       key: $t(conflictLabels[key] ?? key),
       base: compareTime(key, base),
@@ -217,7 +219,8 @@
                   setEnabled(eventStore, it, enabled, (patch) =>
                     saveEvent(dir, session, it, patch),
                   ),
-                )}
+                )
+              }
             />
           </td>
           <td class="task-name">

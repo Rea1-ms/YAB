@@ -85,7 +85,8 @@
                 onchange(
                   rows.map((r, j) => (i === j ? v : r)),
                   typing,
-                )}
+                )
+              }
             />
             <div class="buttons">
               <button
@@ -139,7 +140,8 @@
           checked={field.type === 'null' ? value === null : value === true}
           disabled={field.type === 'null' && required}
           onchange={(checked) =>
-            onchange(field.type === 'null' ? (checked ? null : undefined) : checked)}
+            onchange(field.type === 'null' ? (checked ? null : undefined) : checked)
+          }
         />
       {:else if field.enum}
         <select
@@ -151,9 +153,11 @@
           onchange={(e) => onchange(field.enum!.find((v) => String(v) === e.currentTarget.value))}
         >
           {#if !required || value === undefined}<option value=""></option>{/if}
-          {#each field.enum as option (option)}<option value={String(option)}>
+          {#each field.enum as option (option)}
+            <option value={String(option)}>
               {String(option)}
-            </option>{/each}
+            </option>
+          {/each}
         </select>
       {:else if field.type === 'number' || field.type === 'integer'}
         <input
@@ -167,10 +171,8 @@
           step={field.type === 'integer' ? 1 : 'any'}
           value={value === undefined ? '' : Number(value)}
           oninput={(e) =>
-            onchange(
-              e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber,
-              true,
-            )}
+            onchange(e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber, true)
+          }
         />
       {:else}
         <input
@@ -187,7 +189,8 @@
             onchange(
               e.currentTarget.value || (!required && field.default === undefined ? undefined : ''),
               true,
-            )}
+            )
+          }
         />
       {/if}
     </div>

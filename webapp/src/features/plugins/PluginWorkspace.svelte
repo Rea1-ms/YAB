@@ -156,10 +156,12 @@
 
 {#if error}<p role="alert">{redact(error)}</p>{/if}
 {#if profile.error}<p role="alert">{redact(profile.error)}</p>{/if}
-{#each catalog.errors as problem (problem)}<p role="alert">
+{#each catalog.errors as problem (problem)}
+  <p role="alert">
     {problem.plugin_id ?? ''}
     {redact(problem.message)}
-  </p>{/each}
+  </p>
+{/each}
 <div class="workspace">
   <PluginList {profile} {tool} {busy} {error} select={(p) => guarded(() => select(p))} />
   {#if tool}
@@ -183,18 +185,17 @@
             disabled={busy || p.state === 'error'}
             onchange={() => guarded(() => enable(p))}
           />
-          {#if p.source === 'external'}<button
-              class="btn"
-              disabled={busy}
-              onclick={() => guarded(() => remove(p))}
-            >
+          {#if p.source === 'external'}
+            <button class="btn" disabled={busy} onclick={() => guarded(() => remove(p))}>
               {$t('卸载')}
-            </button>{/if}
+            </button>
+          {/if}
         </div>
       </header>
       {#if p.error}<p role="alert">{redact(p.error.message)}</p>{/if}
       {#if settings && Object.keys(p.settings_schema.properties ?? {}).length}
-        {#key settings}<form
+        {#key settings}
+          <form
             bind:this={settingsForm}
             onsubmit={(e) => {
               e.preventDefault();
@@ -207,20 +208,25 @@
               <PluginFields schema={p.settings_schema} values={settings.values} onedit={save} />
               <SaveStatus queue={saves} />
             </div>
-          </form>{/key}
+          </form>
+        {/key}
       {/if}
       {#if action && p.enabled}
         <form onsubmit={run}>
           <label>
             <h3>{$t('运行动作')}</h3>
             <select class="input" bind:value={actionId} disabled={busy}>
-              {#each p.actions as a (a.id)}<option value={a.id}>
+              {#each p.actions as a (a.id)}
+                <option value={a.id}>
                   {label(a.name, $locale)}
-                </option>{/each}
+                </option>
+              {/each}
             </select>
           </label>
-          {#key action}<p class="hint">{label(action.description, $locale)}</p>
-            <PluginFields schema={action.input_schema} />{/key}
+          {#key action}
+            <p class="hint">{label(action.description, $locale)}</p>
+            <PluginFields schema={action.input_schema} />
+          {/key}
           <footer>
             <button class="btn primary" disabled={busy}>
               {$t('运行')}

@@ -54,11 +54,9 @@
       role="tab"
       class:unread={section.unread}
       class:attention={!section.unread && section.attention}
-      aria-describedby={section.unread
-        ? 'new-notice'
-        : section.attention
-          ? 'attention-notice'
-          : undefined}
+      aria-describedby={
+        section.unread ? 'new-notice' : section.attention ? 'attention-notice' : undefined
+      }
       id={section.id + '-tab'}
       aria-controls={section.id}
       aria-selected={active === section.id}

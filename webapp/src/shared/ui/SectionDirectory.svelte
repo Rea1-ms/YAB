@@ -121,11 +121,9 @@
           aria-current={currentAnchor === entry.id ? 'location' : undefined}
           class:unread={entry.unread}
           class:attention={!entry.unread && entry.attention}
-          aria-describedby={entry.unread
-            ? 'new-notice'
-            : entry.attention
-              ? 'attention-notice'
-              : undefined}
+          aria-describedby={
+            entry.unread ? 'new-notice' : entry.attention ? 'attention-notice' : undefined
+          }
           onclick={() => locate(entry)}
         >
           {$t(entry.label)}

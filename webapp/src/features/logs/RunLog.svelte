@@ -186,9 +186,11 @@
     >
       {$t(system ? '运行日志' : '系统日志')}
     </button>
-    {#if system}<button class="mini" type="button" disabled={loading} onclick={showSystem}>
+    {#if system}
+      <button class="mini" type="button" disabled={loading} onclick={showSystem}>
         {$t('刷新')}
-      </button>{/if}
+      </button>
+    {/if}
     <button class="mini export-log" type="button" disabled={!visible.length} onclick={exportLog}>
       {$t('导出文本')}
     </button>

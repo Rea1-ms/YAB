@@ -209,9 +209,11 @@
             >
               {#each minutes as option (option)}<option value={option}>{option}</option>{/each}
             </select>
-            {#if date}<button class="mini today" type="button" onclick={() => selectDay(today)}>
+            {#if date}
+              <button class="mini today" type="button" onclick={() => selectDay(today)}>
                 {$t('今天')}
-              </button>{/if}
+              </button>
+            {/if}
           </div>
           {#if error}<p class="picker-error" role="alert">{$t('时间格式无效')}</p>{/if}
           <div class="picker-actions dialog-actions">

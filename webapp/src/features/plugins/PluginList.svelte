@@ -29,7 +29,8 @@
       disabled={busy}
       onclick={() => tool?.id !== p.id && select(p)}
     >
-      <span class="dot" class:enabled={p.enabled}></span><strong>
+      <span class="dot" class:enabled={p.enabled}></span
+      ><strong>
         {label(p.name, $locale)}
       </strong><small class="dim">
         {p.enabled ? $t('已启用') : $t('未启用')}

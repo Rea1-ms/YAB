@@ -175,9 +175,11 @@
           <span>{$t('活动日历')} · {rows.length}</span>
           <div class="track">
             {#each ticks as time (time)}
-              {#if position(time) < 91}<span style:left={position(time) + '%'}>
+              {#if position(time) < 91}
+                <span style:left={position(time) + '%'}>
                   {stamp(time, true)}
-                </span>{/if}
+                </span>
+              {/if}
             {/each}
           </div>
           <span>{$t('任务设置')}</span>
@@ -191,17 +193,18 @@
             <div class="info">
               <strong>{row.name}</strong>
               <div class="date">
-                {stamp(row.start, row.maintenance)}{row.maintenance ? $t('维护后') : ''} – {stamp(
-                  row.end - 1000,
-                )}
+                {stamp(row.start, row.maintenance)}{row.maintenance ? $t('维护后') : ''} –
+                {stamp(row.end - 1000)}
               </div>
-              {#if row.exchange}<div class="date exchange">
+              {#if row.exchange}
+                <div class="date exchange">
                   {$t('兑换至')}
                   {stamp(row.exchange - 1000)}
-                </div>{/if}
-              {#if row.source}<a href={row.source} target="_blank" rel="noreferrer">
-                  {$t('官方公告')} ↗
-                </a>{/if}
+                </div>
+              {/if}
+              {#if row.source}
+                <a href={row.source} target="_blank" rel="noreferrer">{$t('官方公告')} ↗</a>
+              {/if}
             </div>
             <div class="duration">
               <div class="track bar" aria-hidden="true">
@@ -211,11 +214,13 @@
                   style:left={position(row.start) + '%'}
                   style:width={position(row.end) - position(row.start) + '%'}
                 ></span>
-                {#if row.exchange}<span
+                {#if row.exchange}
+                  <span
                     class="extension"
                     style:left={position(row.end) + '%'}
                     style:width={position(row.exchange) - position(row.end) + '%'}
-                  ></span>{/if}
+                  ></span>
+                {/if}
                 <i style:left={position(now) + '%'}></i>
               </div>
               <div class="status" class:soon={limit - now < day && !upcoming}>
@@ -224,8 +229,10 @@
               </div>
             </div>
             <div class="links">
-              {#if grace}<span>{$t('手动兑换')}</span>
-              {:else if mismatched}<span>—</span>
+              {#if grace}
+                <span>{$t('手动兑换')}</span>
+              {:else if mismatched}
+                <span>—</span>
               {:else if links.length}
                 <span class="supported">{$t('已适配')}</span>
                 {#each links as link (link.panel)}
@@ -239,12 +246,16 @@
                     {$t(link.label)} →
                   </button>
                 {/each}
-              {:else}<span>{$t('暂无适配')}</span>{/if}
+              {:else}
+                <span>{$t('暂无适配')}</span>
+              {/if}
             </div>
           </article>
         {/each}
       </div>
-    {:else if !refreshing}<div class="card empty">{$t('暂无活动排期')}</div>{/if}
+    {:else if !refreshing}
+      <div class="card empty">{$t('暂无活动排期')}</div>
+    {/if}
     <div class="strip">
       <div role="status">
         <a
@@ -257,9 +268,11 @@
         {#if refreshing}
           · {$t('更新中…')}
         {:else if feed?.stale}
-          · {$t('更新失败，显示已有资料')}{/if}
+          · {$t('更新失败，显示已有资料')}
+        {/if}
         {#if feed?.updated}
-          · {$t('上次更新')} {stamp(feed.updated)}{/if}
+          · {$t('上次更新')} {stamp(feed.updated)}
+        {/if}
       </div>
       <button class="mini" disabled={refreshing} onclick={() => reload++}>{$t('刷新')}</button>
     </div>
@@ -267,14 +280,16 @@
   <SectionPanel id="coupons" active={tab === 'coupons'}>
     <div class="strip">
       <span>{$t('可兑换')} · {remainingCodes} · {$t('北京时间')}</span>
-      {#if region === 'Global'}<a
+      {#if region === 'Global'}
+        <a
           class="btn primary"
           href="https://mcoupon.nexon.com/bluearchive"
           target="_blank"
           rel="noreferrer"
         >
           {$t('前往官方兑换')} ↗
-        </a>{/if}
+        </a>
+      {/if}
     </div>
     {#if !mismatched && $panels?.couponAndroid && available.length}
       <div class="strip">
@@ -284,9 +299,11 @@
         </button>
       </div>
     {/if}
-    {#if !available.length && !refreshing}<div class="card empty">
+    {#if !available.length && !refreshing}
+      <div class="card empty">
         {$t('本服暂无已收录的有效兑换码')}
-      </div>{/if}
+      </div>
+    {/if}
     {#each available as c (c.code)}
       {@const status = receipts[c.code]}
       <article class="card coupon">
@@ -301,9 +318,11 @@
             {#if status === 'success'}
               <span class="supported">{$t('兑换成功')}</span>
             {:else}
-              {#if status === 'pending'}<span class="soon">
+              {#if status === 'pending'}
+                <span class="soon">
                   {$t('回执待核对，已暂停重试')}
-                </span>{/if}
+                </span>
+              {/if}
               <button
                 class="btn"
                 disabled={busy}
@@ -323,7 +342,8 @@
         <summary>{$t('已过期')} · {expired.length}</summary>
         {#each expired as c (c.code)}
           <div class="strip old">
-            {#if !mismatched && receipts[c.code]}<span>
+            {#if !mismatched && receipts[c.code]}
+              <span>
                 {$t(
                   receipts[c.code] === 'success'
                     ? '兑换成功'
@@ -331,7 +351,8 @@
                       ? '已兑换'
                       : '回执待核对，已暂停重试',
                 )}
-              </span>{/if}
+              </span>
+            {/if}
             <code>{c.code}</code><span>{$t('青辉石')} × {c.reward} · {stamp(c.end - 1000)}</span><a
               href={c.source}
               target="_blank"
@@ -356,9 +377,11 @@
           {#if refreshing}
             · {$t('更新中…')}
           {:else if couponFeed?.stale}
-            · {$t('更新失败，显示已有资料')}{/if}
+            · {$t('更新失败，显示已有资料')}
+          {/if}
           {#if couponFeed?.updated}
-            · {$t('上次更新')} {stamp(couponFeed.updated)}{/if}
+            · {$t('上次更新')} {stamp(couponFeed.updated)}
+          {/if}
         </div>
         <button class="mini" disabled={refreshing} onclick={() => reload++}>{$t('刷新')}</button>
       </div>

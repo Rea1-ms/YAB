@@ -1,6 +1,10 @@
 import type { ConfigKey, Meta } from '../../shared/api/types';
 type OptKey =
-  'then_options' | 'screenshot_methods' | 'control_methods' | 'servers' | 'multi_emulator_names';
+  | 'then_options'
+  | 'screenshot_methods'
+  | 'control_methods'
+  | 'servers'
+  | 'multi_emulator_names';
 
 export interface FieldDef {
   key: ConfigKey;

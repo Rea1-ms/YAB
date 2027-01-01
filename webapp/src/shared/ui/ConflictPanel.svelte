@@ -24,14 +24,14 @@
 </script>
 
 <aside role="alert">
-  <strong>
-    {title ?? $t('配置已在其他地方修改，自动保存已暂停')} · {dir}
-  </strong>
+  <strong>{title ?? $t('配置已在其他地方修改，自动保存已暂停')} · {dir}</strong>
   <details>
     <summary>{$t('查看最新值和未保存的修改')}</summary>
     {#each rows as row (row)}
       <p>{row.key}</p>
-      {#if isSensitive(row.key)}<p>{$t('敏感字段已修改，内容已隐藏')}</p>{:else}
+      {#if isSensitive(row.key)}
+        <p>{$t('敏感字段已修改，内容已隐藏')}</p>
+      {:else}
         <pre>{$t('原始值')} {renderValue(row.base)}</pre>
         <pre>{$t('最新值')} {renderValue(row.latest)}</pre>
         <pre>{$t('我的修改')} {renderValue(row.mine)}</pre>
@@ -41,9 +41,11 @@
   <button class="btn" onclick={() => onresolve(false)}>
     {$t(title ? '使用最新值' : '放弃本页修改，使用最新值')}
   </button>
-  {#if canKeep}<button class="btn primary" onclick={() => onresolve(true)}>
+  {#if canKeep}
+    <button class="btn primary" onclick={() => onresolve(true)}>
       {$t(title ? '保留我的修改' : '按最新版本保存我的修改')}
-    </button>{/if}
+    </button>
+  {/if}
 </aside>
 
 <style>

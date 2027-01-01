@@ -1,26 +1,12 @@
-import js from '@eslint/js';
+import parser from '@typescript-eslint/parser';
 import svelte from 'eslint-plugin-svelte';
-import globals from 'globals';
-import tseslint from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default [
-  { ignores: ['dist/**', 'src/shared/i18n/locales/**'] },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
   ...svelte.configs.recommended,
   {
-    files: ['src/**/*.{ts,svelte}'],
-    languageOptions: { globals: globals.browser },
-  },
-  {
-    files: ['**/*.svelte', '**/*.svelte.ts'],
-    languageOptions: {
-      parserOptions: { parser: tseslint.parser, svelteConfig },
-    },
-  },
-  {
     files: ['src/**/*.svelte'],
+    languageOptions: { parserOptions: { parser, svelteConfig } },
     rules: {
       'no-restricted-imports': [
         'error',

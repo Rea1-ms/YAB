@@ -112,13 +112,15 @@
           aria-label={$t(g.label)}
           class:unread
           class:attention={!unread && updates.downloaded}
-          aria-describedby={updates.unread
-            ? 'release-notice'
-            : unread
-              ? 'new-notice'
-              : updates.downloaded
-                ? 'attention-notice'
-                : undefined}
+          aria-describedby={
+            updates.unread
+              ? 'release-notice'
+              : unread
+                ? 'new-notice'
+                : updates.downloaded
+                  ? 'attention-notice'
+                  : undefined
+          }
           {@attach iconsOnly.current ? fullText($t(g.label)) : undefined}
         >
           <Icon name={g.id} />

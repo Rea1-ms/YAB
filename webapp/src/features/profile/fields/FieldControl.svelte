@@ -124,7 +124,8 @@
           dir,
           field,
           shopRows.map(() => 0),
-        )}
+        )
+      }
     >
       {$t('清空旧勾选，重新选择')}
     </button>
