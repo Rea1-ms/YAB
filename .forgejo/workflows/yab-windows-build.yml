@@ -75,9 +75,10 @@ jobs:
           git checkout --detach $commit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          $nodeMajor = (Get-Content -Raw -LiteralPath .node-version).Trim()
           $nodeVersion = node --version
-          if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.\d+\.\d+$') {
-            throw "构建账号需要 Node.js 24，当前版本为 $nodeVersion。"
+          if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch "^v$nodeMajor\.\d+\.\d+$") {
+            throw "构建账号需要 Node.js $nodeMajor，当前版本为 $nodeVersion。"
           }
           uv sync --locked --python 3.11
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

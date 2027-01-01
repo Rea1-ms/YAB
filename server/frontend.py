@@ -11,8 +11,8 @@ from core.distribution import is_distribution
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _supports_node(version):
-    return re.fullmatch(r'v?24\.\d+\.\d+', version.strip()) is not None
+def _supports_node(version, major):
+    return re.fullmatch(rf'v?{major}\.\d+\.\d+', version.strip()) is not None
 
 
 def frontend_inputs(webapp):
@@ -37,12 +37,13 @@ def ensure_frontend(root=None, force=False, destination=None):
         return
     if not (webapp / 'package.json').is_file():
         raise RuntimeError('缺少网页源文件，请使用完整源码或发行包')
+    major = int((PROJECT_ROOT / '.node-version').read_text(encoding='ascii'))
     node = shutil.which('node')
     if not node:
-        raise RuntimeError('源码启动需要 Node.js 24（网页构建运行环境），请安装后重新打开终端')
+        raise RuntimeError(f'源码启动需要 Node.js {major}（网页构建运行环境），请安装后重新打开终端')
     version = subprocess.check_output([node, '--version'], text=True).strip()
-    if not _supports_node(version):
-        raise RuntimeError(f'当前 Node.js 版本为 {version}，请使用 Node.js 24 构建网页')
+    if not _supports_node(version, major):
+        raise RuntimeError(f'当前 Node.js 版本为 {version}，请使用 Node.js {major} 构建网页')
     pnpm = shutil.which('pnpm')
     if not pnpm:
         raise RuntimeError('源码启动需要 pnpm（前端依赖管理工具），请安装后重新打开终端，版本可自行选择')

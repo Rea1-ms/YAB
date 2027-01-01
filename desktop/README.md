@@ -26,7 +26,7 @@ postinstall，`pnpm install` 只装 JS 包；**平台二进制在第一次运行
 
 ## 开发运行
 
-请使用 Node.js 24 和 pnpm。在仓库根目录执行 `uv sync --python 3.11` 创建 `.venv`，
+请使用 Node.js 26 和 pnpm。在仓库根目录执行 `uv sync --python 3.11` 创建 `.venv`，
 再用 `uv run python -m server.frontend` 构建网页，或让首次启动自动构建。
 
 ```powershell
@@ -124,7 +124,7 @@ CI 建议先构建前端再跑 smoke。冒烟模式不申请单实例锁，可�
 
 ## 构建 Windows（视窗系统）安装包
 
-目前支持 64 位系统。先准备好 Python 3.11（后端运行环境）、Node.js 24（前端构建运行环境）
+目前支持 64 位系统。先准备好 Python 3.11（后端运行环境）、Node.js 26（前端构建运行环境）
 和 pnpm（前端依赖管理工具）。
 
 首次构建前，按主说明中的源码启动方式运行一次，等左下角 OCR（文字识别）指示灯变绿，

@@ -20,7 +20,7 @@ jobs:
         uses: pnpm/action-setup@v3
         with:
           version: 9
-      - name: Use Node.js 24
+      - name: Use project Node.js version
         uses: actions/setup-node@v4
         with:
           node-version-file: .node-version

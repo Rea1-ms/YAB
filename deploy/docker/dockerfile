@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-bookworm-slim AS webapp
+FROM node:26-bookworm-slim AS webapp
 WORKDIR /build/webapp
 RUN npm install --global pnpm
 COPY webapp/package.json webapp/pnpm-lock.yaml webapp/pnpm-workspace.yaml ./

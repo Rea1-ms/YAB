@@ -2,7 +2,7 @@
 
 ## 代码检查
 
-开发、测试和构建统一使用 Node.js 24。单元测试直接加载 TypeScript（类型脚本）源码。准备好 pnpm（依赖管理工具）和 uv（Python 环境管理工具），在仓库根目录运行以下命令。
+开发、测试和构建统一使用 Node.js 26。单元测试直接加载 TypeScript（类型脚本）源码。准备好 pnpm（依赖管理工具）和 uv（Python 环境管理工具），在仓库根目录运行以下命令。
 
 ```sh
 uv sync --locked --python 3.11

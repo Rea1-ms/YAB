@@ -10,7 +10,7 @@ const { createRun, finishRun, manageTests, prune } = require('./test-scratch.cjs
 const reports = new Map();
 let directory;
 
-// Node 24 sets the final test-file exit code after the root `after` hook.
+// Node sets the final test-file exit code after the root `after` hook.
 // Exit callbacks are synchronous, including when this file runs without run.cjs.
 function finish(code) {
   if (!code) return finishRun(directory);

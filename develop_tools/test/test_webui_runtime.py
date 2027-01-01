@@ -1340,7 +1340,7 @@ class FrontendTests(ScratchTest):
                 (webapp / 'dist/index.html').write_text('网页', encoding='utf-8')
 
         with patch.object(frontend.shutil, 'which', return_value='tool'), \
-                patch.object(frontend.subprocess, 'check_output', return_value='v24.0.0'), \
+                patch.object(frontend.subprocess, 'check_output', return_value='v26.0.0'), \
                 patch.object(frontend.subprocess, 'run', side_effect=build) as run:
             frontend.ensure_frontend(self.scratch)
             self.assertTrue((webapp / 'dist/index.html').is_file())
@@ -1360,7 +1360,7 @@ class FrontendTests(ScratchTest):
         for missing in ('node', 'pnpm'):
             with self.subTest(missing=missing), \
                     patch.object(frontend.shutil, 'which', side_effect=lambda name: None if name == missing else name), \
-                    patch.object(frontend.subprocess, 'check_output', return_value='v24.22.1'), \
+                    patch.object(frontend.subprocess, 'check_output', return_value='v26.13.1'), \
                     patch.object(frontend.subprocess, 'run') as run, \
                     self.assertRaisesRegex(RuntimeError, 'Node.js' if missing == 'node' else 'pnpm'):
                 frontend.ensure_frontend(self.scratch)
@@ -1368,12 +1368,12 @@ class FrontendTests(ScratchTest):
 
     def test_incompatible_installed_node_reports_requirement_before_installing(self):
         self.source()
-        for version in ('v18.20.8', 'v20.19.0', 'v22.12.0', 'v23.11.0', 'v24.0.0-rc.1', 'v25.0.0'):
+        for version in ('v18.20.8', 'v20.19.0', 'v22.12.0', 'v23.11.0', 'v24.0.0', 'v26.0.0-rc.1', 'v25.0.0'):
             with self.subTest(version=version), \
                     patch.object(frontend.shutil, 'which', return_value='tool'), \
                     patch.object(frontend.subprocess, 'check_output', return_value=version), \
                     patch.object(frontend.subprocess, 'run') as run, \
-                    self.assertRaisesRegex(RuntimeError, 'Node.js 24'):
+                    self.assertRaisesRegex(RuntimeError, 'Node.js 26'):
                 frontend.ensure_frontend(self.scratch)
             run.assert_not_called()
 
@@ -1386,7 +1386,7 @@ class FrontendTests(ScratchTest):
                 (webapp / 'dist/index.html').write_text('网页', encoding='utf-8')
 
         with patch.object(frontend.shutil, 'which', side_effect=lambda name, **kwargs: name), \
-                patch.object(frontend.subprocess, 'check_output', return_value='v24.22.1') as version, \
+                patch.object(frontend.subprocess, 'check_output', return_value='v26.13.1') as version, \
                 patch.object(frontend.subprocess, 'run', side_effect=build) as run:
             frontend.ensure_frontend(self.scratch)
         version.assert_called_once_with(['node', '--version'], text=True)
