@@ -11,5 +11,16 @@
     "typescript/no-unnecessary-type-constraint": "error",
     "typescript/no-unsafe-function-type": "error"
   },
+  "overrides": [
+    {
+      "files": ["src/**/*.svelte"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          { "patterns": [{ "group": ["**/ws"], "message": "页面和组件通过 api.ts 调用后端。" }] }
+        ]
+      }
+    }
+  ],
   "ignorePatterns": ["src/shared/i18n/locales/"]
 }
