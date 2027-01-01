@@ -785,7 +785,8 @@ class Baas_thread:
     def init_rgb(self):
         try:
             fileName = self.project_dir + '/src/rgb_feature/' + self.identifier + '.json'
-            self.rgb_feature = json.load(open(fileName, 'r', encoding='utf-8'))['rgb_feature']
+            with open(fileName, encoding='utf-8') as file:
+                self.rgb_feature = json.load(file)['rgb_feature']
             return True
         except Exception as e:
             self.logger.error(e.__str__())
