@@ -176,4 +176,4 @@ function webTest(entry, name, check, build) {
   }
 }
 
-module.exports = { webTest };
+module.exports = { webTest, serve };

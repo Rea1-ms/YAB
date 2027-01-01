@@ -7,7 +7,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { readWindowMode, saveWindowMode } = require('../window-mode.cjs');
 const newTestDirectory = require('./output.cjs').testDirectories(['result.json']);
-const { prepareBuildInput } = require('../build-inputs.cjs');
+const { serve } = require('./web-test.cjs');
 
 test('close action defaults to asking and persists an explicit choice', async () => {
   const scratch = await newTestDirectory('light-mode-settings-');
@@ -21,11 +21,17 @@ test('close action defaults to asking and persists an explicit choice', async ()
   assert.throws(() => readWindowMode(filename), /设置不合法/);
 });
 
-test('real windows release renderers and restore once while the service keeps running', { timeout: 90000 }, async () => {
+test('real windows release renderers and restore once while the service keeps running', { timeout: 90000 }, async t => {
   const scratch = await newTestDirectory('light-mode-ui-');
-  const frontend = await prepareBuildInput('frontend');
-  const env = { ...process.env, YAB_LIGHT_MODE_TEST_DATA: scratch, YAB_LIGHT_MODE_FRONTEND: frontend };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, PYTHONUTF8: '1', YAB_LIGHT_MODE_TEST_DATA: scratch };
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'BAAS_WEBUI_TOKEN']) delete env[key];
+  const controller = new AbortController();
+  const backend = await serve(scratch, env, AbortSignal.any([t.signal, controller.signal]));
+  t.after(async () => {
+    controller.abort();
+    await backend.closed;
+  });
+  env.YAB_WEB_URL = await backend.ready;
   const result = await new Promise((resolve, reject) => {
     const child = spawn(require('electron'), [path.join(__dirname, 'light-mode-render.cjs')],
       { env, windowsHide: true });
@@ -37,7 +43,7 @@ test('real windows release renderers and restore once while the service keeps ru
     child.once('error', error => { clearTimeout(watchdog); reject(error); });
     child.once('exit', code => { clearTimeout(watchdog); resolve({ code, logs }); });
   });
-  assert.equal(result.code, 0, result.logs);
+  assert.equal(result.code, 0, result.logs + backend.logs());
   assert.doesNotMatch(result.logs, /No handler registered/);
   assert.match(result.logs, /LIGHT_MODE_OK/);
 });
