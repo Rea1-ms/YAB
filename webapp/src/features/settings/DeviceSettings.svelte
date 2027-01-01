@@ -165,9 +165,7 @@
 
 {#snippet deviceResults(inSidebar: boolean)}
   <aside
-    class="device-results"
-    class:card={inSidebar}
-    class:in-sidebar={inSidebar}
+    class={['device-results', { card: inSidebar, 'in-sidebar': inSidebar }]}
     aria-label={$t('已发现设备')}
   >
     {#if inSidebar}
@@ -176,7 +174,7 @@
         {@render refreshButton('mini device-refresh')}
       </div>
     {/if}
-    <p role="status" class:online={currentDeviceOnline} class:empty={!adbResults?.length}>
+    <p role="status" class={{ online: currentDeviceOnline, empty: !adbResults?.length }}>
       {#if inSidebar || adbResults || searching || connecting || searchFailed}
         {$t(deviceStatus)}
       {/if}
@@ -203,8 +201,8 @@
 {/snippet}
 
 {#snippet deviceField(field: FieldDef)}
-  {@const descriptionId = field.hint ? formId + '-' + field.key + '-help' : undefined}
-  <div class="form-field" class:switch-field={field.kind === 'switch'}>
+  {const descriptionId = $derived(field.hint ? formId + '-' + field.key + '-help' : undefined)}
+  <div class={['form-field', { 'switch-field': field.kind === 'switch' }]}>
     <label class="form-field-label" for={field.key}>{$t(field.label)}</label>
     {#if field.kind === 'switch'}
       <Switch

@@ -75,7 +75,7 @@
     <div class="row">
       <span class="region">{$t(region)}</span>
       {#each levels as level, j (level)}
-        {@const tier = $t(levelLabels[j] ?? level)}
+        {const tier = $derived($t(levelLabels[j] ?? level))}
         <label class="lv">
           <span class="compact">{tier}</span>
           <input

@@ -101,7 +101,7 @@
             </button>
           </div>
           {#if shaResult}
-            {@const sr = shaResult}
+            {const sr = $derived(shaResult)}
             {#if sr.ok && sr.sha}
               <div class="result ok">
                 {$t('连接正常：SHA {0}…（耗时 {1} 秒）')

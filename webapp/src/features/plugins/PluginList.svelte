@@ -20,16 +20,15 @@
 
 <nav class="card" aria-label={$t('插件')}>
   {#each catalog.plugins as p (p.id)}
-    {@const attention = profile.issues.has(p.id)}
+    {const attention = $derived(profile.issues.has(p.id))}
     <button
-      class="btn tool"
-      class:attention
+      class={['btn tool', { attention }]}
       aria-describedby={attention ? 'attention-notice' : undefined}
       aria-current={tool?.id === p.id ? 'true' : undefined}
       disabled={busy}
       onclick={() => tool?.id !== p.id && select(p)}
     >
-      <span class="dot" class:enabled={p.enabled}></span
+      <span class={['dot', { enabled: p.enabled }]}></span
       ><strong>
         {label(p.name, $locale)}
       </strong><small class="dim">

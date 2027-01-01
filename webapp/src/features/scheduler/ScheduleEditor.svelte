@@ -37,7 +37,7 @@
   <div>
     <div class="sec-title">{$t('每日重置 daily_reset（时 / 分 / 秒）')}</div>
     {#each draft.daily_reset as tm, i (i)}
-      {@const reset = `${$t('每日重置')} ${i + 1}`}
+      {const reset = $derived(`${$t('每日重置')} ${i + 1}`)}
       <div class="hms-row">
         {@render timeFields(tm, reset)}
         <button
@@ -60,7 +60,7 @@
       {$t('禁用时段 disabled_time_range（开始 — 结束，时 / 分 / 秒）')}
     </div>
     {#each draft.disabled_time_range as rg, i (i)}
-      {@const range = `${$t('禁用时段')} ${i + 1}`}
+      {const range = $derived(`${$t('禁用时段')} ${i + 1}`)}
       <div class="range-row">
         {@render timeFields(rg[0], `${range} · ${$t('开始时间')}`)}
         <span class="dim">—</span>

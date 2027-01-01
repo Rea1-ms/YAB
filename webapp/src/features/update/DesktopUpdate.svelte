@@ -152,7 +152,7 @@
           {$t('检查更新')}
         </button>
       {/if}
-      <span class="status" class:error={!!error} role="status" aria-live="polite">
+      <span class={['status', { error: !!error }]} role="status" aria-live="polite">
         {$t(message)}
       </span>
       {#if updateState?.enabled}

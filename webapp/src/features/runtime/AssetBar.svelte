@@ -144,20 +144,25 @@
 
 {#if visible}
   <section class="assets card" {id} aria-label={$t('资源')} inert={!visible} transition:collapse>
-    <dl class="asset-list" class:with-pass={isJp}>
+    <dl class={['asset-list', { 'with-pass': isJp }]}>
       {#each cells as { label, icon, amount, limit, time, prefix = '' } (label)}
-        {@const heading = $t(label)}
-        {@const fullValue = amount === undefined ? undefined : prefix + numberFormat.format(amount)}
-        {@const compactValue =
+        {const heading = $derived($t(label))}
+        {const fullValue = $derived(
+          amount === undefined ? undefined : prefix + numberFormat.format(amount),
+        )}
+        {const compactValue = $derived(
           amount !== undefined && amount >= 1_000_000
             ? prefix + compactFormat.format(amount)
-            : undefined}
-        {@const updated =
-          amount !== undefined && time && time > 0 && time <= 8.64e12 ? age(time) : undefined}
-        {@const valueText =
+            : undefined,
+        )}
+        {const updated = $derived(
+          amount !== undefined && time && time > 0 && time <= 8.64e12 ? age(time) : undefined,
+        )}
+        {const valueText = $derived(
           fullValue === undefined
             ? $t('未知')
-            : fullValue + (limit === undefined ? '' : ' / ' + numberFormat.format(limit))}
+            : fullValue + (limit === undefined ? '' : ' / ' + numberFormat.format(limit)),
+        )}
         <div
           class="asset"
           {@attach focusForDetails(Boolean(updated))}
@@ -175,13 +180,14 @@
             {/if}
           </dt>
           <dd
-            class:unknown={fullValue === undefined}
-            class:has-compact={compactValue !== undefined}
+            class={{ unknown: fullValue === undefined, 'has-compact': compactValue !== undefined }}
           >
             {#if fullValue !== undefined}
               <span
-                class="amount"
-                class:over-cap={amount !== undefined && limit !== undefined && amount > limit}
+                class={[
+                  'amount',
+                  { 'over-cap': amount !== undefined && limit !== undefined && amount > limit },
+                ]}
               >
                 <span class="full-value">{fullValue}</span>
                 {#if compactValue}

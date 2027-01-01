@@ -86,7 +86,7 @@
 <section class="card run-card" aria-label={$t('任务控制')}>
   <div class="run-head">
     <div class="run-status" role="status">
-      <span class="run-indicator" class:running></span>
+      <span class={['run-indicator', { running }]}></span>
       <div>
         <h2>{running ? $t('运行中') : $t('未运行')}</h2>
         {#if running}
@@ -106,9 +106,7 @@
         {$t(assetsHidden ? '显示资源' : '隐藏资源')}
       </button>
       <button
-        class="btn run-toggle"
-        class:primary={!running}
-        class:danger={running}
+        class={['btn run-toggle', { primary: !running, danger: running }]}
         type="button"
         onclick={toggleRun}
         disabled={unavailable || toggling}
@@ -133,7 +131,7 @@
             onclick={() => (queueExpanded = !queueExpanded)}
           >
             {queueExpanded ? $t('收起') : $t('展开队列')}
-            <span class:expanded={queueExpanded}><Icon name="chevron" size={13} /></span>
+            <span class={{ expanded: queueExpanded }}><Icon name="chevron" size={13} /></span>
           </button>
         {/if}
       </div>

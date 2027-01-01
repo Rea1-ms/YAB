@@ -185,10 +185,10 @@
           <span>{$t('任务设置')}</span>
         </div>
         {#each rows as row (row)}
-          {@const upcoming = now < row.start}
-          {@const grace = now >= row.end}
-          {@const limit = upcoming ? row.start : grace ? row.exchange! : row.end}
-          {@const links = targets(row, region, $panels, now)}
+          {const upcoming = $derived(now < row.start)}
+          {const grace = $derived(now >= row.end)}
+          {const limit = $derived(upcoming ? row.start : grace ? row.exchange! : row.end)}
+          {const links = $derived(targets(row, region, $panels, now))}
           <article class="line">
             <div class="info">
               <strong>{row.name}</strong>
@@ -209,8 +209,7 @@
             <div class="duration">
               <div class="track bar" aria-hidden="true">
                 <span
-                  class:upcoming
-                  class:grace
+                  class={{ upcoming, grace }}
                   style:left={position(row.start) + '%'}
                   style:width={position(row.end) - position(row.start) + '%'}
                 ></span>
@@ -223,7 +222,7 @@
                 {/if}
                 <i style:left={position(now) + '%'}></i>
               </div>
-              <div class="status" class:soon={limit - now < day && !upcoming}>
+              <div class={['status', { soon: limit - now < day && !upcoming }]}>
                 {$t(upcoming ? '距开始' : grace ? '兑换剩余' : '剩余')}
                 {remaining(limit)}
               </div>
@@ -305,7 +304,7 @@
       </div>
     {/if}
     {#each available as c (c.code)}
-      {@const status = receipts[c.code]}
+      {const status = $derived(receipts[c.code])}
       <article class="card coupon">
         <div>
           <code>{c.code}</code>
@@ -324,9 +323,8 @@
                 </span>
               {/if}
               <button
-                class="btn"
+                class={['btn', { supported: status === 'manual' }]}
                 disabled={busy}
-                class:supported={status === 'manual'}
                 aria-pressed={status === 'manual'}
                 onclick={() => api.markCoupon(dir, c.code, status !== 'manual')}
               >

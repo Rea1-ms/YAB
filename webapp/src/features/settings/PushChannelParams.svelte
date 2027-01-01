@@ -102,7 +102,7 @@
       aria-controls={expanded ? id + '-' + index : undefined}
       onclick={ontoggle}
     >
-      <span class="chevron" class:open={expanded}>
+      <span class={['chevron', { open: expanded }]}>
         <Icon name="chevron" size={14} />
       </span>
       {$t('更多参数')}

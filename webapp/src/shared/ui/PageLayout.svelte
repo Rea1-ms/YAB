@@ -35,14 +35,11 @@
   {@attach (page) => rememberPosition(page, memory.offsets, section)}
 >
   <div
-    class="page-layout"
-    class:wide
-    class:fill
-    class:with-title={!!title}
+    class={['page-layout', { wide, fill, 'with-title': !!title }]}
     style:--page-max-width={maxWidth + 'px'}
   >
     {#if title}
-      <header class="section-header" class:with-actions={!!actions}>
+      <header class={['section-header', { 'with-actions': !!actions }]}>
         <h1>{$t(title)}</h1>
         {@render actions?.()}
         {@render navigation?.()}

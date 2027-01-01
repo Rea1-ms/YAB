@@ -123,7 +123,7 @@
   }
 </script>
 
-<div class="date-time-picker" class:with-date={date}>
+<div class={['date-time-picker', { 'with-date': date }]}>
   <Popover
     {id}
     {disabled}
@@ -134,7 +134,7 @@
     onopen={prepare}
   >
     {#snippet trigger()}
-      <span class:dim={!display}>{display || $t('选择日期和时间')}</span>
+      <span class={{ dim: !display }}>{display || $t('选择日期和时间')}</span>
       <Icon name={date ? 'schedule' : 'clock'} size={15} />
     {/snippet}
     {#snippet children(close)}
@@ -169,13 +169,17 @@
               {#each weeks as week, i (i)}
                 <div class="calendar-row" role="row">
                   {#each week as day (day.getTime())}
-                    {@const key = dayKey(day)}
+                    {const key = $derived(dayKey(day))}
                     <div role="gridcell" aria-selected={key === selectedDay}>
                       <button
                         type="button"
-                        class="calendar-day"
-                        class:outside={day.getMonth() !== month.getMonth()}
-                        class:selected={key === selectedDay}
+                        class={[
+                          'calendar-day',
+                          {
+                            outside: day.getMonth() !== month.getMonth(),
+                            selected: key === selectedDay,
+                          },
+                        ]}
                         data-day={key}
                         tabindex={key === activeDay ? 0 : -1}
                         aria-label={longDate.format(day)}
@@ -191,7 +195,7 @@
               {/each}
             </div>
           {/if}
-          <div class="picker-time" class:with-calendar={date}>
+          <div class={['picker-time', { 'with-calendar': date }]}>
             <select
               class="input picker-hour"
               aria-label={$t('时')}

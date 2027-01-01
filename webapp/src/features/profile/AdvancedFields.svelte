@@ -108,10 +108,9 @@
 
   <div class="card adv-list">
     {#each entries as [k, v] (k)}
-      {@const id = prefix + '-' + k}
+      {const id = $derived(prefix + '-' + k)}
       <div
-        class="adv-row"
-        class:toggle={kindOf(v) === 'bool'}
+        class={['adv-row', { toggle: kindOf(v) === 'bool' }]}
         data-config-key={kindOf(v) === 'json' ? k : undefined}
       >
         <div class="k mono">
@@ -145,8 +144,8 @@
               onSave={(raw) => setConfigValue(dir, k, raw)}
             />
           {:else}
-            {@const raw = jsonDraft(k, v)}
-            {@const masked = editing !== k && (isSensitive(k) || redact(raw) !== raw)}
+            {const raw = $derived(jsonDraft(k, v))}
+            {const masked = $derived(editing !== k && (isSensitive(k) || redact(raw) !== raw))}
             <div class="v-with-btn">
               <textarea
                 {id}

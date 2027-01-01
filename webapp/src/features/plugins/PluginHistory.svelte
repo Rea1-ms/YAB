@@ -19,11 +19,11 @@
   <section class="card settings-card history">
     <h2>{$t('插件任务')}</h2>
     {#each profile.history as job (job.id)}
-      {@const p = catalog.plugins.find((p) => p.id === job.plugin_id)}
-      {@const failure = profile.pending.find((f) => f.id === job.id)}
+      {const p = $derived(catalog.plugins.find((p) => p.id === job.plugin_id))}
+      {const failure = $derived(profile.pending.find((f) => f.id === job.id))}
       <details open={active(job)}>
         <summary
-          class:attention={!!failure}
+          class={{ attention: !!failure }}
           aria-describedby={failure ? 'attention-notice' : undefined}
         >
           {label(p?.name, $locale) || job.plugin_id} ·

@@ -152,8 +152,7 @@
         <Icon name="copy" />
       </button>
       <button
-        class="mini"
-        class:following
+        class={['mini', { following }]}
         type="button"
         title={$t('跟随最新日志')}
         aria-label={$t('跟随最新日志')}

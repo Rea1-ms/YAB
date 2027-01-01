@@ -20,12 +20,10 @@
     }, notification.duration);
     node.addEventListener('pointerleave', closeIfExpired);
     node.addEventListener('focusout', onFocusOut);
-    return {
-      destroy() {
-        clearTimeout(timeout);
-        node.removeEventListener('pointerleave', closeIfExpired);
-        node.removeEventListener('focusout', onFocusOut);
-      },
+    return () => {
+      clearTimeout(timeout);
+      node.removeEventListener('pointerleave', closeIfExpired);
+      node.removeEventListener('focusout', onFocusOut);
     };
   }
 
@@ -59,7 +57,12 @@
 
 <div class="toast-host">
   {#each $toasts as t (t.id)}
-    <div class="toast {t.kind}" role="status" use:lifetime={t} transition:toastMotion>
+    <div
+      class="toast {t.kind}"
+      role="status"
+      {@attach (node) => lifetime(node, t)}
+      transition:toastMotion
+    >
       <span
         class="toast-timer"
         aria-hidden="true"

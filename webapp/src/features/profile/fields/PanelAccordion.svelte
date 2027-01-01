@@ -44,38 +44,42 @@
         </h3>
       {/if}
       {#each g.fields as f, fi (fi)}
-        {@const key = id + '-' + gi + '-' + fi}
-        {@const fieldId = [
-          'switch',
-          'text',
-          'number',
-          'select',
-          'student_text',
-          'sweep_editor',
-          'tag_list',
-        ].includes(f.type)
-          ? key
-          : undefined}
-        {@const descriptionId = f.help ? key + '-help' : undefined}
-        {@const notice = f.key ? badge?.fields.get(f.key) : undefined}
+        {const key = $derived(id + '-' + gi + '-' + fi)}
+        {const fieldId = $derived(
+          [
+            'switch',
+            'text',
+            'number',
+            'select',
+            'student_text',
+            'sweep_editor',
+            'tag_list',
+          ].includes(f.type)
+            ? key
+            : undefined,
+        )}
+        {const descriptionId = $derived(f.help ? key + '-help' : undefined)}
+        {const notice = $derived(f.key ? badge?.fields.get(f.key) : undefined)}
         <div
-          class="form-field"
-          class:switch-field={f.type === 'switch'}
-          class:short-number-field={f.type === 'number'}
+          class={[
+            'form-field',
+            { 'switch-field': f.type === 'switch', 'short-number-field': f.type === 'number' },
+          ]}
         >
           <div
             class="field-heading"
             {@attach notice && notice.kind !== 'review' ? readWhenVisible(notice) : undefined}
           >
             {#if fieldId}
-              <label class="form-field-label" class:unread={!!notice} for={fieldId}>
+              <label class={['form-field-label', { unread: !!notice }]} for={fieldId}>
                 {$t(f.label)}
               </label>
             {:else}
               <div
-                class="form-field-label"
-                class:unread={!!notice}
-                class:attention={!!f.key && badge?.pendingField === f.key}
+                class={[
+                  'form-field-label',
+                  { unread: !!notice, attention: !!f.key && badge?.pendingField === f.key },
+                ]}
                 id={key + '-label'}
               >
                 {$t(f.label)}

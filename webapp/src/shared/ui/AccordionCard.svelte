@@ -82,10 +82,10 @@
       aria-controls={open ? id : undefined}
     >
       <span class="heading">
-        <span class="name" class:unread class:attention={!unread && attention}>{$t(title)}</span>
+        <span class={['name', { unread, attention: !unread && attention }]}>{$t(title)}</span>
         {#if tip}<span class="tip">{$t(tip)}</span>{/if}
       </span>
-      <span class="chevron" class:open><Icon name="chevron" /></span>
+      <span class={['chevron', { open }]}><Icon name="chevron" /></span>
     </button>
     {#if open}
       <div

@@ -70,10 +70,10 @@
     <div class="help-body">
       <nav class="help-files" aria-label={$t('文档目录')}>
         {#each langEntry.files as file (file)}
-          {@const unread = unreadDocument(langEntry, file)}
+          {const unread = $derived(unreadDocument(langEntry, file))}
           <button
             type="button"
-            class:unread
+            class={{ unread }}
             aria-describedby={unread ? 'new-notice' : undefined}
             aria-current={current?.lang === $locale && current.name === file ? 'true' : undefined}
             onclick={() => void openHelp(langEntry, file, true)}
@@ -95,7 +95,7 @@
           <p class="dim" role="status">
             {loadingDocument ? $t('正在加载文档…') : $t('文档加载失败，请重试')}
             {#if !loadingDocument && $connected && current}
-              {@const name = current.name}
+              {const name = $derived(current.name)}
               <button class="mini" type="button" onclick={() => openHelp(langEntry, name, true)}>
                 {$t('重试')}
               </button>

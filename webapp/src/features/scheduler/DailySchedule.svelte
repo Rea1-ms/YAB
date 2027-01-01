@@ -200,13 +200,13 @@
     </thead>
     <tbody>
       {#each $eventStore ?? [] as it (it.func_name)}
-        {@const draft = drafts[it.func_name]}
-        {@const busy = session.batching || pending.has(it.func_name)}
-        {@const isOpen = session.expanded === it.func_name}
-        {@const toggleId = scheduleId + '-toggle-' + it.func_name}
-        {@const editorId = scheduleId + '-editor-' + it.func_name}
-        {@const task = $t(it.event_name || it.func_name)}
-        {@const notice = tasks.get(it.func_name)}
+        {const draft = $derived(drafts[it.func_name])}
+        {const busy = $derived(session.batching || pending.has(it.func_name))}
+        {const isOpen = $derived(session.expanded === it.func_name)}
+        {const toggleId = $derived(scheduleId + '-toggle-' + it.func_name)}
+        {const editorId = $derived(scheduleId + '-editor-' + it.func_name)}
+        {const task = $derived($t(it.event_name || it.func_name))}
+        {const notice = $derived(tasks.get(it.func_name))}
         <tr>
           <td>
             <Switch
@@ -225,8 +225,7 @@
           </td>
           <td class="task-name">
             <label
-              class="switch-label"
-              class:unread={!!notice}
+              class={['switch-label', { unread: !!notice }]}
               {@attach notice ? readWhenVisible(notice) : undefined}
               for={toggleId + '-enabled'}
             >
@@ -261,7 +260,7 @@
               aria-controls={isOpen ? editorId : undefined}
               onclick={() => toggleRow(it)}
             >
-              <span class="chevron" class:open={isOpen}><Icon name="chevron" size={13} /></span>
+              <span class={['chevron', { open: isOpen }]}><Icon name="chevron" size={13} /></span>
               {isOpen ? $t('收起') : $t('展开编辑')}
             </button>
           </td>

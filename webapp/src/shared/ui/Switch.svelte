@@ -19,8 +19,7 @@
 </script>
 
 <button
-  class="switch"
-  class:on={checked}
+  class={['switch', { on: checked }]}
   {disabled}
   {id}
   type="button"

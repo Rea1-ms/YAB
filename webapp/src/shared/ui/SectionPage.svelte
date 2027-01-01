@@ -95,7 +95,7 @@
       {@render tabs()}
     {/if}
   {/snippet}
-  <div class="section-layout" class:responsive class:vertical class:with-auxiliary={showAuxiliary}>
+  <div class={['section-layout', { responsive, vertical, 'with-auxiliary': showAuxiliary }]}>
     {#if responsive && active}
       <div class="section-navigation">
         {@render tabs()}

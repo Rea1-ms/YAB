@@ -45,8 +45,8 @@
 </script>
 
 {#each panels as panel, index (panel.id)}
-  {@const anchorId = anchorPrefix ? anchorPrefix + panel.id : undefined}
-  {@const openKey = anchorId ?? panel.id}
+  {const anchorId = $derived(anchorPrefix ? anchorPrefix + panel.id : undefined)}
+  {const openKey = $derived(anchorId ?? panel.id)}
   <PanelAccordion
     {...cardProps}
     {panel}

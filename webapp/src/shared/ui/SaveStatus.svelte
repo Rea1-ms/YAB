@@ -6,7 +6,7 @@
   const status = $derived(queue.status);
 </script>
 
-<span class="feedback" class:idle={$status === 'idle'} class:failed={$status === 'failed'}>
+<span class={['feedback', { idle: $status === 'idle', failed: $status === 'failed' }]}>
   <span role="status" aria-atomic="true">
     {#if $status === 'saving'}{$t('保存中…')}{:else if $status === 'failed'}{$t('保存失败')}{/if}
   </span>

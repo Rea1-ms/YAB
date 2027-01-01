@@ -195,7 +195,7 @@
     {$t(channelsGroup.label)}
   </h3>
   {#each channels as channel, index (index)}
-    {@const channelId = id + '-channel-' + index}
+    {const channelId = $derived(id + '-channel-' + index)}
     <div
       class="push-channel"
       data-config-key="push_onepush"

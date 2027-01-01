@@ -42,8 +42,7 @@
 </script>
 
 <div
-  class="section-tabs"
-  class:vertical
+  class={['section-tabs', { vertical }]}
   role="tablist"
   aria-label={$t(label)}
   aria-orientation={vertical ? 'vertical' : 'horizontal'}
@@ -52,8 +51,7 @@
     <button
       type="button"
       role="tab"
-      class:unread={section.unread}
-      class:attention={!section.unread && section.attention}
+      class={{ unread: section.unread, attention: !section.unread && section.attention }}
       aria-describedby={
         section.unread ? 'new-notice' : section.attention ? 'attention-notice' : undefined
       }

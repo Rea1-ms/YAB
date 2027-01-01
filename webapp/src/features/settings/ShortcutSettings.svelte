@@ -50,7 +50,7 @@
           </button>
         </div>
       </div>
-      <p class:hint={!shortcut.error} role="status">
+      <p class={{ hint: !shortcut.error }} role="status">
         {#if shortcut.error === 'conflict'}
           {$t('快捷键已被占用，请换一个组合。')}
         {:else if shortcut.error === 'invalid'}

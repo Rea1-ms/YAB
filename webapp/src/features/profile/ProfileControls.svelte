@@ -110,7 +110,7 @@
   const hasError = $derived(scan.some((profile) => !!profile.error));
 </script>
 
-<div class="cfg-block" class:attention={hasError}>
+<div class={['cfg-block', { attention: hasError }]}>
   <select
     class="input"
     value={dir}

@@ -80,18 +80,17 @@
 
   <nav class="nav" aria-label={$t('主导航')}>
     {#each PAGES as p (p.id)}
-      {@const unread = pages[p.id]?.unread || (p.id === 'schedule' && newTasks)}
-      {@const attention =
+      {const unread = $derived(pages[p.id]?.unread || (p.id === 'schedule' && newTasks))}
+      {const attention = $derived(
         pages[p.id]?.attention ||
-        (p.id === 'settings' && settingsAttention(dir)) ||
-        (p.id === 'plugins' && hasPluginIssues(dir))}
+          (p.id === 'settings' && settingsAttention(dir)) ||
+          (p.id === 'plugins' && hasPluginIssues(dir)),
+      )}
       <a
         href={`#/${encodeURIComponent(dir)}/${p.id}`}
-        class:active={page === p.id && !globalPage}
+        class={{ active: page === p.id && !globalPage, unread, attention: !unread && attention }}
         aria-current={page === p.id && !globalPage ? 'page' : undefined}
         aria-label={$t(p.label)}
-        class:unread
-        class:attention={!unread && attention}
         aria-describedby={unread ? 'new-notice' : attention ? 'attention-notice' : undefined}
         {@attach iconsOnly.current ? fullText($t(p.label)) : undefined}
       >
@@ -104,14 +103,12 @@
   <div class="side-footer">
     <nav class="nav global-nav" aria-label={$t('更新与帮助')}>
       {#each GLOBAL_PAGES as g (g.id)}
-        {@const unread = updates.unread || hasUnreadHelp($locale)}
+        {const unread = $derived(updates.unread || hasUnreadHelp($locale))}
         <a
           href={`#/${g.id}`}
-          class:active={globalPage === g.id}
+          class={{ active: globalPage === g.id, unread, attention: !unread && updates.downloaded }}
           aria-current={globalPage === g.id ? 'page' : undefined}
           aria-label={$t(g.label)}
-          class:unread
-          class:attention={!unread && updates.downloaded}
           aria-describedby={
             updates.unread
               ? 'release-notice'

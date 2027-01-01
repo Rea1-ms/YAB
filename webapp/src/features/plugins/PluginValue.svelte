@@ -123,9 +123,13 @@
   </div>
 {:else}
   <div
-    class="form-field"
-    class:switch-field={toggle}
-    class:short-number-field={field.type === 'number' || field.type === 'integer'}
+    class={[
+      'form-field',
+      {
+        'switch-field': toggle,
+        'short-number-field': field.type === 'number' || field.type === 'integer',
+      },
+    ]}
   >
     <div>
       <label class="form-field-label" for={id}>{title}</label>

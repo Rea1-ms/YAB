@@ -165,7 +165,7 @@
 <div class="workspace">
   <PluginList {profile} {tool} {busy} {error} select={(p) => guarded(() => select(p))} />
   {#if tool}
-    {@const p = tool}
+    {const p = $derived(tool)}
     <section class="card settings-card detail">
       <header class="detail-head">
         <div class="intro">
