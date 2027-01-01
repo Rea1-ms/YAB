@@ -1,6 +1,8 @@
 import { globSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'svelte/compiler';
+import { checkKey, inspectComponent } from './checks/component.mjs';
+import { checkStyles } from './checks/styles.mjs';
 
 function split(node, operator) {
   return node.type === 'LogicalExpression' && node.operator === operator
@@ -15,9 +17,6 @@ function expressionKey(node) {
   return JSON.stringify(node, (key, value) => {
     if (metadata.has(key)) return undefined;
     if (typeof value === 'bigint') return String(value);
-    if (value?.type === 'LogicalExpression' && ['&&', '||'].includes(value.operator)) {
-      return [value.operator, split(value, value.operator).map(expressionKey).sort()];
-    }
     return value;
   });
 }
@@ -27,23 +26,18 @@ function alternatives(test) {
   return split(test, '||').map((term) => new Set(split(term, '&&').map(expressionKey)));
 }
 
-function checkChain(branch, report) {
-  const previous = [];
-  while (branch) {
-    const current = alternatives(branch.test);
-    const covered = (terms) =>
-      terms.every((term) => previous.some((prior) => prior.isSubsetOf(term)));
-    const factors = split(branch.test, '&&');
-    if (
-      covered(current) ||
-      (factors.length > 1 && factors.some((part) => covered(alternatives(part))))
-    ) {
-      report(branch.test, '重复条件，前面的分支已覆盖此条件');
-    }
-    previous.push(...current);
-    const next = branch.alternate?.nodes[0];
-    branch = next?.elseif ? next : null;
+function checkBranch(branch, previous, report) {
+  const current = alternatives(branch.test);
+  const covered = (terms) =>
+    terms.every((term) => previous.some((prior) => prior.isSubsetOf(term)));
+  const factors = split(branch.test, '&&');
+  if (
+    covered(current) ||
+    (factors.length > 1 && factors.some((part) => covered(alternatives(part))))
+  ) {
+    report(branch.test, '重复条件，前面的分支已覆盖此条件');
   }
+  return previous.concat(current);
 }
 
 export function checkTemplate(source, filename) {
@@ -54,21 +48,21 @@ export function checkTemplate(source, filename) {
     const column = node.start - prefix.lastIndexOf('\n');
     issues.push(`${filename}:${line}:${column} ${message}`);
   }
-  function visit(node) {
-    if (node.type === 'EachBlock' && node.context && !node.key) {
-      report(node, '列表缺少唯一标识，请在循环中指定键');
-    } else if (node.type === 'HtmlTag') {
-      report(node, '禁止使用 {@html} 直接渲染原始网页内容');
-    } else if (node.type === 'IfBlock' && !node.elseif && node.alternate) {
-      checkChain(node, report);
+  const tree = parse(source, { modern: true, filename });
+  const branches = new WeakMap();
+  inspectComponent(tree, report, (node, parent) => {
+    if (node.type === 'EachBlock') checkKey(node, report);
+    if (node.type === 'HtmlTag') report(node, '禁止使用 {@html} 直接渲染原始网页内容');
+    if (node.type === 'RegularElement') checkStyles(node.attributes, report);
+    if (node.type === 'IfBlock') {
+      // Only direct children of the else fragment inherit conditions. Siblings are independent.
+      const previous = branches.get(parent) ?? [];
+      if (previous.length || node.alternate) {
+        const seen = checkBranch(node, previous, report);
+        if (node.alternate) branches.set(node.alternate, seen);
+      }
     }
-    for (const child of Object.values(node)) {
-      if (Array.isArray(child)) {
-        for (const item of child) if (item?.type) visit(item);
-      } else if (child?.type) visit(child);
-    }
-  }
-  visit(parse(source, { modern: true, filename }).fragment);
+  });
   return issues;
 }
 
