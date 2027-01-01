@@ -14,6 +14,7 @@ const { updateConfig, createUpdateManifest, installerName, VARIANTS } = require(
 
 const scratch = process.env.YAB_UPDATE_TEST_DATA;
 const frontend = process.env.YAB_UPDATE_TEST_FRONTEND;
+app.commandLine.appendSwitch('lang', 'zh-CN');
 app.setPath('userData', path.join(scratch, 'browser'));
 app.on('window-all-closed', () => {});
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

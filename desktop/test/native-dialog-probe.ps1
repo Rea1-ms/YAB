@@ -135,6 +135,7 @@ public static class YabDialogProbe {
                 int step = int.Parse(prompt.Substring(prompt.LastIndexOf(':') + 1));
                 int id = prompt.Contains(":init:") ? 2 : new int[] { 4, 2, 1, 2, 2 }[step - 1];
                 if (kind == "folder") id = step == 1 ? 1 : 2;
+                if (kind == "shell") id = 2; // IDCANCEL, independent of the system language.
                 IntPtr button = GetDlgItem(window, id);
                 if (kind != "message") EnumChildWindows(window, (child, ignored) => {
                     var type = new StringBuilder(100);
@@ -144,8 +145,7 @@ public static class YabDialogProbe {
                     string description = type + ":" + GetDlgCtrlID(child) + ":" + caption;
                     if (!visible.Contains(description)) visible.Add(description);
                     if (type.ToString() == "Button") {
-                        if (kind == "folder" && GetDlgCtrlID(child) == id) button = child;
-                        if (kind == "shell" && caption.ToString().Contains(prompt.Contains(":file:") ? "取消" : "确定")) button = child;
+                        if (GetDlgCtrlID(child) == id) button = child;
                     }
                     return true;
                 }, IntPtr.Zero);

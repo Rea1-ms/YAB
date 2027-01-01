@@ -66,6 +66,7 @@ async function runCase(entry, name, build, signal) {
 async function render(check) {
   const { app, BrowserWindow } = require('electron');
   const { YAB_WEB_SCRATCH: scratch, YAB_WEB_URL: url } = process.env;
+  app.commandLine.appendSwitch('lang', 'zh-CN');
   app.setPath('userData', path.join(scratch, 'browser'));
   let window;
   try {

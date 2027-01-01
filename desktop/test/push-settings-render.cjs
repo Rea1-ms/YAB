@@ -10,6 +10,7 @@ const { watchConfigWrites } = require('./config-writes.cjs');
 const root = path.resolve(__dirname, '../..');
 const scratch = process.env.YAB_PUSH_TEST_DATA;
 app.on('window-all-closed', () => {});
+app.commandLine.appendSwitch('lang', 'zh-CN');
 app.setPath('userData', path.join(scratch, 'browser'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let backend;

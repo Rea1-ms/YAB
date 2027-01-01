@@ -10,6 +10,7 @@ const { WindowMemoryMode, attachWindowSettings, readWindowMode } = require('../w
 const { BackendRecovery, attachBackendRecovery } = require('../backend-recovery.cjs');
 const { showMessage } = require('../message-window.cjs');
 
+app.commandLine.appendSwitch('lang', 'zh-CN');
 app.setPath('userData', process.env.YAB_LIGHT_MODE_TEST_DATA);
 // The interactive windows in this fixture stay hidden even while receiving
 // input. Give their renderers the scheduling priority of a visible window.

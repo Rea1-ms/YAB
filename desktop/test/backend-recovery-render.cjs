@@ -9,6 +9,7 @@ const { BackendRecovery, attachBackendRecovery } = require('../backend-recovery.
 
 const root = path.resolve(__dirname, '../..');
 const scratch = process.env.YAB_RECOVERY_TEST_DATA;
+app.commandLine.appendSwitch('lang', 'zh-CN');
 app.setPath('userData', path.join(scratch, 'browser'));
 app.on('window-all-closed', () => {});
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
