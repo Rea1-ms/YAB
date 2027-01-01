@@ -456,6 +456,43 @@ class MainPagePopupTests(unittest.TestCase):
                         worker.click.assert_called_once_with(1173, 75, wait_over=True)
                         self.assertEqual(worker.replay.index, 1)
 
+    def test_new_year_promotion_retries_until_home(self):
+        promo = load_fixture('global_startup_promo_new_year')
+        home = load_fixture('global_home_mumu_20261113')
+        for identifier in IDENTIFIERS:
+            for ratio in (.75, 1, 1.5, 2):
+                with (self.subTest(identifier=identifier, ratio=ratio),
+                      self.android_worker([promo] * 6 + [home], ratio, identifier) as worker):
+                    worker.project_dir = str(ROOT)
+                    self.assertTrue(worker.init_rgb())
+                    worker.to_main_page()
+                    close = call(int(1173 * ratio), int(75 * ratio))
+                    self.assertEqual(worker.control.click.call_args_list, [close, close])
+                    self.assertEqual([action['frame'] for action in worker.replay.actions], [0, 5])
+                    self.assertEqual(worker.replay.index, 6)
+
+    def test_new_year_promotion_interrupts_arena_navigation(self):
+        promo = load_fixture('global_startup_promo_new_year')
+        promo[40:110, 1120:1200] = 0  # The artwork may replace the close icon.
+        worker = self.worker([promo, promo], ratio=promo.shape[1] / 1280)
+        with self.assertRaisesRegex(AssertionError, '回放帧已用完'):
+            arena.to_tactical_challenge(worker)
+        worker.click.assert_called_once_with(1173, 75, wait_over=True)
+
+    def test_promotion_requires_a_visible_check_in_the_footer(self):
+        frame = cv2.resize(load_fixture('global_startup_promo_new_year'), (1280, 720))
+        footer = frame[626:666, 80:124].copy()
+        frame[626:666, 140:184] = footer
+        for kind, replacement in (
+            ('displaced', 185), ('mirrored', cv2.flip(footer, 1)),
+            ('faint', 180 + footer // 20), ('dark', footer // 2),
+        ):
+            with self.subTest(kind=kind):
+                frame[626:666, 80:124] = replacement
+                worker = self.worker([frame])
+                self.assertFalse(picture.handle_global_main_page_overlay(worker))
+                worker.click.assert_not_called()
+
     def test_new_startup_captures_require_footer_but_not_close_artwork(self):
         for name in REPORTED_PROMOTIONS:
             frame = load_fixture(name)
