@@ -119,8 +119,6 @@ module.exports = {
     signExecutable: false,
   },
   nsis: {
-    // Preserve the original NSIS uninstall key across application ID changes.
-    guid: 'd6dae25f-4978-5a7f-b84f-f6ee29f66a09',
     include: path.join(release, 'installer-generated.nsh'),
     installerIcon: 'assets/installer.ico',
     uninstallerIcon: 'assets/installer.ico',

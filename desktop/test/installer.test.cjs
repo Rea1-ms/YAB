@@ -465,7 +465,7 @@ test('generated uninstall cleanup includes the icon and retries only packaged em
       const config = require(process.argv[1]);
       const assert = require('node:assert/strict');
       assert.equal(config.appId, 'org.yab.desktop');
-      assert.equal(config.nsis.guid, 'd6dae25f-4978-5a7f-b84f-f6ee29f66a09');
+      assert.equal(config.nsis.guid, undefined);
       const input = path.join(process.argv[2], '..', 'asar-input');
       await fs.mkdir(input, { recursive: true });
       for (const name of ['main.js', 'preload.js', 'updater.cjs', 'update-config.cjs']) {
