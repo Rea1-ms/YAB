@@ -49,6 +49,7 @@ def main():
 
     with socket.socket() as listener, \
             patch('requests.Session.request', side_effect=deliver), \
+            patch('core.notification.winreg', None), \
             patch('core.notification._notify', side_effect=native_delivery):
         listener.bind(('127.0.0.1', 0))
         listener.listen()

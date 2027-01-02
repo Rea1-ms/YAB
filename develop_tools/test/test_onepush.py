@@ -39,6 +39,11 @@ def response(payload=None, status=200):
 
 
 class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        registry = patch.object(notification, 'winreg')
+        self.registry = registry.start()
+        self.addCleanup(registry.stop)
+
     def test_all_advertised_channels_send_through_bounded_transports(self):
         for provider in provider_catalog():
             params = {key: 'offline-test-value' for key in provider['required']}
@@ -137,9 +142,22 @@ class DeliveryTests(unittest.TestCase):
         with patch('core.notification._notify') as native, patch('requests.Session.request') as request:
             result = send_channel(settings, '离线标题', '离线正文')
         self.assertTrue(result['success'])
-        native.assert_called_once_with(title='离线标题', body='离线正文', app_id='YAB',
-                                       icon=notification.get_root_path() + '/assets/logo.png')
+        icon = Path(__file__).absolute().parents[2] / 'assets' / 'logo.png'
+        native.assert_called_once_with(title='离线标题', body='离线正文', app_id='org.baas.desktop', icon=str(icon))
+        self.registry.CreateKeyEx.assert_called_once_with(
+            self.registry.HKEY_CURRENT_USER, r'Software\Classes\AppUserModelId\org.baas.desktop',
+            0, self.registry.KEY_SET_VALUE)
+        key = self.registry.CreateKeyEx.return_value.__enter__.return_value
+        self.registry.SetValueEx.assert_any_call(key, 'DisplayName', 0, self.registry.REG_EXPAND_SZ, 'YAB')
+        self.registry.SetValueEx.assert_any_call(key, 'IconUri', 0, self.registry.REG_EXPAND_SZ, str(icon))
         request.assert_not_called()
+
+    def test_read_only_registry_keeps_system_delivery(self):
+        self.registry.CreateKeyEx.side_effect = PermissionError('read only')
+        with self.assertLogs('core.notification', level='WARNING'), patch('core.notification._notify') as native:
+            result = send_channel(channel('system'), '标题', '正文')
+        self.assertTrue(result['success'])
+        self.assertEqual(native.call_args.kwargs['body'], '正文')
 
     def test_unavailable_system_notifications_do_not_claim_success(self):
         with patch('core.notification._notify', None), patch('requests.Session.request') as request:
@@ -179,9 +197,11 @@ class DeliveryTests(unittest.TestCase):
         answer = {'arguments': 'http:Cancel', 'user_input': {}}
         with patch('core.notification._toast', return_value=answer) as native:
             self.assertEqual(notification.toast('关机', '正文', 'Cancel', 'long'), answer)
-        native.assert_called_once_with(title='关机', body='正文', app_id='YAB',
-                                       icon=notification.get_root_path() + '/assets/logo.png',
+        icon = str(Path(__file__).absolute().parents[2] / 'assets' / 'logo.png')
+        native.assert_called_once_with(title='关机', body='正文', app_id='org.baas.desktop', icon=icon,
                                        button='Cancel', duration='long')
+        key = self.registry.CreateKeyEx.return_value.__enter__.return_value
+        self.registry.SetValueEx.assert_any_call(key, 'IconUri', 0, self.registry.REG_EXPAND_SZ, icon)
 
 
 class MigrationAndProtocolTests(unittest.TestCase):

@@ -237,6 +237,11 @@ class TaskErrorTests(unittest.TestCase):
 
 
 class TaskCompletionTests(unittest.TestCase):
+    def setUp(self):
+        registry = patch('core.notification.winreg', None)
+        registry.start()
+        self.addCleanup(registry.stop)
+
     def worker(self):
         worker = TaskErrorTests().worker()
         worker.config = SimpleNamespace(name='离线账号', push_after_error=True, push_after_completion=True,

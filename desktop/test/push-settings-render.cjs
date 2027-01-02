@@ -224,7 +224,7 @@ async function main() {
   const deliveries = JSON.parse(await fs.readFile(path.join(scratch, 'deliveries.json'), 'utf8'));
   assert.equal(deliveries.length, 2);
   assert.equal(deliveries[1].method, 'system');
-  assert.equal(deliveries[1].app_id, 'YAB');
+  assert.equal(deliveries[1].app_id, 'org.baas.desktop');
   await waitForConfig('push_onepush', channels => channels[2]?.provider === 'system' && !channels[2].enabled);
   assert.deepEqual((await saved())[2], { provider: 'system', enabled: false, params: {}, proxy: '' });
   await reloadPushSettings();
