@@ -1,5 +1,5 @@
 name: 启动器问题报告 ( Installer Bug Report )
-description: BAAS启动器无法更新 / 依赖无法安装
+description: YAB启动器无法更新 / 依赖无法安装
 title: "[Installer Bug]: "
 labels: ["问题修复", "GUI相关", "启动器问题"]
 assignees:
@@ -9,7 +9,7 @@ body:
     id: version
     attributes:
       label: 启动器版本 ( Installer Version )
-      description: BAAS启动器的版本
+      description: YAB启动器的版本
       options:
         - 0.0.1 (Latest)
         - 1.4.2
@@ -76,7 +76,7 @@ body:
     attributes:
       label: 启动器配置文件 ( Installer Config )
       description: |
-        如果你的BAAS版本高于1.4.0, 请上传setup.toml
+        如果你的YAB版本高于1.4.0, 请上传setup.toml
       placeholder: |
         上传setup.toml
     validations:

@@ -12,7 +12,7 @@ function clean(value) {
 }
 
 function secrets(secret) {
-  return [secret, process.env.BAAS_WEBUI_TOKEN, process.env.YAB_DESKTOP_UPDATE_TOKEN].filter(Boolean);
+  return [secret, process.env.YAB_WEBUI_TOKEN, process.env.YAB_DESKTOP_UPDATE_TOKEN].filter(Boolean);
 }
 
 function redact(value, secret) {

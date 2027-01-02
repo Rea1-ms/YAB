@@ -53,10 +53,12 @@ const { BackendRecovery, attachBackendRecovery } = require('./backend-recovery.c
 const { updateConfig, installedAt } = require('./update-config.cjs');
 const { DesktopUpdater, attachDesktopUpdater, writeRecord, createNsisUpdater } = require('./updater.cjs');
 
+if (process.platform === 'win32') app.setAppUserModelId(require('./package.json').yabAppId);
+const appIcon = path.join(__dirname, 'assets', 'logo.ico');
 const executable = app.getPath('exe');
 const installRoot = path.dirname(executable);
 const backendBundle = path.join(process.resourcesPath, 'backend');
-const hasBundle = app.isPackaged && !process.env.BAAS_ROOT?.trim() && fs.existsSync(path.join(backendBundle, 'bundle.json'));
+const hasBundle = app.isPackaged && !process.env.YAB_ROOT?.trim() && fs.existsSync(path.join(backendBundle, 'bundle.json'));
 const installation = app.isPackaged && installedAt(executable, process.resourcesPath);
 const desktopStorage = desktopLocations({ installRoot, appData: app.getPath('appData'),
   localAppData: process.env.LOCALAPPDATA, bundled: hasBundle, installed: installation });
@@ -181,9 +183,9 @@ function looksLikeRepoRoot(dir) {
   }
 }
 
-// 仓库根解析：开发期 = desktop/ 的上级；打包期 BAAS_ROOT > exe 同级/上级 > resources 及其上级
+// 仓库根解析：开发期 = desktop/ 的上级；打包期 YAB_ROOT > exe 同级/上级 > resources 及其上级
 async function resolveRepoRoot() {
-  const fromEnv = process.env.BAAS_ROOT;
+  const fromEnv = process.env.YAB_ROOT;
   if (fromEnv && fromEnv.trim()) {
     return path.resolve(fromEnv.trim());
   }
@@ -250,22 +252,22 @@ async function acquirePort() {
 
 // ------------------------------ 后端可执行文件候选 ------------------------------
 
-// 优先级：①BAAS_PYTHON ②仓库根 .venv 的 python ③仓库根 webui.exe / YAB.exe ④系统 python。
+// 优先级：①YAB_PYTHON ②仓库根 .venv 的 python ③仓库根 webui.exe / YAB.exe ④系统 python。
 // python 系候选用 `-m server`；打包 exe 候选是 webui.py 冻结产物，CLI 相同但没有 `-m server`。
 function backendCandidates(root) {
   if (packagedRuntime) {
     return [{ cmd: packagedRuntime.python, serverArgs: ['-E', '-s', '-B', '-u', '-X', 'utf8', '-m', 'server'], label: '内置独立 Python 环境' }];
   }
   const candidates = [];
-  const envPython = (process.env.BAAS_PYTHON || '').trim();
+  const envPython = (process.env.YAB_PYTHON || '').trim();
   if (envPython) {
-    candidates.push({ cmd: envPython, serverArgs: ['-m', 'server'], label: `BAAS_PYTHON (${envPython})` });
+    candidates.push({ cmd: envPython, serverArgs: ['-m', 'server'], label: `YAB_PYTHON (${envPython})` });
   }
   const venvPython = isWindows()
     ? path.join(root, '.venv', 'Scripts', 'python.exe')
     : path.join(root, '.venv', 'bin', 'python');
   candidates.push({ cmd: venvPython, serverArgs: ['-m', 'server'], label: `仓库 .venv python (${venvPython})` });
-  for (const name of isWindows() ? ['webui.exe', 'YAB.exe', 'BAAS.exe'] : ['webui', 'YAB', 'BAAS']) {
+  for (const name of isWindows() ? ['webui.exe', 'YAB.exe'] : ['webui', 'YAB']) {
     candidates.push({ cmd: path.join(root, name), serverArgs: [], label: `仓库根打包产物 (${name})` });
   }
   candidates.push({ cmd: isWindows() ? 'python' : 'python3', serverArgs: ['-m', 'server'], label: '系统 python (PATH)' });
@@ -284,7 +286,7 @@ function trySpawnCandidate(candidate, listenArgs, root, { recovery = false } = {
         env: { ...process.env,
           ...(packagedRuntime?.configRoot ? { YAB_CONFIG_DIR: packagedRuntime.configRoot } : {}),
           ...(packagedRuntime ? { YAB_DATA_DIR: packagedRuntime.dataRoot, YAB_OCR_DATA_DIR: packagedRuntime.ocrRoot } : {}),
-          YAB_DESKTOP_PORT_OVERRIDE: process.env.BAAS_DESKTOP_PORT ? '1' : '',
+          YAB_DESKTOP_PORT_OVERRIDE: process.env.YAB_DESKTOP_PORT ? '1' : '',
           YAB_DESKTOP_RECOVERY: recovery ? '1' : '',
           YAB_LOG_ROOT: dataPath,
           YAB_DESKTOP_UPDATE_TOKEN: desktopUpdateToken,
@@ -344,7 +346,7 @@ async function launchBackend(root, port, options = {}) {
     throw new StartupError(
       '没有找到可用的 YAB 后端可执行文件。尝试过：\n' +
         attempted.map((cmd) => `  - ${cmd}`).join('\n') +
-        '\n可设置环境变量 BAAS_PYTHON 指向 YAB 的 python 解释器（需已安装依赖）。',
+        '\n可设置环境变量 YAB_PYTHON 指向 YAB 的 python 解释器（需已安装依赖）。',
     );
   }
 
@@ -372,7 +374,7 @@ async function launchBackend(root, port, options = {}) {
 
 function healthCheck(port, waitForOcr = Boolean(packagedRuntime)) {
   return new Promise((resolve, reject) => {
-    const token = process.env.BAAS_WEBUI_TOKEN;
+    const token = process.env.YAB_WEBUI_TOKEN;
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
     const req = http.get({ host: connectHost, port, path: HEALTH_PATH, headers, timeout: 3000 }, (res) => {
       if (!waitForOcr) { res.resume(); resolve(res.statusCode === 200); return; }
@@ -476,7 +478,7 @@ function updateBackendRequest(action) {
 function desktopRequest(endpoint, payload) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json', 'X-Yab-Desktop-Token': desktopUpdateToken };
-    if (process.env.BAAS_WEBUI_TOKEN) headers.Authorization = `Bearer ${process.env.BAAS_WEBUI_TOKEN}`;
+    if (process.env.YAB_WEBUI_TOKEN) headers.Authorization = `Bearer ${process.env.YAB_WEBUI_TOKEN}`;
     const request = http.request({ host: connectHost, port: serverPort, path: endpoint,
       method: 'POST', headers, timeout: 5000 }, response => {
       let body = '';
@@ -604,7 +606,7 @@ async function createMainWindow({ restoring = false, state = null } = {}) {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0f1115',
-    icon: path.join(__dirname, 'assets', 'logo.ico'),
+    icon: appIcon,
     title: 'YAB',
     fullscreenable: true,
     show: !restoring,
@@ -667,10 +669,10 @@ function notifyHiddenToTray(released = false) {
   const title = 'YAB';
   const text = released ? '界面已关闭，后台任务继续运行' : 'YAB 已最小化到托盘';
   if (isWindows() && tray) {
-    tray.displayBalloon({ iconType: 'info', title, content: text });
+    tray.displayBalloon({ iconType: 'custom', icon: appIcon, title, content: text });
   } else {
     try {
-      new Notification({ title, body: text }).show();
+      new Notification({ title, body: text, icon: appIcon }).show();
     } catch (err) {
       log(`托盘提示失败: ${err.message}`);
     }
@@ -678,7 +680,7 @@ function notifyHiddenToTray(released = false) {
 }
 
 function createTray() {
-  tray = new Tray(path.join(__dirname, 'assets', 'logo.ico'));
+  tray = new Tray(appIcon);
   tray.setToolTip('YAB');
   tray.setContextMenu(
     Menu.buildFromTemplate([

@@ -19,7 +19,7 @@ const DICTS: Partial<Record<LocaleCode, Record<string, string>>> = {
   ko_KR: { ...ko, ...(overrides.ko_KR ?? {}) },
 };
 
-const STORAGE_KEY = 'baas.lang';
+const STORAGE_KEY = 'yab.lang';
 
 function initialLocale(): LocaleCode {
   try {
@@ -50,9 +50,7 @@ locale.subscribe((v) => {
 
 /** 翻译函数：以中文原文为 key，缺失时回退原文。模板中用 {$t('中文')} */
 export const t = derived(locale, (l) => (src: string): string => {
-  // Keep stored option values and generated translation keys compatible with old configs.
-  const label = l === 'zh_CN' ? src : (DICTS[l]?.[src] ?? src);
-  return label.replace(/\bBAAS\b/gi, 'YAB').replace(/Blue Archive Auto Script/g, 'YAB');
+  return l === 'zh_CN' ? src : (DICTS[l]?.[src] ?? src);
 });
 
 /** 在脚本代码中取当前翻译函数 */

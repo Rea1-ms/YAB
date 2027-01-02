@@ -84,7 +84,7 @@ pnpm run dist
 
 ### 系统开始菜单备份
 
-`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\AppListBackup`（当前用户的系统开始菜单备份）由 Windows（视窗系统）维护。其备份记录中出现 `W~org.baas.desktop`（兼容的应用身份）时，不能仅据此判断程序仍安装或卸载失败。
+`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\AppListBackup`（当前用户的系统开始菜单备份）由 Windows（视窗系统）维护。其备份记录中出现 `W~org.yab.desktop`（应用身份）时，不能仅据此判断程序仍安装或卸载失败。
 
 当前安装器仍通过打包器注册快捷方式、应用身份和卸载信息，卸载时保留对应的正常注销流程。排查残留时，先核对这些自有项目，再区分系统共享备份；不要清空整个备份项或按应用标识删除共享值。
 

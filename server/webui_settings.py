@@ -43,8 +43,8 @@ def save_settings(value):
     from server.security import is_loopback
 
     settings = validate_settings(value)
-    if not is_loopback(settings['host']) and not os.environ.get('BAAS_WEBUI_TOKEN'):
-        raise ValueError('局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码')
+    if not is_loopback(settings['host']) and not os.environ.get('YAB_WEBUI_TOKEN'):
+        raise ValueError('局域网访问需要先通过 YAB_WEBUI_TOKEN 环境变量设置访问密码')
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Write to a separate file first, preserving existing preferences on failure.

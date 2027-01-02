@@ -26,8 +26,8 @@ def main():
         parser.error(str(error))
     args.host, args.port = settings['host'], settings['port']
 
-    if not is_loopback(args.host) and not os.environ.get('BAAS_WEBUI_TOKEN'):
-        parser.error('远程访问需要先设置 BAAS_WEBUI_TOKEN 环境变量作为访问密码')
+    if not is_loopback(args.host) and not os.environ.get('YAB_WEBUI_TOKEN'):
+        parser.error('远程访问需要先设置 YAB_WEBUI_TOKEN 环境变量作为访问密码')
     if not args.api_only:
         ensure_frontend()
     app = create_app(serve_webapp=not args.api_only, listener=settings)

@@ -5,7 +5,7 @@ import { validatePlugin } from '../src/features/plugins/responses.ts';
 test('插件目录和设置在渲染前检查，错误不包含凭据', async () => {
   const manifest = JSON.parse(
     await readFile(
-      new URL('../../server/plugins/bundled/baas.auto-push/plugin.json', import.meta.url),
+      new URL('../../server/plugins/bundled/yab.auto-push/plugin.json', import.meta.url),
       'utf8',
     ),
   );

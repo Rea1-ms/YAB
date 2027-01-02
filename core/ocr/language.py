@@ -25,7 +25,7 @@ def android_global_language(baas) -> str:
     language = baas.config.android_global_ocr_language
     if language in _GLOBAL_LANGUAGES.values():
         return language
-    override = os.getenv('BAAS_ANDROID_GLOBAL_OCR_LANGUAGE', '').strip().lower()
+    override = os.getenv('YAB_ANDROID_GLOBAL_OCR_LANGUAGE', '').strip().lower()
     if override in _GLOBAL_LANGUAGES.values():
         return override
 

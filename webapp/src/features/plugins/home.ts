@@ -12,10 +12,10 @@ export async function loadLayout(dir: string, signal: AbortSignal) {
   const catalog = await pluginProfile(dir).loadCatalog();
   if (signal.aborted) return;
   const tools = catalog.plugins.filter((p) => p.enabled);
-  if (!tools.some((p) => p.id === 'baas.home-editor')) return { ...defaultLayout, tools };
+  if (!tools.some((p) => p.id === 'yab.home-editor')) return { ...defaultLayout, tools };
   const { values } = await pluginRequest(
     'settings',
-    { config_id: dir, plugin_id: 'baas.home-editor' },
+    { config_id: dir, plugin_id: 'yab.home-editor' },
     signal,
   );
   const order = Array.isArray(values.section_order)

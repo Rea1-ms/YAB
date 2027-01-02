@@ -12,17 +12,17 @@
 
 在项目根目录，也就是能看到 `pyproject.toml`（依赖配置文件）的目录中操作，不需要复制部署文件。
 
-先设置 `BAAS_WEBUI_TOKEN`（网页访问密码环境变量）。PowerShell（终端）中运行：
+先设置 `YAB_WEBUI_TOKEN`（网页访问密码环境变量）。PowerShell（终端）中运行：
 
 ```powershell
-$env:BAAS_WEBUI_TOKEN = Read-Host '设置网页访问密码' -MaskInput
+$env:YAB_WEBUI_TOKEN = Read-Host '设置网页访问密码' -MaskInput
 ```
 
 Bash（命令行）中运行：
 
 ```bash
-read -rsp '设置网页访问密码: ' BAAS_WEBUI_TOKEN
-export BAAS_WEBUI_TOKEN
+read -rsp '设置网页访问密码: ' YAB_WEBUI_TOKEN
+export YAB_WEBUI_TOKEN
 printf '\n'
 ```
 
@@ -89,6 +89,6 @@ docker compose -f deploy/docker/docker-compose.yaml stop
 docker build --platform linux/amd64 -f deploy/docker/dockerfile -t yab:local .
 ```
 
-运行时必须传入 `BAAS_WEBUI_TOKEN`（网页访问密码），并保存配置和设备授权目录。日常部署建议使用上面的编排配置，它已经包含端口映射、数据卷、进程回收和共享内存设置。
+运行时必须传入 `YAB_WEBUI_TOKEN`（网页访问密码），并保存配置和设备授权目录。日常部署建议使用上面的编排配置，它已经包含端口映射、数据卷、进程回收和共享内存设置。
 
 修改构建、依赖或识别资源时，见 [容器维护说明](maintenance.md)，其中记录了平台约束、已完成检查和待验证范围。

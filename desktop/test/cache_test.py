@@ -171,7 +171,7 @@ class CacheTests(unittest.TestCase):
             (pending / 'index').write_bytes(b'cache')
         output = cached_output(cache / 'build/frontend', lambda: 'a' * 64, 'index', build)
         def command(action):
-            env = dict(os.environ, BAAS_PYTHON=sys.executable, PYTHONPATH=str(self.root))
+            env = dict(os.environ, YAB_PYTHON=sys.executable, PYTHONPATH=str(self.root))
             return json.loads(subprocess.check_output(['node', 'desktop/cache.cjs', action, '--json'],
                                                       cwd=self.root, env=env, text=True))
         self.assertEqual(command('status')['build']['frontend']['bytes'], 5)

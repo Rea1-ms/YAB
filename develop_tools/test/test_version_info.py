@@ -29,7 +29,7 @@ class VersionInfoTests(unittest.IsolatedAsyncioTestCase):
         working = scratch / 'working'
         working.mkdir()
         (working / 'setup.toml').write_text(
-            '[General]\ncurrent_BAAS_version = "legacy-launcher-sha"\n', encoding='utf-8',
+            '[General]\ncurrent_YAB_version = "legacy-launcher-sha"\n', encoding='utf-8',
         )
         previous = Path.cwd()
         os.chdir(working)

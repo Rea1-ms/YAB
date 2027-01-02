@@ -72,12 +72,12 @@ class GlobalLanguageTests(unittest.TestCase):
                                     u2=Mock(), package_name='game.global')
         self.device = self.baas.u2._adb_device
         self.device.shell.return_value = '/storage/emulated/0\n'
-        environment = patch.dict(os.environ, BAAS_ANDROID_GLOBAL_OCR_LANGUAGE='')
+        environment = patch.dict(os.environ, YAB_ANDROID_GLOBAL_OCR_LANGUAGE='')
         environment.start()
         self.addCleanup(environment.stop)
 
     def test_profile_precedes_environment_and_both_skip_device_access(self):
-        os.environ['BAAS_ANDROID_GLOBAL_OCR_LANGUAGE'] = ' KO-KR '
+        os.environ['YAB_ANDROID_GLOBAL_OCR_LANGUAGE'] = ' KO-KR '
         self.baas.config.android_global_ocr_language = 'zh-tw'
         self.assertEqual(android_global_language(self.baas), 'zh-tw')
         self.baas.config.android_global_ocr_language = 'auto'

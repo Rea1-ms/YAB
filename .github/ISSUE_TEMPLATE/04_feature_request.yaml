@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢你使用BAAS, 并花时间提出功能请求
+        感谢你使用YAB, 并花时间提出功能请求
 
   - type: textarea
     id: feature-description

@@ -54,19 +54,19 @@ CI 建议先构建前端再跑 smoke。冒烟模式不申请单实例锁，可�
 
 ## 环境变量
 
-已有环境变量保留原来的 BAAS（上游项目名）前缀，以兼容启动脚本；新增 YAB_CONFIG_DIR（配置位置环境变量）用于指定配置根目录。
+桌面启动和构建变量统一使用 `YAB_` 前缀。请同步更新启动脚本中的变量名。
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `BAAS_PYTHON` | 指定后端 python 解释器（需已装好依赖） | 不设则用候选链 |
-| `BAAS_DESKTOP_PORT` | 覆盖设置中的网页端口 | 使用 config/webui.json，缺省为 22267 |
-| `BAAS_ROOT` | 指定已有的源码或后端目录，跳过内置运行环境准备 | 开发期为 `desktop/` 上级 |
-| `BAAS_DESKTOP_DATA` | 指定运行环境、日志和运行数据的目录 | 发行版优先使用程序旁的 data（运行数据目录） |
+| `YAB_PYTHON` | 指定后端 python 解释器（需已装好依赖） | 不设则用候选链 |
+| `YAB_DESKTOP_PORT` | 覆盖设置中的网页端口 | 使用 config/webui.json，缺省为 22267 |
+| `YAB_ROOT` | 指定已有的源码或后端目录，跳过内置运行环境准备 | 开发期为 `desktop/` 上级 |
+| `YAB_DESKTOP_DATA` | 指定运行环境、日志和运行数据的目录 | 发行版优先使用程序旁的 data（运行数据目录） |
 | `YAB_CONFIG_DIR` | 指定桌面发行包的配置根目录 | 可执行程序同级的 config（配置目录） |
 
 后端可执行文件候选优先级（`main.js` 的 `backendCandidates`）：
 
-1. `BAAS_PYTHON`
+1. `YAB_PYTHON`
 2. `<仓库根>/.venv/Scripts/python.exe`（Windows）/ `.venv/bin/python`（其他）
 3. `<仓库根>/webui.exe` / `YAB.exe`（兼容旧冻结产物）
 4. 系统 `python`（PATH）
@@ -84,7 +84,7 @@ CI 建议先构建前端再跑 smoke。冒烟模式不申请单实例锁，可�
 命令行 `--host`（监听地址）和 `--port`（监听端口）可以覆盖保存值。
 端口被占用时会明确提示，不会自动改成随机端口。
 
-局域网访问可将监听地址改为 `0.0.0.0`，但需先通过 `BAAS_WEBUI_TOKEN`（访问密码环境变量）
+局域网访问可将监听地址改为 `0.0.0.0`，但需先通过 `YAB_WEBUI_TOKEN`（访问密码环境变量）
 设置密码再启动应用；随后使用本机的局域网地址访问。密码不写入配置文件，
 启用密码后桌面窗口和外部浏览器均需登录。
 
@@ -256,7 +256,7 @@ desktop-setup.log（环境准备日志）。后端就绪检查的 90 秒从环�
 
 后端源码、网页和识别模型直接使用安装目录 resources/backend/app（内置程序目录）中的文件，
 启动直接使用安装目录中的程序文件。主配置或调度迁移前的备份保存在各套配置的 backups（备份目录）。
-运行环境、日志和浏览器状态保存在 data（运行数据目录），可由 BAAS_DESKTOP_DATA（运行数据位置环境变量）覆盖。
+运行环境、日志和浏览器状态保存在 data（运行数据目录），可由 YAB_DESKTOP_DATA（运行数据位置环境变量）覆盖。
 从旧版升级时保留原 yab-desktop（旧运行数据目录）。同一安装的桌面设置和浏览器状态会复制到新位置，运行环境在新位置重新准备。
 runtime-data（运行输出目录）保存错误日志和诊断截图；ocr（识别运行目录）保存服务输出，
 通过目录联接读取安装目录的模型和程序旁的识别设置，不复制识别程序或模型。
@@ -379,7 +379,7 @@ pnpm -C desktop dist:lite:system
 [zzz-od（一条龙）的独立解释器、虚拟环境和本地依赖包](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/blob/main/src/one_dragon/envs/python_service.py)。
 保留的 backend.spec（旧冻结构建脚本）不参与当前发行；历史构建需要显式安装 legacy-build（旧打包依赖组）。
 
-BAAS_UV（构建工具位置环境变量）可指定本机环境管理工具的可执行文件；普通构建自动从系统路径查找。
+YAB_UV（构建工具位置环境变量）可指定本机环境管理工具的可执行文件；普通构建自动从系统路径查找。
 
 [MXU（Maa 新界面）的更新服务](https://github.com/MaaXYZ/MXU/blob/main/src/services/updateService.ts)
 下载后直接更新安装目录，再根据 changes.json（变更清单）选择增量或整包替换，并提供失败恢复。

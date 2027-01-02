@@ -143,9 +143,9 @@ class DeliveryTests(unittest.TestCase):
             result = send_channel(settings, '离线标题', '离线正文')
         self.assertTrue(result['success'])
         icon = Path(__file__).absolute().parents[2] / 'assets' / 'logo.png'
-        native.assert_called_once_with(title='离线标题', body='离线正文', app_id='org.baas.desktop', icon=str(icon))
+        native.assert_called_once_with(title='离线标题', body='离线正文', app_id='org.yab.desktop', icon=str(icon))
         self.registry.CreateKeyEx.assert_called_once_with(
-            self.registry.HKEY_CURRENT_USER, r'Software\Classes\AppUserModelId\org.baas.desktop',
+            self.registry.HKEY_CURRENT_USER, r'Software\Classes\AppUserModelId\org.yab.desktop',
             0, self.registry.KEY_SET_VALUE)
         key = self.registry.CreateKeyEx.return_value.__enter__.return_value
         self.registry.SetValueEx.assert_any_call(key, 'DisplayName', 0, self.registry.REG_EXPAND_SZ, 'YAB')
@@ -198,7 +198,7 @@ class DeliveryTests(unittest.TestCase):
         with patch('core.notification._toast', return_value=answer) as native:
             self.assertEqual(notification.toast('关机', '正文', 'Cancel', 'long'), answer)
         icon = str(Path(__file__).absolute().parents[2] / 'assets' / 'logo.png')
-        native.assert_called_once_with(title='关机', body='正文', app_id='org.baas.desktop', icon=icon,
+        native.assert_called_once_with(title='关机', body='正文', app_id='org.yab.desktop', icon=icon,
                                        button='Cancel', duration='long')
         key = self.registry.CreateKeyEx.return_value.__enter__.return_value
         self.registry.SetValueEx.assert_any_call(key, 'IconUri', 0, self.registry.REG_EXPAND_SZ, icon)

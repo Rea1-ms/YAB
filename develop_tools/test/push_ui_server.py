@@ -20,7 +20,7 @@ from server.app import SPAStaticFiles, create_app
 def main():
     scratch = Path(sys.argv[1]).resolve()
     os.chdir(scratch)
-    for name in ('YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'YAB_LOG_ROOT', 'BAAS_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
+    for name in ('YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'YAB_LOG_ROOT', 'YAB_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
         os.environ.pop(name, None)
     path = scratch / 'config/account/config.json'
     path.parent.mkdir(parents=True)

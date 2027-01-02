@@ -4,7 +4,7 @@ VENV_NAME=myenv
 TEMP_FOLDER=temp_build
 TEMP_BUILD=build
 TEMP_GENERATION=dist
-DEB_PACKAGE_NAME=blue-archive-auto-script
+DEB_PACKAGE_NAME=yab
 DEB_VERSION=1.1.0
 DEB_ARCH=amd64
 INSTALL_DIR=/usr/local/bin
@@ -24,13 +24,13 @@ pip install -r requirements.installer.txt
 # pip install -r requirements.installer.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # Pyinstaller build the executable file
-pyinstaller -i assets/logo.ico --name baas -F installer.py --hidden-import=pygit2 --hidden-import=_cffi_backend --collect-submodules=pygit2 --collect-submodules=cffi
+pyinstaller -i assets/logo.ico --name yab -F installer.py --hidden-import=pygit2 --hidden-import=_cffi_backend --collect-submodules=pygit2 --collect-submodules=cffi
 
 # Move the generated file out of the temp generation dir
 mv ./dist/* ./
 
 # Remove the temporary directories
-rm -rf $TEMP_FOLDER $TEMP_BUILD $TEMP_GENERATION baas.spec
+rm -rf $TEMP_FOLDER $TEMP_BUILD $TEMP_GENERATION yab.spec
 
 # Begin creating the .deb package
 DEB_TEMP_DIR=deb_build
@@ -38,7 +38,7 @@ mkdir -p $DEB_TEMP_DIR/DEBIAN
 mkdir -p $DEB_TEMP_DIR/$INSTALL_DIR
 
 # Move the executable into the installation directory
-mv baas $DEB_TEMP_DIR/$INSTALL_DIR/
+mv yab $DEB_TEMP_DIR/$INSTALL_DIR/
 
 # Create the control file
 cat <<EOL > $DEB_TEMP_DIR/DEBIAN/control
@@ -48,7 +48,7 @@ Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
 Maintainer: Your Name <your.email@example.com>
-Description: Blue Archive Auto Script
+Description: YAB
  A custom tool for automating processes in Blue Archive.
 EOL
 

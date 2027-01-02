@@ -12,7 +12,7 @@
     .venv\\Scripts\\python.exe develop_tools\\demo_telegram_push.py --token <BOT_TOKEN> --chat-id <CHAT_ID> [--proxy http://127.0.0.1:7890]
 
 环境变量（可选）:
-    BAAS_TELEGRAM_BOT_TOKEN / BAAS_TELEGRAM_CHAT_ID / BAAS_TELEGRAM_PROXY / BAAS_TELEGRAM_API
+    YAB_TELEGRAM_BOT_TOKEN / YAB_TELEGRAM_CHAT_ID / YAB_TELEGRAM_PROXY / YAB_TELEGRAM_API
 
 退出码: 0=发送成功(或离线自检完成) 1=发送失败 2=未找到可用凭证
 """
@@ -64,13 +64,13 @@ def resolve_credentials(args):
                 args.region = region
                 break
 
-    token = args.token or os.environ.get("BAAS_TELEGRAM_BOT_TOKEN") or cfg.get("push_telegram_bot_token", "")
-    chat_id = args.chat_id or os.environ.get("BAAS_TELEGRAM_CHAT_ID") or cfg.get("push_telegram_chat_id", "")
+    token = args.token or os.environ.get("YAB_TELEGRAM_BOT_TOKEN") or cfg.get("push_telegram_bot_token", "")
+    chat_id = args.chat_id or os.environ.get("YAB_TELEGRAM_CHAT_ID") or cfg.get("push_telegram_chat_id", "")
     if args.proxy is not None:  # --proxy "" 表示强制直连，忽略 config 里的代理
         proxy = args.proxy
     else:
-        proxy = os.environ.get("BAAS_TELEGRAM_PROXY") or cfg.get("push_telegram_proxy", "")
-    api = args.api or os.environ.get("BAAS_TELEGRAM_API") or cfg.get("push_telegram_api", "")
+        proxy = os.environ.get("YAB_TELEGRAM_PROXY") or cfg.get("push_telegram_proxy", "")
+    api = args.api or os.environ.get("YAB_TELEGRAM_API") or cfg.get("push_telegram_api", "")
     return token.strip(), chat_id.strip(), proxy.strip(), api.strip()
 
 
@@ -90,7 +90,7 @@ def print_checklist():
 
 3. 填入凭证（任选其一）
    - GUI: 主界面 -> 设置 -> 推送配置，填写四个 Telegram 字段
-   - 本脚本: --token / --chat-id 参数，或环境变量 BAAS_TELEGRAM_BOT_TOKEN / BAAS_TELEGRAM_CHAT_ID
+   - 本脚本: --token / --chat-id 参数，或环境变量 YAB_TELEGRAM_BOT_TOKEN / YAB_TELEGRAM_CHAT_ID
    - 配置文件: config/<region>/config.json 的 push_telegram_* 字段
 
 4. 国内网络
@@ -118,7 +118,7 @@ def main():
     from core import pushkit
 
     data = {
-        "title": "Baas Demo",
+        "title": "YAB Demo",
         "desp": "这是来自 develop_tools/demo_telegram_push.py 的测试消息，收到说明 Telegram 推送配置成功。",
     }
     target = api.rstrip("/") if api else "https://api.telegram.org"

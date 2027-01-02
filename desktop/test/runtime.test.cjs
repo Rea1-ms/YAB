@@ -116,7 +116,7 @@ test('packaged data stays beside the program for its owner and separates other a
   assert.equal(other.userData, path.join(account, 'data'));
   assert.equal(other.configRoot, path.join(account, 'config'));
   assert.equal(migrateDesktopData(other, f.bundle).previousConfigRoot, null);
-  const overrides = desktopLocations({ ...options, env: { BAAS_DESKTOP_DATA: f.data, YAB_CONFIG_DIR: base } });
+  const overrides = desktopLocations({ ...options, env: { YAB_DESKTOP_DATA: f.data, YAB_CONFIG_DIR: base } });
   assert.equal(overrides.userData, f.data);
   assert.equal(overrides.configRoot, base);
   const blocked = path.join(base, 'blocked');

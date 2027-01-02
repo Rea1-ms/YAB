@@ -80,13 +80,13 @@ class WebPluginTests(unittest.IsolatedAsyncioTestCase):
         catalog = await self.manager.catalog('first')
         self.assertEqual(catalog['errors'], [])
         self.assertEqual(len(catalog['plugins']), 5)
-        for plugin, action in [('baas.equipment-planner', 'catalog'), ('baas.inventory-calculator', 'solve')]:
+        for plugin, action in [('yab.equipment-planner', 'catalog'), ('yab.inventory-calculator', 'solve')]:
             await self.enable(plugin)
             job = await self.run_job(plugin, action)
             self.assertTrue(job['result'])
             with self.assertRaises(PluginError):
                 await self.manager.get_job('second', job['id'])
-        plugin = 'baas.home-editor'
+        plugin = 'yab.home-editor'
         change = dict(plugin_id=plugin, revision=0, values={'assets_visible': False})
         await self.manager.update_settings('first', change)
         with self.assertRaisesRegex(PluginError, 'reload'):
@@ -94,7 +94,7 @@ class WebPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.manager.settings('second',plugin))['values']['assets_visible'])
 
     async def test_hoard_forecast_uses_no_device(self):
-        plugin = 'baas.hoard-ap'
+        plugin = 'yab.hoard-ap'
         await self.enable(plugin)
         settings = await self.manager.settings('first', plugin)
         target = datetime.now(timezone.utc) + timedelta(hours=2)
@@ -108,11 +108,11 @@ class WebPluginTests(unittest.IsolatedAsyncioTestCase):
         self.service.ocr_ready = True
         worker = Mock()
         self.service._create_thread = lambda config: worker
-        await self.enable('baas.auto-push')
+        await self.enable('yab.auto-push')
         with patch('server.plugins.automation.run_auto_push', return_value={'completed': True}) as run:
-            await self.run_job('baas.auto-push', 'normal', normal_stages='12-1')
+            await self.run_job('yab.auto-push', 'normal', normal_stages='12-1')
             self.assertEqual(run.call_args.args[2]['normal_stages'], '12-1')
-            settings = await self.manager.settings('first', 'baas.auto-push')
+            settings = await self.manager.settings('first', 'yab.auto-push')
             self.assertNotEqual(settings['values']['normal_stages'], '12-1')
 
         entered, finish = threading.Event(), threading.Event()

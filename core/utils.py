@@ -58,7 +58,7 @@ class Logger:
             # to better display error messages in console
             from rich.traceback import install
             install(show_locals=False)
-        self.logger = logging.getLogger("BAAS_Logger")
+        self.logger = logging.getLogger("YAB_Logger")
         formatter = logging.Formatter("%(levelname)8s |%(asctime)20s | %(message)s ")
         handler1 = logging.StreamHandler(stream=sys.stdout)
         handler1.setFormatter(formatter)

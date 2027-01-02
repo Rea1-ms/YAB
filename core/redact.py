@@ -53,7 +53,7 @@ def _clean(value):
 def _secrets():
     with _lock:
         secrets = set(_values)
-    for name in ('BAAS_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
+    for name in ('YAB_WEBUI_TOKEN', 'YAB_DESKTOP_UPDATE_TOKEN'):
         if secret := os.environ.get(name):
             secrets.add(secret)
     return sorted(secrets, key=len, reverse=True)

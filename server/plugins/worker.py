@@ -43,15 +43,15 @@ def execute_request(package_dir: str, request: dict) -> dict:
         if not source.is_file() and not package_source.is_file():
             raise ValueError("missing entrypoint")
         sys.path.insert(0, str(root))
-        package = types.ModuleType("_baas_plugin")
+        package = types.ModuleType("_yab_plugin")
         package.__path__ = [str(root)]
         for name in list(sys.modules):
-            if name == "_baas_plugin" or name.startswith("_baas_plugin."):
+            if name == "_yab_plugin" or name.startswith("_yab_plugin."):
                 del sys.modules[name]
-        sys.modules["_baas_plugin"] = package
+        sys.modules["_yab_plugin"] = package
         # Third-party stdout/stderr are not a result channel and may contain secrets.
         with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-            module = importlib.import_module("_baas_plugin." + module_name)
+            module = importlib.import_module("_yab_plugin." + module_name)
             function = getattr(module, function_name)
             result = function(request["context"], request["input"])
             if inspect.isawaitable(result):

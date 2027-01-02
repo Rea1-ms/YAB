@@ -350,7 +350,7 @@ class SchedulerExitTests(ScratchTest):
         self.service.ocr_ready = True
         self.service.main = Mock()
 
-    def run_schedule(self, action, code, *, wake=False, refresh=False, cleanup=None, phase='current_task', then='退出 Baas', on_error=None,
+    def run_schedule(self, action, code, *, wake=False, refresh=False, cleanup=None, phase='current_task', then='退出 YAB', on_error=None,
                      retries=False, single=False):
         from core.Baas_thread import Baas_thread, func_dict
 
@@ -473,7 +473,7 @@ class SchedulerExitTests(ScratchTest):
         self.run_schedule(RuntimeError('task fault'), 1, on_error=lambda *_: self.service.stop('account'))
 
     def test_emulator_exit_failure(self):
-        for action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+        for action in ('退出 模拟器', '退出 YAB 和 模拟器'):
             with self.subTest(action=action):
                 task = self.run_schedule(lambda _: True, 1, then=action)
                 task.exit_emulator.assert_called_once_with()
@@ -1519,7 +1519,7 @@ class CliTests(unittest.TestCase):
     def test_api_only_skips_frontend_build(self):
         from server.__main__ import main
         with patch('sys.argv', ['server', '--api-only']), \
-                patch.dict(os.environ, {'BAAS_WEBUI_TOKEN': ''}), \
+                patch.dict(os.environ, {'YAB_WEBUI_TOKEN': ''}), \
                 patch('server.__main__.ensure_frontend') as build, \
                 patch('server.__main__.create_app') as app, \
                 patch('server.__main__.uvicorn.run'):
@@ -1530,7 +1530,7 @@ class CliTests(unittest.TestCase):
     def test_remote_binding_requires_environment_password(self):
         from server.__main__ import main
         with patch('sys.argv', ['server', '--host', '0.0.0.0']), \
-                patch.dict(os.environ, {'BAAS_WEBUI_TOKEN': ''}), \
+                patch.dict(os.environ, {'YAB_WEBUI_TOKEN': ''}), \
                 self.assertRaises(SystemExit) as error:
             main()
         self.assertEqual(error.exception.code, 2)
@@ -1538,7 +1538,7 @@ class CliTests(unittest.TestCase):
     def test_remote_binding_with_password_can_start(self):
         from server.__main__ import main
         with patch('sys.argv', ['server', '--host', '0.0.0.0']), \
-                patch.dict(os.environ, {'BAAS_WEBUI_TOKEN': secrets.token_urlsafe(16)}), \
+                patch.dict(os.environ, {'YAB_WEBUI_TOKEN': secrets.token_urlsafe(16)}), \
                 patch('server.__main__.ensure_frontend') as build, \
                 patch('server.__main__.create_app'), \
                 patch('server.__main__.uvicorn.run') as run:

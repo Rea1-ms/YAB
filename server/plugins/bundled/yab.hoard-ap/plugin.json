@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "api_version": 1,
-  "id": "baas.hoard-ap",
+  "id": "yab.hoard-ap",
   "version": "1.1.0",
   "name": {
     "en": "AP hoarding",

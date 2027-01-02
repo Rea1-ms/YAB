@@ -1008,9 +1008,9 @@ class Baas_thread:
         action = self.config_set.config.then
         if action == '无动作' or not self.scheduler.is_wait_long():  # Do Nothing
             return
-        elif action == '退出 Baas':  # Exit Baas
+        elif action == '退出 YAB':  # Exit Baas
             self.exit_baas()
-        elif action in ('退出 模拟器', '退出 Baas 和 模拟器'):
+        elif action in ('退出 模拟器', '退出 YAB 和 模拟器'):
             self.exit_baas(0 if self.exit_emulator() else 1)
         elif action == '关闭游戏':  # Close Game during wait, keep the scheduler alive
             # close the game once to save resources; the scheduler keeps

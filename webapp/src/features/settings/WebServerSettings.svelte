@@ -140,7 +140,7 @@
         {disabled}
       />
       <p class="hint">{$t('127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。')}</p>
-      <p class="hint">{$t('局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。')}</p>
+      <p class="hint">{$t('局域网访问需要先通过 YAB_WEBUI_TOKEN 环境变量设置访问密码。')}</p>
     </div>
   </div>
   <div class="form-field">
@@ -168,7 +168,7 @@
       {/if}
       {#if info?.port_override}
         <p class="notice">
-          {$t('当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。')}
+          {$t('当前端口由 YAB_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。')}
         </p>
       {/if}
       {#if webSettings.pending}

@@ -16,7 +16,7 @@ from server.hub import Hub
 from server.security import WebAccess
 from server.service import BaasService, get_version, scan_configs
 
-THEN_OPTIONS = ['无动作', '退出 Baas', '退出 模拟器', '退出 Baas 和 模拟器', '关闭游戏', '关机']
+THEN_OPTIONS = ['无动作', '退出 YAB', '退出 模拟器', '退出 YAB 和 模拟器', '关闭游戏', '关机']
 SERVER_OPTIONS = ['官服', 'B服', '国际服', '国际服青少年', '韩国ONE', '日服', '日服PC端', 'Steam国际服']
 MULTI_EMULATOR_NAMES = {
     'mumu': 'MuMu模拟器',
@@ -297,7 +297,7 @@ def create_app(serve_webapp=True, access_token=None, listener=None) -> Starlette
             hub.journal.event(1, 'YAB 服务关闭')
             await service.plugins.stop_all()
 
-    token = os.environ.get('BAAS_WEBUI_TOKEN', '') if access_token is None else access_token
+    token = os.environ.get('YAB_WEBUI_TOKEN', '') if access_token is None else access_token
     async def internal_error(request, error):
         hub.journal.failure(error)
         return JSONResponse({'error': '服务内部错误'}, status_code=500)

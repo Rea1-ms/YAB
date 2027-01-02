@@ -17,16 +17,16 @@ function packagedDirectories(root, relative = '') {
   return directories;
 }
 
-const backend = process.env.BAAS_BACKEND_DIR;
-const application = process.env.BAAS_APPLICATION_DIR;
-const release = process.env.BAAS_RELEASE_DIR;
+const backend = process.env.YAB_BACKEND_DIR;
+const application = process.env.YAB_APPLICATION_DIR;
+const release = process.env.YAB_RELEASE_DIR;
 if (!backend || !fs.existsSync(path.join(backend, 'bundle.json'))
     || !fs.existsSync(path.join(application || path.join(backend, 'app'), 'server', '__main__.py'))) {
   throw new Error('请通过 pnpm run dist 或 pnpm run pack 构建完整程序');
 }
 
 module.exports = {
-  appId: 'org.baas.desktop', // Keep the installation identity so YAB upgrades the existing app.
+  appId: require('./package.json').yabAppId,
   productName: 'YAB',
   extraMetadata: { yabUpdate: updates },
   publish: [{ provider: 'generic', url: updates.url, channel: updates.channel,
@@ -34,7 +34,7 @@ module.exports = {
   asar: true,
   // Reuse the platform binary already provided by the local Electron package.
   electronDist: path.dirname(require('electron')),
-  directories: { output: process.env.BAAS_RELEASE_DIR },
+  directories: { output: process.env.YAB_RELEASE_DIR },
   afterPack(context) {
     // Reject a mixed build if source files changed while asar was being written.
     const { createRequire } = require('node:module');
@@ -119,6 +119,8 @@ module.exports = {
     signExecutable: false,
   },
   nsis: {
+    // Preserve the original NSIS uninstall key across application ID changes.
+    guid: 'd6dae25f-4978-5a7f-b84f-f6ee29f66a09',
     include: path.join(release, 'installer-generated.nsh'),
     installerIcon: 'assets/installer.ico',
     uninstallerIcon: 'assets/installer.ico',

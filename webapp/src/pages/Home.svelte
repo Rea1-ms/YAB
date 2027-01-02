@@ -21,7 +21,7 @@
   const assetsId = $props.id();
   let layout = $state.raw(defaultLayout);
   const { sections, tools, showTasks, showAssets, showShortcuts, showEdit } = $derived(layout);
-  const assetsStorageKey = 'baas.assetsHidden';
+  const assetsStorageKey = 'yab.assetsHidden';
   let assetsHidden = $state(readAssetsHidden());
   function openTool(plugin: string, action?: string) {
     selectedTool.set({ dir, plugin, action });
@@ -59,7 +59,7 @@
 <PageLayout className="home-page" wide fill>
   {#if showEdit}
     <div>
-      <button type="button" class="mini" onclick={() => openTool('baas.home-editor')}>
+      <button type="button" class="mini" onclick={() => openTool('yab.home-editor')}>
         {$t('编辑主页')}
       </button>
     </div>

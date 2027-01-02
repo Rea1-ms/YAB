@@ -32,7 +32,7 @@
     return { dir: current?.dir, key: current?.global ?? current?.page ?? 'home' };
   });
   $effect(watchProfiles);
-  const LAST_DIR_KEY = 'baas.lastConfigDir';
+  const LAST_DIR_KEY = 'yab.lastConfigDir';
 
   function readLastDir(): string {
     try {

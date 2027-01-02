@@ -47,7 +47,7 @@ def _probe_server_logging():
 class WebSettingsTests(unittest.TestCase):
     def setUp(self):
         self.scratch = new_test_directory(self, 'web-listener-')
-        env = patch.dict(os.environ, {'YAB_CONFIG_DIR': str(self.scratch), 'BAAS_WEBUI_TOKEN': '',
+        env = patch.dict(os.environ, {'YAB_CONFIG_DIR': str(self.scratch), 'YAB_WEBUI_TOKEN': '',
                                       'YAB_DESKTOP_PORT_OVERRIDE': ''})
         env.start()
         self.addCleanup(env.stop)
@@ -81,10 +81,10 @@ class WebSettingsTests(unittest.TestCase):
         for host in ('localhost', '::1', '127.0.0.2'):
             save_settings({'host': host, 'port': 22267})
         for host in ('0.0.0.0', '::', '192.0.2.10'):
-            with self.assertRaisesRegex(ValueError, 'BAAS_WEBUI_TOKEN'):
+            with self.assertRaisesRegex(ValueError, 'YAB_WEBUI_TOKEN'):
                 save_settings({'host': host, 'port': 22267})
         token = secrets.token_urlsafe(32)
-        with patch.dict(os.environ, {'BAAS_WEBUI_TOKEN': token}):
+        with patch.dict(os.environ, {'YAB_WEBUI_TOKEN': token}):
             save_settings({'host': '0.0.0.0', 'port': 22267})
         self.assertNotIn(token, settings_path().read_text())
 

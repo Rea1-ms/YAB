@@ -27,7 +27,7 @@ def _runtime():
 
         platform = jclass("com.chaquo.python.Python").getPlatform()
         application = platform.getApplication()
-        root = Path(str(application.getCacheDir().getCanonicalPath())) / "baas-plugin-jobs"
+        root = Path(str(application.getCacheDir().getCanonicalPath())) / "yab-plugin-jobs"
         bridge = jclass("io.github.kiramei.baas_tauri.PluginWorkerBridge")
         return bridge, root
     except Exception:

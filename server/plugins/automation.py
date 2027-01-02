@@ -1,6 +1,6 @@
 """Closed host adapters for shipped automation tools.
 
-No entrypoint from an installed package is imported into the BAAS process.
+No entrypoint from an installed package is imported into the YAB process.
 Automation runs under the exact same owned-thread gate as single host tasks.
 """
 from __future__ import annotations
@@ -18,8 +18,8 @@ from .errors import PluginError, require
 from .hoard_plan import HARD_CAP, MARGIN, build_hoard_plan, instant, public_hoard_plan, server_day, validate_mail_snapshot
 
 HOST_ACTIONS = {
-    'baas.hoard-ap': frozenset({'plan', 'scan_mail', 'start'}),
-    'baas.auto-push': frozenset({'normal', 'hard', 'story', 'activity_mission',
+    'yab.hoard-ap': frozenset({'plan', 'scan_mail', 'start'}),
+    'yab.auto-push': frozenset({'normal', 'hard', 'story', 'activity_mission',
                                 'activity_story', 'activity_challenge', 'current_stage', 'current_story'}),
 }
 TASKS = {'normal': 'explore_normal_task', 'hard': 'explore_hard_task', 'story': 'main_story',

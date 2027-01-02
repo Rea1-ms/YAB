@@ -23,15 +23,15 @@ jobs:
     steps:
       - name: Check CNB configuration
         env:
-          BAAS_SYNC_FOR_CNB: ${{ secrets.BAAS_SYNC_FOR_CNB }}
+          YAB_SYNC_FOR_CNB: ${{ secrets.YAB_SYNC_FOR_CNB }}
         run: |
           set -euo pipefail
           if [[ ! "$CNB_REPO_URL" =~ ^https://cnb\.cool/[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::CNB_REPO_URL must be an HTTPS repository URL on cnb.cool."
             exit 1
           fi
-          if [[ -z "$BAAS_SYNC_FOR_CNB" ]]; then
-            echo "::error::Set the BAAS_SYNC_FOR_CNB Actions secret with write access to the target repository."
+          if [[ -z "$YAB_SYNC_FOR_CNB" ]]; then
+            echo "::error::Set the YAB_SYNC_FOR_CNB Actions secret with write access to the target repository."
             exit 1
           fi
 
@@ -49,11 +49,11 @@ jobs:
 
       - name: Push branches and tags to CNB
         env:
-          BAAS_SYNC_FOR_CNB: ${{ secrets.BAAS_SYNC_FOR_CNB }}
+          YAB_SYNC_FOR_CNB: ${{ secrets.YAB_SYNC_FOR_CNB }}
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
-          cnb_auth=$(printf 'cnb:%s' "$BAAS_SYNC_FOR_CNB" | base64 -w 0)
+          cnb_auth=$(printf 'cnb:%s' "$YAB_SYNC_FOR_CNB" | base64 -w 0)
           echo "::add-mask::$cnb_auth"
           git -c "http.https://cnb.cool/.extraheader=AUTHORIZATION: basic $cnb_auth" \
             push "$CNB_REPO_URL" \

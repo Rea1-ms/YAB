@@ -10,7 +10,7 @@ except ImportError:
     _notify = None
     _toast = None
 
-app_id = 'org.baas.desktop'
+app_id = 'org.yab.desktop'
 _icon_path = str(Path(__file__).absolute().parents[1] / 'assets' / 'logo.png')
 
 

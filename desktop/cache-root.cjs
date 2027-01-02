@@ -11,7 +11,7 @@ const git = fs.existsSync(path.join(root, '.git')) && spawnSync('git',
 const commonDir = git && git.status === 0 ? path.resolve(git.stdout.trim()) : null;
 const cache = path.join(commonDir || path.join(root, '.cache'), 'yab-cache', 'v1');
 const toolCache = path.join(cache, 'tools');
-const python = process.env.BAAS_PYTHON || path.join(root, '.venv',
+const python = process.env.YAB_PYTHON || path.join(root, '.venv',
   process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
 function configureToolCache() {

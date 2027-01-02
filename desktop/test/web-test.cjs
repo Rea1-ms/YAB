@@ -18,7 +18,7 @@ async function serve(scratch, env, signal) {
   frontend ??= prepareBuildInput('frontend');
   env.YAB_RECOVERY_TEST_FRONTEND = await frontend;
   await fs.cp(path.join(root, 'src/descriptions'), path.join(scratch, 'src/descriptions'), { recursive: true });
-  const python = env.BAAS_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const python = env.YAB_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   const backend = spawn(python, ['-B', path.join(root, 'develop_tools/test/backend_recovery_server.py'), scratch, '0'],
     { cwd: root, windowsHide: true, env, signal });
   let logs = '';
@@ -41,7 +41,7 @@ async function serve(scratch, env, signal) {
 async function runCase(entry, name, build, signal) {
   const scratch = await newTestDirectory(name + '-');
   const env = { ...process.env, PYTHONUTF8: '1', YAB_WEB_CASE: name, YAB_WEB_SCRATCH: scratch };
-  for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'BAAS_WEBUI_TOKEN']) delete env[key];
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'YAB_WEBUI_TOKEN']) delete env[key];
   const controller = new AbortController();
   const backend = build ? null : await serve(scratch, env, AbortSignal.any([signal, controller.signal]));
   try {

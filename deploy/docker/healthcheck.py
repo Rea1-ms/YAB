@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 
 def check_health(url='http://127.0.0.1:22267/api/health'):
-    token = os.environ.get('BAAS_WEBUI_TOKEN')
+    token = os.environ.get('YAB_WEBUI_TOKEN')
     if not token:
         raise RuntimeError('未设置网页访问密码')
     request = Request(url, headers={'Authorization': f'Bearer {token}'})

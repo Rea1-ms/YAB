@@ -1,4 +1,4 @@
-name: Build BAAS Andoird apk
+name: Build YAB Android apk
 on:
     workflow_dispatch:
       inputs:
@@ -14,13 +14,13 @@ on:
         - main
 
 jobs:
-  BAAS-Android-apk:
+  YAB-Android-apk:
     env:
       JAVA_HOME: /opt/java/openjdk-17
     strategy:
       matrix:
         target_arch: [arm64-v8a, x86_64]
-    name: Build BAAS Android apk (${{ matrix.target_arch }})
+    name: Build YAB Android apk (${{ matrix.target_arch }})
     runs-on: ubuntu-22.04
     steps:
       - name: Clone Source Repo
@@ -67,4 +67,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           path: ./blue_archive_auto_script/bin/*.apk
-          name: BAAS_Android_${{ matrix.target_arch }}
+          name: YAB_Android_${{ matrix.target_arch }}

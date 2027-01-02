@@ -2,7 +2,7 @@
 
 部署步骤统一维护在 [README_CN.md（中文部署说明）](README_CN.md)，包含构建启动、设备连接、配置保存和验证范围。
 
-在项目根目录设置 `BAAS_WEBUI_TOKEN`（网页访问密码环境变量）后，运行：
+在项目根目录设置 `YAB_WEBUI_TOKEN`（网页访问密码环境变量）后，运行：
 
 ```shell
 docker compose -f deploy/docker/docker-compose.yaml up --build -d --wait --wait-timeout 180

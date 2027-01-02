@@ -43,8 +43,8 @@ async function runSmoke(bundle, scratch) {
       const server = net.createServer();
       server.listen(0, '127.0.0.1', () => { const value = server.address().port; server.close(() => resolve(value)); });
     });
-    const env = { ...process.env, BAAS_DESKTOP_DATA: data, YAB_CONFIG_DIR: configRoot, BAAS_DESKTOP_PORT: String(port) };
-    for (const key of ['ELECTRON_RUN_AS_NODE', 'BAAS_ROOT', 'BAAS_PYTHON', 'BAAS_WEBUI_TOKEN']) delete env[key];
+    const env = { ...process.env, YAB_DESKTOP_DATA: data, YAB_CONFIG_DIR: configRoot, YAB_DESKTOP_PORT: String(port) };
+    for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_ROOT', 'YAB_PYTHON', 'YAB_WEBUI_TOKEN']) delete env[key];
     for (let attempt = 0; attempt < 2; attempt++) {
       const logs = [];
       try {

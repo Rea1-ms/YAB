@@ -218,7 +218,7 @@ class BaasService:
                 self.hub.log(None, 3, f'OCR init failed: {e}')
                 self.hub.push('Meta', 'set', {'ocr_ready': False, 'ocr_error': self.ocr_error})
 
-        threading.Thread(target=_init, daemon=True, name='baas-ocr-init').start()
+        threading.Thread(target=_init, daemon=True, name='yab-ocr-init').start()
 
     def _autostart(self):
         for item in scan_configs():
@@ -406,7 +406,7 @@ class BaasService:
                 if plugin is not None:
                     args += (plugin,)
                 worker = threading.Thread(target=self._run, args=args,
-                                          daemon=True, name=f'baas-{config}')
+                                          daemon=True, name=f'yab-{config}')
                 self.threads[config] = t
                 self.workers[config] = worker
                 self._stop_events[config] = cancelled
@@ -530,7 +530,7 @@ class BaasService:
         from server.plugins.hoard_plan import build_hoard_plan, public_hoard_plan
         from server.plugins.errors import require
         require(action_id in HOST_ACTIONS.get(plugin_id, ()), "UNSUPPORTED_AUTOMATION", "Host automation is not supported.")
-        if plugin_id == "baas.hoard-ap":
+        if plugin_id == "yab.hoard-ap":
             if action_id == "plan":
                 return public_hoard_plan(build_hoard_plan(settings, mailbox_snapshot=(inputs or {}).get("mailbox_snapshot")))
             if action_id == "scan_mail":

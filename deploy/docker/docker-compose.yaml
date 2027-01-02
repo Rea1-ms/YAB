@@ -9,7 +9,7 @@ services:
     ports:
       - "${YAB_WEBUI_BIND:-127.0.0.1}:${YAB_WEBUI_PORT:-22267}:22267"
     environment:
-      BAAS_WEBUI_TOKEN: ${BAAS_WEBUI_TOKEN:?请先设置网页访问密码}
+      YAB_WEBUI_TOKEN: ${YAB_WEBUI_TOKEN:?请先设置网页访问密码}
       TZ: ${TZ:-Asia/Shanghai}
     extra_hosts:
       - "host.docker.internal:host-gateway"

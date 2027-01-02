@@ -1,6 +1,6 @@
-"""Total Assault automation using BAAS native co_detect, templates, rgb_feature, and OCR.
+"""Total Assault automation using YAB native co_detect, templates, rgb_feature, and OCR.
 
-Set BAAS_TA_PRACTICE_ONLY=1 to run battles in practice mode (zero tickets spent, no climbing/sweeping).
+Set YAB_TA_PRACTICE_ONLY=1 to run battles in practice mode (zero tickets spent, no climbing/sweeping).
 """
 from collections import Counter
 from datetime import timedelta
@@ -25,7 +25,7 @@ from core.season_schedule import (
 )
 from module.battle import set_acc_and_auto
 
-PRACTICE_ONLY = os.environ.get("BAAS_TA_PRACTICE_ONLY") == "1"
+PRACTICE_ONLY = os.environ.get("YAB_TA_PRACTICE_ONLY") == "1"
 
 # Bright yellow active button and dark-olive locked-card enter button RGB bounds (1280x720 lossless).
 _YELLOW_BTN_RGB = (235, 255, 215, 255, 40, 115)

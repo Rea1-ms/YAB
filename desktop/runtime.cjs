@@ -98,7 +98,7 @@ function writableDirectory(directory) {
 
 function desktopLocations({ installRoot, appData, localAppData, bundled, installed, env = process.env,
   readSid = windowsAccountSid }) {
-  const legacyData = desktopDataPath(appData, env.BAAS_DESKTOP_DATA);
+  const legacyData = desktopDataPath(appData, env.YAB_DESKTOP_DATA);
   const adjacentConfig = path.join(installRoot, 'config');
   const configOverride = env.YAB_CONFIG_DIR ? path.resolve(env.YAB_CONFIG_DIR) : '';
   if (!bundled) return { userData: legacyData, configRoot: configOverride || adjacentConfig };
@@ -120,7 +120,7 @@ function desktopLocations({ installRoot, appData, localAppData, bundled, install
     return adjacentAllowed && !existsSync(path.join(fallback, initializedFile)) && writableDirectory(adjacent)
       ? adjacent : fallback;
   };
-  const userData = env.BAAS_DESKTOP_DATA ? legacyData : chooseDirectory(adjacentData, 'data', 'desktop-runtime.json');
+  const userData = env.YAB_DESKTOP_DATA ? legacyData : chooseDirectory(adjacentData, 'data', 'desktop-runtime.json');
   const configRoot = configOverride || chooseDirectory(adjacentConfig, 'config', '.desktop-layout.json');
   return { userData, configRoot, adjacentAllowed, adjacentConfig, legacyData };
 }

@@ -425,14 +425,14 @@ class PluginManager:
     async def _compute(self, job: dict, package: dict, action: dict, inputs: dict, settings: dict) -> Any:
         request = json_size({"entrypoint": action["entrypoint"], "input": inputs,
                              "context": {"api_version": 1, "plugin_id": job["plugin_id"], "config_id": job["config_id"], "settings": settings}}, 131072)
-        if os.getenv("BAAS_ANDROID", "").lower() in {"1", "true", "yes", "on"}:
+        if os.getenv("YAB_ANDROID", "").lower() in {"1", "true", "yes", "on"}:
             from .android import AndroidWorkerPool
 
             if self._android_workers is None:
                 self._android_workers = AndroidWorkerPool()
             content = await self._android_workers.run(job["id"], package["directory"], request, self._processes)
             return self._worker_result(content)
-        # Keep OS essentials for supported Windows/Python installations, never BAAS secrets.
+        # Keep OS essentials for supported Windows/Python installations, never YAB secrets.
         environment = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL") if k in os.environ}
         launching = asyncio.create_task(asyncio.create_subprocess_exec(
             sys.executable, "-I", "-B", str(Path(__file__).with_name("worker.py")), str(package["directory"]),

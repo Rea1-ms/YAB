@@ -53,12 +53,12 @@ async function main() {
   const dirOnly = process.argv.includes('--dir');
   if (systemUv && !lite) throw new Error('系统工具发行模式仅适用于轻量包');
   const variant = lite ? (systemUv ? 'lite-system' : 'lite') : 'offline';
-  const python = process.env.BAAS_PYTHON || path.join(root, '.venv', 'Scripts', 'python.exe');
+  const python = process.env.YAB_PYTHON || path.join(root, '.venv', 'Scripts', 'python.exe');
   if (!fs.existsSync(python)) throw new Error('请先在仓库根准备 Python 3.11 的 .venv 环境');
-  const uv = process.env.BAAS_UV || 'uv';
+  const uv = process.env.YAB_UV || 'uv';
   const uvPath = spawnSync(python, ['-c', 'import shutil,sys; print(shutil.which(sys.argv[1]) or sys.argv[1])', uv],
     { encoding: 'utf8', windowsHide: true }).stdout?.trim();
-  if (!uvPath || !fs.existsSync(uvPath)) throw new Error('请先安装 uv（环境管理工具），或设置 BAAS_UV 指向其可执行文件');
+  if (!uvPath || !fs.existsSync(uvPath)) throw new Error('请先安装 uv（环境管理工具），或设置 YAB_UV 指向其可执行文件');
   const id = new Date().toISOString().replace(/[:.]/g, '-') + '-' + process.pid + '-' + variant;
   const ciCommit = process.env.YAB_CI_RELEASE_COMMIT;
   if (ciCommit && (!/^[a-f0-9]{40}$/.test(ciCommit) || dirOnly)) {
@@ -74,9 +74,9 @@ async function main() {
   if (fs.realpathSync(staging) !== staging) throw new Error(`构建临时目录指向其他位置：${staging}`);
   const stage = fs.mkdtempSync(path.join(staging, 'package-'));
   console.log(`构建临时目录：${stage}`);
-  process.env.BAAS_BACKEND_DIR = backend;
-  process.env.BAAS_APPLICATION_DIR = application;
-  process.env.BAAS_RELEASE_DIR = stage;
+  process.env.YAB_BACKEND_DIR = backend;
+  process.env.YAB_APPLICATION_DIR = application;
+  process.env.YAB_RELEASE_DIR = stage;
   process.env.YAB_BUILD_VARIANT = variant;
   // Pass the filename: loading the same cached object twice makes the builder
   // mutate its own publish array while merging configuration.

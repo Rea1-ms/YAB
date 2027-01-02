@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         ## 功能改进建议
-        感谢您使用BAAS脚本并提出改进建议！请详细描述您的需求，帮助我们更好地优化功能。
+        感谢您使用YAB脚本并提出改进建议！请详细描述您的需求，帮助我们更好地优化功能。
 
   - type: textarea
     id: current_issue

@@ -58,7 +58,7 @@ webTest(__filename, 'config-navigation', async ({
   await open('#/missing/home');
   await until('location.hash === "#/second/home"');
 
-  await run('localStorage.setItem("baas.lastConfigDir", "missing")');
+  await run('localStorage.setItem("yab.lastConfigDir", "missing")');
   await open();
   await until('location.hash === "#/account/home" && document.querySelector(".cfg-block select")?.value === "account"');
   assert.deepEqual(await profileFiles(), before);
@@ -393,7 +393,7 @@ webTest(__filename, 'plugin-notices-and-history', async ({
   await open();
   await until('location.hash === "#/account/home" && !!document.querySelector(".run-toggle")');
   const pluginDot = `document.querySelector('.nav a[href="#/account/plugins"].attention')`;
-  const plugin = 'baas.inventory-calculator';
+  const plugin = 'yab.inventory-calculator';
   const external = 'fixture.calculator';
   const pluginDir = path.join(scratch, 'plugins', external);
   await fs.mkdir(pluginDir, { recursive: true });

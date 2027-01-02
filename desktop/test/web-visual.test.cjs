@@ -581,12 +581,12 @@ layoutTest('settings-config-and-language-layout', async ({
   await key('ArrowDown', 40);
   await until('document.activeElement?.textContent.trim() === "English"');
   await key('Enter', 13);
-  await until('localStorage.getItem("baas.lang") === "en_US" && document.activeElement?.getAttribute("aria-label") === "UI language"');
+  await until('localStorage.getItem("yab.lang") === "en_US" && document.activeElement?.getAttribute("aria-label") === "UI language"');
   await key('Enter', 13);
   await until('document.activeElement?.matches(".language-menu [aria-checked=true]")');
   await key('ArrowUp', 38);
   await key('Enter', 13);
-  await until('localStorage.getItem("baas.lang") === "zh_CN"');
+  await until('localStorage.getItem("yab.lang") === "zh_CN"');
 });
 
 webTest(__filename, 'calendar-settings-and-update', async ({

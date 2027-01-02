@@ -60,7 +60,7 @@ export const SECTIONS: Section[] = [
     title: '脚本相关',
     fields: [
       { key: 'screenshot_interval', label: '截图间隔', kind: 'text', hint: '请填写您的截图间隔' },
-      { key: 'autostart', label: '启动Baas后直接运行', kind: 'switch' },
+      { key: 'autostart', label: '启动YAB后直接运行', kind: 'switch' },
       { key: 'then', label: '完成后', kind: 'select', optKey: 'then_options' },
       {
         key: 'screenshot_method',
@@ -82,7 +82,7 @@ export const SECTIONS: Section[] = [
     title: '模拟器启动设置',
     hint: '这部分只用于自动打开本机模拟器。使用真机或 redroid（容器安卓设备）时保持关闭，无需填写模拟器路径。',
     fields: [
-      { key: 'open_emulator_stat', label: '启动Baas时打开模拟器', kind: 'switch' },
+      { key: 'open_emulator_stat', label: '启动YAB时打开模拟器', kind: 'switch' },
       { key: 'emulator_wait_time', label: '等待时间（秒）', kind: 'text' },
       { key: 'emulatorIsMultiInstance', label: '模拟器多开', kind: 'switch' },
       {

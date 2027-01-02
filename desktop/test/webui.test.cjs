@@ -15,10 +15,10 @@ test('desktop shares saved listener settings and validates environment overrides
   assert.deepEqual(readWebSettings(root, config, {}), { host: '127.0.0.1', port: 22267 });
   await fs.writeFile(path.join(config, 'webui.json'), JSON.stringify({ host: '::1', port: 23456 }));
   assert.deepEqual(readWebSettings(root, config, {}), { host: '::1', port: 23456 });
-  assert.deepEqual(readWebSettings(root, null, { YAB_CONFIG_DIR: config, BAAS_DESKTOP_PORT: '23457' }),
+  assert.deepEqual(readWebSettings(root, null, { YAB_CONFIG_DIR: config, YAB_DESKTOP_PORT: '23457' }),
     { host: '::1', port: 23457 });
   for (const override of ['0', '-1', '65536', '3.5', '23456oops']) {
-    assert.throws(() => readWebSettings(root, config, { BAAS_DESKTOP_PORT: override }), /BAAS_DESKTOP_PORT/);
+    assert.throws(() => readWebSettings(root, config, { YAB_DESKTOP_PORT: override }), /YAB_DESKTOP_PORT/);
   }
   for (const settings of [null, [], { host: 1, port: 2 }, { host: 'invalid', port: 2 },
     { host: '::1', port: true }, { host: '::1', port: 0 }, { host: '::1', port: '22267' }]) {

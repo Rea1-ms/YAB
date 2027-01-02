@@ -18,7 +18,7 @@ REM Install required packages
 pip install -r requirements.installer.txt
 
 REM Build the executable file using PyInstaller
-pyinstaller -i ./logo.ico --name BlueArchiveAutoScript -F --paths=. installer.py
+pyinstaller -i ./logo.ico --name YAB -F --paths=. installer.py
 
 REM Move the generated file out of the temporary directory
 move .\dist\* .\
@@ -27,4 +27,4 @@ REM Remove the temporary directory and build files
 rmdir /s /q %TEMP_FOLDER%
 rmdir /s /q %TEMP_BUILD%
 rmdir /s /q %TEMP_GENERATION%
-del BlueArchiveAutoScript.spec
+del YAB.spec

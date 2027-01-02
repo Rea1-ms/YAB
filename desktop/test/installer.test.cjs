@@ -463,6 +463,9 @@ test('generated uninstall cleanup includes the icon and retries only packaged em
       const fromBuilder = createRequire(createRequire(require.resolve('electron-builder')).resolve('app-builder-lib'));
       const asar = fromBuilder('@electron/asar');
       const config = require(process.argv[1]);
+      const assert = require('node:assert/strict');
+      assert.equal(config.appId, 'org.yab.desktop');
+      assert.equal(config.nsis.guid, 'd6dae25f-4978-5a7f-b84f-f6ee29f66a09');
       const input = path.join(process.argv[2], '..', 'asar-input');
       await fs.mkdir(input, { recursive: true });
       for (const name of ['main.js', 'preload.js', 'updater.cjs', 'update-config.cjs']) {
@@ -475,7 +478,7 @@ test('generated uninstall cleanup includes the icon and retries only packaged em
       config.afterPack({ appOutDir: process.argv[2] });
     })().catch(error => { console.error(error); process.exitCode = 1; });`,
     path.resolve(__dirname, '../electron-builder.cjs'), appOutDir], {
-    env: { ...process.env, BAAS_BACKEND_DIR: backend, BAAS_RELEASE_DIR: release },
+    env: { ...process.env, YAB_BACKEND_DIR: backend, YAB_RELEASE_DIR: release },
   });
   const generated = await fs.readFile(path.join(release, 'installer-generated.nsh'), 'utf8');
   // Execute the actual generated cleanup macro with deletion replaced by logs.

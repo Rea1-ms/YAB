@@ -17,7 +17,7 @@ print(
      █                                                           █
      █===========================================================█
      █                                                           █
-     █            Welcome to BlueArchive Auto Script!            █
+     █            Welcome to YAB!            █
      █                欢迎使用蔚蓝档案自动脚本！                 █
      █           　   ブルアカオートへようこそ！               　█
      █          블루 아카이브 자동 스크립트 환영합니다!          █
@@ -72,8 +72,8 @@ os.environ["PDM_IGNORE_ACTIVE_VENV"] = "1"
 
 DEFAULT_SETTINGS = {
     "General": {
-        "current_BAAS_version": "",
-        "current_BAAS_Cpp_version": "",
+        "current_YAB_version": "",
+        "current_YAB_Cpp_version": "",
         "get_remote_sha_method": "",
         "dev": False,
         "refresh": False,
@@ -106,7 +106,7 @@ DEFAULT_SETTINGS = {
         "GET_PYTHON_URL": "https://gitee.com/pur1fy/blue_archive_auto_script_assets/raw/master/python-3.9.13-embed-amd64.zip",
     },
     "Paths": {
-        "BAAS_ROOT_PATH": "",
+        "YAB_ROOT_PATH": "",
         "TMP_PATH": "tmp",
         "TOOL_KIT_PATH": "toolkit",
     },
@@ -256,7 +256,7 @@ else:
     BASE_PATH = Path(__file__).resolve().parent
 
 if __system__ == "Linux":
-    BASE_PATH = Path("~").expanduser() / ".baas"
+    BASE_PATH = Path("~").expanduser() / ".yab"
 
 if not os.path.exists(BASE_PATH):
     os.makedirs(BASE_PATH)
@@ -303,13 +303,13 @@ G = eDict(config.get("General"))
 U = eDict(config.get("URLs"))
 P = eDict(config.get("Paths"))
 
-BAAS_ROOT_PATH = Path(P.BAAS_ROOT_PATH).resolve() if P.BAAS_ROOT_PATH else "" or BASE_PATH
+YAB_ROOT_PATH = Path(P.YAB_ROOT_PATH).resolve() if P.YAB_ROOT_PATH else "" or BASE_PATH
 G.runtime_path = G.runtime_path.replace("\\", "/")
-P.TMP_PATH = BAAS_ROOT_PATH / Path(P.TMP_PATH)
-P.TOOL_KIT_PATH = BAAS_ROOT_PATH / Path(P.TOOL_KIT_PATH)
+P.TMP_PATH = YAB_ROOT_PATH / Path(P.TMP_PATH)
+P.TOOL_KIT_PATH = YAB_ROOT_PATH / Path(P.TOOL_KIT_PATH)
 
-if P.BAAS_ROOT_PATH and not os.path.exists(P.BAAS_ROOT_PATH):
-    os.makedirs(P.BAAS_ROOT_PATH)
+if P.YAB_ROOT_PATH and not os.path.exists(P.YAB_ROOT_PATH):
+    os.makedirs(P.YAB_ROOT_PATH)
 if not os.path.exists(P.TMP_PATH):
     os.makedirs(P.TMP_PATH)
 if not os.path.exists(P.TOOL_KIT_PATH):
@@ -326,7 +326,7 @@ logger.add(
 )
 
 logger.add(
-    BAAS_ROOT_PATH / "log" / "installer.log",
+    YAB_ROOT_PATH / "log" / "installer.log",
     format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
     level="INFO",
 )
@@ -334,10 +334,10 @@ logger.add(
 spinner = Halo()
 
 # ==================== Welcome Message ====================
-logger.info("Blue Archive Auto Script Launcher & Installer")
+logger.info("YAB Launcher & Installer")
 logger.info("GitHub Repo: https://github.com/pur1fying/blue_archive_auto_script")
 logger.info("Official QQ Group: 658302636")
-logger.info("Current BAAS Path: " + str(BAAS_ROOT_PATH))
+logger.info("Current YAB Path: " + str(YAB_ROOT_PATH))
 
 
 def check_python_installation():
@@ -404,28 +404,28 @@ def install_package():
 
             # If Linux, don't create a virtual environment
             if __system__ == "Linux":
-                mgr_path = BAAS_ROOT_PATH / ".env/bin/pdm"
+                mgr_path = YAB_ROOT_PATH / ".env/bin/pdm"
                 if G.package_manager == "pip":
-                    mgr_path = BAAS_ROOT_PATH / ".env/bin/pip"
-                    Utils.sudo(f"chown -R $(whoami) {BAAS_ROOT_PATH}", G.linux_pwd)
+                    mgr_path = YAB_ROOT_PATH / ".env/bin/pip"
+                    Utils.sudo(f"chown -R $(whoami) {YAB_ROOT_PATH}", G.linux_pwd)
                     try_sources(
                         mgr_path,
                         [
                             "install",
                             "-r",
-                            BAAS_ROOT_PATH / "requirements-linux.txt",
+                            YAB_ROOT_PATH / "requirements-linux.txt",
                             "--no-warn-script-location",
                         ],
                     )
                 else:
-                    try_sources(mgr_path, ["install", "-p", BAAS_ROOT_PATH])
+                    try_sources(mgr_path, ["install", "-p", YAB_ROOT_PATH])
                 return
 
-            python_exec_file = BAAS_ROOT_PATH / ".env/python.exe"
+            python_exec_file = YAB_ROOT_PATH / ".env/python.exe"
             env_pip_exec = [str(python_exec_file), '-m', 'pip']
 
             if (
-                    not os.path.exists(BAAS_ROOT_PATH / ".venv")
+                    not os.path.exists(YAB_ROOT_PATH / ".venv")
                     and G.package_manager == "pip"
             ):
                 # Install virtualenv package
@@ -440,11 +440,11 @@ def install_package():
                         str(python_exec_file),
                         "-m",
                         "virtualenv",
-                        BAAS_ROOT_PATH / ".venv",
+                        YAB_ROOT_PATH / ".venv",
                     ],
                     check=True,
                 )
-            env_pip_exec[0] = BAAS_ROOT_PATH / ".venv/Scripts/python.exe"
+            env_pip_exec[0] = YAB_ROOT_PATH / ".venv/Scripts/python.exe"
 
         if not env_pip_exec:
             env_python_exec = G.runtime_path
@@ -455,7 +455,7 @@ def install_package():
             [
                 "install",
                 "-r",
-                str(BAAS_ROOT_PATH / "requirements.txt"),
+                str(YAB_ROOT_PATH / "requirements.txt"),
                 "--no-warn-script-location",
             ],
         )
@@ -470,33 +470,33 @@ def install_package():
 def check_pth():
     if __system__ == "Linux":
         return
-    if os.path.exists(BAAS_ROOT_PATH / ".venv"):
+    if os.path.exists(YAB_ROOT_PATH / ".venv"):
         return
     logger.info("Checking pth file...")
     read_file = []
-    with open(BAAS_ROOT_PATH / ".env/python39._pth", "r", encoding="utf-8") as f:
+    with open(YAB_ROOT_PATH / ".env/python39._pth", "r", encoding="utf-8") as f:
         lines = f.readlines()
         for line in lines:
             if line.startswith("#import site"):
                 line = line.replace("#", "")
             read_file.append(line)
-    with open(BAAS_ROOT_PATH / ".env/python39._pth", "w", encoding="utf-8") as f:
+    with open(YAB_ROOT_PATH / ".env/python39._pth", "w", encoding="utf-8") as f:
         f.writelines(read_file)
 
 
 def start_app():
     if G.runtime_path == "default":
         _path = (
-            BAAS_ROOT_PATH / ".venv/Scripts/pythonw.exe"
+            YAB_ROOT_PATH / ".venv/Scripts/pythonw.exe"
             if __system__ == "Windows"
             else (
-                BAAS_ROOT_PATH / ".venv/bin/python3"
+                YAB_ROOT_PATH / ".venv/bin/python3"
                 if G.package_manager == "pdm"
-                else BAAS_ROOT_PATH / ".env/bin/python3"
+                else YAB_ROOT_PATH / ".env/bin/python3"
             )
         )
         _path = (
-            BAAS_ROOT_PATH / ".venv/Scripts/python"
+            YAB_ROOT_PATH / ".venv/Scripts/python"
             if G.debug and __system__ == "Windows"
             else _path
         )
@@ -505,15 +505,15 @@ def start_app():
 
     if __system__ == "Linux":
         proc = subprocess.run(
-            [_path, str(BAAS_ROOT_PATH / "webui.py"), "--open"],  # 直接用列表传递命令
-            cwd=BAAS_ROOT_PATH,  # 先 cd 到 BAAS_ROOT_PATH
+            [_path, str(YAB_ROOT_PATH / "webui.py"), "--open"],  # 直接用列表传递命令
+            cwd=YAB_ROOT_PATH,  # 先 cd 到 YAB_ROOT_PATH
             env=__env__  # 传递修改后的环境变量
         )
         return proc.returncode
     else:
         proc = subprocess.Popen(
-            [_path, str(BAAS_ROOT_PATH / "webui.py"), "--open"],  # 直接用列表传递命令
-            cwd=BAAS_ROOT_PATH,  # 先 cd 到 BAAS_ROOT_PATH
+            [_path, str(YAB_ROOT_PATH / "webui.py"), "--open"],  # 直接用列表传递命令
+            cwd=YAB_ROOT_PATH,  # 先 cd 到 YAB_ROOT_PATH
             env=__env__,  # 传递修改后的环境变量
         )
     logger.info(f"Started process with PID: {proc.pid}")
@@ -523,7 +523,7 @@ def start_app():
 def run_app():
     logger.info("Start to run the app...")
     try:  # record pid
-        with open(BAAS_ROOT_PATH / "pid", "a+") as f:
+        with open(YAB_ROOT_PATH / "pid", "a+") as f:
             f.seek(0)
             try:
                 last_pid = int(f.read())
@@ -533,18 +533,18 @@ def run_app():
                 if not G.force_launch:
                     logger.info(
                         "App already started. Killing."
-                    )  # close existing BAAS
+                    )  # close existing YAB
                     p = psutil.Process(last_pid)
                     try:
                         p.terminate()
                     except:
                         os.system(f"taskkill /f /pid {last_pid}")
                 else:
-                    with open(BAAS_ROOT_PATH / "pid", "w+") as _f:
+                    with open(YAB_ROOT_PATH / "pid", "w+") as _f:
                         _f.write(str(start_app()))
                     logger.success("Start app success.")
             f.close()
-            with open(BAAS_ROOT_PATH / "pid", "w+") as _f:
+            with open(YAB_ROOT_PATH / "pid", "w+") as _f:
                 _f.write(str(start_app()))
                 logger.success("Start app success.")
                 _f.close()
@@ -562,8 +562,8 @@ def run_app():
             def create_executable():
                 PyInstaller.__main__.run(
                     [
-                        str(BAAS_ROOT_PATH / "installer.py"),
-                        "--name=BlueArchiveAutoScript",
+                        str(YAB_ROOT_PATH / "installer.py"),
+                        "--name=YAB",
                         "--onefile",
                         "--icon=assets/logo.ico",
                         "--noconfirm",
@@ -572,22 +572,22 @@ def run_app():
                     ]
                 )
 
-            if os.path.exists(BAAS_ROOT_PATH / "backup.exe") and not os.path.exists(
-                    BAAS_ROOT_PATH / "no_build"
+            if os.path.exists(YAB_ROOT_PATH / "backup.exe") and not os.path.exists(
+                    YAB_ROOT_PATH / "no_build"
             ):
                 create_executable()
                 logger.info("try to remove the backup executable file.")
                 try:
-                    os.remove(BAAS_ROOT_PATH / "backup.exe")
+                    os.remove(YAB_ROOT_PATH / "backup.exe")
                 except:
                     logger.info("remove backup.exe failed.")
                 else:
                     logger.info("remove finished.")
-                os.rename("BlueArchiveAutoScript.exe", "backup.exe")
-                shutil.copy("dist/BlueArchiveAutoScript.exe", ".")
+                os.rename("YAB.exe", "backup.exe")
+                shutil.copy("dist/YAB.exe", ".")
         except:
             logger.warning(
-                "Build new BAAS launcher failed, Please check the Python Environment"
+                "Build new YAB launcher failed, Please check the Python Environment"
             )
             error_tackle()
 
@@ -616,26 +616,26 @@ def check_requirements():
 
 def check_pdm():
     raise NotImplementedError("PDM currently not supported.")
-    # if os.path.exists(BAAS_ROOT_PATH / ".venv"):
+    # if os.path.exists(YAB_ROOT_PATH / ".venv"):
     #     logger.info("Already installed pdm.")
     #     return
     #
     # logger.info("Checking pdm installation...")
     # if __system__ == "Linux":
-    #     if os.path.exists(BAAS_ROOT_PATH / ".env/bin/pdm"):
+    #     if os.path.exists(YAB_ROOT_PATH / ".env/bin/pdm"):
     #         return
-    #     subprocess.run([BAAS_ROOT_PATH / ".env/bin/pip3", "install", "pdm"], check=True)
+    #     subprocess.run([YAB_ROOT_PATH / ".env/bin/pip3", "install", "pdm"], check=True)
     #     return
     #
     # assert __system__ == "Windows"
-    # if not os.path.exists(BAAS_ROOT_PATH / ".env/Scripts/pip.exe"):
+    # if not os.path.exists(YAB_ROOT_PATH / ".env/Scripts/pip.exe"):
     #     logger.warning("Pip is not installed, trying to install pip...")
     #     filepath = Utils.download_file(U.GET_PIP_URL, P.TMP_PATH)
-    #     subprocess.run([BAAS_ROOT_PATH / ".env/python.exe", filepath])
+    #     subprocess.run([YAB_ROOT_PATH / ".env/python.exe", filepath])
     #
-    # if not os.path.exists(BAAS_ROOT_PATH / ".env/Scripts/pdm.exe"):
+    # if not os.path.exists(YAB_ROOT_PATH / ".env/Scripts/pdm.exe"):
     #     logger.warning("Pdm is not installed, trying to install pdm...")
-    #     subprocess.run([BAAS_ROOT_PATH / ".env/Scripts/pip.exe", "install", "pdm"])
+    #     subprocess.run([YAB_ROOT_PATH / ".env/Scripts/pip.exe", "install", "pdm"])
 
 
 def check_pip():
@@ -644,35 +644,35 @@ def check_pip():
         return
 
     assert __system__ == "Windows"
-    if not os.path.exists(BAAS_ROOT_PATH / ".env/Scripts/pip.exe"):
+    if not os.path.exists(YAB_ROOT_PATH / ".env/Scripts/pip.exe"):
         logger.warning("Pip is not installed, trying to install pip...")
         filepath = Utils.download_file(U.GET_PIP_URL, P.TMP_PATH)
-        subprocess.run([BAAS_ROOT_PATH / ".env/python.exe", filepath])
+        subprocess.run([YAB_ROOT_PATH / ".env/python.exe", filepath])
 
 
 def check_python():
     logger.info("Checking python installation...")
-    if os.path.exists(BAAS_ROOT_PATH / ".venv"):
+    if os.path.exists(YAB_ROOT_PATH / ".venv"):
         return
     # Platform-specific Python installation check
     _path = ""
     if __system__ == "Windows":
-        _path = BAAS_ROOT_PATH / ".env/python.exe"
+        _path = YAB_ROOT_PATH / ".env/python.exe"
     elif __system__ == "Linux":
-        _path = BAAS_ROOT_PATH / ".env/bin/python3"
+        _path = YAB_ROOT_PATH / ".env/bin/python3"
 
     if not os.path.exists(_path):
         logger.info("Python environment is not installed, trying to install python...")
         if __system__ == "Windows":
             filepath = Utils.download_file(U.GET_PYTHON_URL, P.TMP_PATH)
-            Utils.unzip_file(filepath, BAAS_ROOT_PATH / ".env")
+            Utils.unzip_file(filepath, YAB_ROOT_PATH / ".env")
             os.remove(filepath)
         elif __system__ == "Linux":
             # For Ubuntu, other Linux distributions may need to be modified
             Utils.sudo("add-apt-repository ppa:deadsnakes/ppa", G.linux_pwd)
             Utils.sudo("apt update", G.linux_pwd)
             Utils.sudo("apt-get install python3.9-venv -y", G.linux_pwd)
-            Utils.sudo(f"python3.9 -m venv {BAAS_ROOT_PATH / '.env'}", G.linux_pwd)
+            Utils.sudo(f"python3.9 -m venv {YAB_ROOT_PATH / '.env'}", G.linux_pwd)
 
 
 def check_upx():
@@ -686,11 +686,11 @@ def check_upx():
 def check_env_patch():
     if __system__ == "Linux":
         return
-    if os.path.exists(BAAS_ROOT_PATH / ".env/Lib/site-packages/Polygon"):
+    if os.path.exists(YAB_ROOT_PATH / ".env/Lib/site-packages/Polygon"):
         return
     logger.info("Downloading env patch...")
     filepath = Utils.download_file(U.GET_ENV_PATCH_URL, P.TMP_PATH)
-    Utils.unzip_file(filepath, BAAS_ROOT_PATH / ".env")
+    Utils.unzip_file(filepath, YAB_ROOT_PATH / ".env")
 
 
 def fix_exe_shebangs(search_dir=".venv\\Scripts"):
@@ -804,14 +804,14 @@ def repair_broken_git_repo():
     gc.collect()
 
     # Remove the existing .git directory
-    git_dir = BAAS_ROOT_PATH / ".git"
+    git_dir = YAB_ROOT_PATH / ".git"
     if git_dir.exists():
         logger.info("Removing broken Git repository...")
         shutil.rmtree(git_dir, ignore_errors=True)
 
     logger.warning("Attempting to repair invalid Git repo...")
 
-    temp_clone_path = BAAS_ROOT_PATH / "temp_clone"
+    temp_clone_path = YAB_ROOT_PATH / "temp_clone"
 
     # Remove any existing temp_clone directory
     if temp_clone_path.exists():
@@ -828,7 +828,7 @@ def repair_broken_git_repo():
 
     # Move the cloned repository to the desired location
     for item in temp_clone_path.iterdir():
-        dst = BAAS_ROOT_PATH / item.name
+        dst = YAB_ROOT_PATH / item.name
         if dst.exists():
             if dst.is_dir():
                 shutil.rmtree(dst, ignore_errors=True)
@@ -842,11 +842,11 @@ def repair_broken_git_repo():
 
 def git_install_baas():
     logger.info("+--------------------------------+")
-    logger.info("|       GIT INSTALL BAAS         |")
+    logger.info("|       GIT INSTALL YAB         |")
     logger.info("+--------------------------------+")
     logger.info("Cloning the repository...")
     logger.info("Repo URL : " + U.REPO_URL_HTTP)
-    temp_clone_path = BAAS_ROOT_PATH / "temp_clone"
+    temp_clone_path = YAB_ROOT_PATH / "temp_clone"
 
     if temp_clone_path.exists():
         logger.info("Removing temp_clone directory...")
@@ -864,7 +864,7 @@ def git_install_baas():
     gc.collect()
 
     # Move the cloned repository to the desired location
-    Utils.copy_directory_structure(temp_clone_path, BAAS_ROOT_PATH)
+    Utils.copy_directory_structure(temp_clone_path, YAB_ROOT_PATH)
 
     # Remove temporary clone directory
     shutil.rmtree(str(temp_clone_path), ignore_errors=False, onerror=Utils.on_rm_error)
@@ -941,10 +941,10 @@ def git_update_baas():
     global remote_sha
     global repo
     logger.info("+--------------------------------+")
-    logger.info("|        GIT UPDATE BAAS         |")
+    logger.info("|        GIT UPDATE YAB         |")
     logger.info("+--------------------------------+")
     try:
-        repo = Repository(str(BAAS_ROOT_PATH))
+        repo = Repository(str(YAB_ROOT_PATH))
         check_repo_url(repo)
         refresh_required = G.refresh
         if refresh_required:
@@ -984,13 +984,13 @@ def git_update_baas():
 
 def dynamic_update_installer():
     # Define paths for the installer and Python interpreter
-    installer_path = BAAS_ROOT_PATH / "deploy/installer/installer.py"
+    installer_path = YAB_ROOT_PATH / "deploy/installer/installer.py"
 
     # Use platform-independent way to determine Python executable
     if __system__ == "Windows":
-        python_path = BAAS_ROOT_PATH / ".venv/Scripts/python.exe"
+        python_path = YAB_ROOT_PATH / ".venv/Scripts/python.exe"
     else:  # Linux/Unix
-        python_path = BAAS_ROOT_PATH / ".env/bin/python"
+        python_path = YAB_ROOT_PATH / ".env/bin/python"
 
     # Prepare the command arguments
     launch_exec_args = sys.argv.copy()
@@ -1051,10 +1051,10 @@ def get_update_type():
     global local_sha
     global remote_sha
     global update_type
-    local_sha = G.current_BAAS_version
+    local_sha = G.current_YAB_version
     if len(local_sha) == 0:
-        if os.path.exists(BAAS_ROOT_PATH / ".git"):
-            repo = Repository(str(BAAS_ROOT_PATH))
+        if os.path.exists(YAB_ROOT_PATH / ".git"):
+            repo = Repository(str(YAB_ROOT_PATH))
             # Get local SHA
             try:
                 local_sha = str(repo.head.target)
@@ -1064,7 +1064,7 @@ def get_update_type():
                 # repo = None
                 update_type = "full"
                 gc.collect()
-                shutil.rmtree(BAAS_ROOT_PATH / ".git")
+                shutil.rmtree(YAB_ROOT_PATH / ".git")
                 return
         else:
             # first install
@@ -1099,13 +1099,13 @@ def install_or_update_BAAS_repo_to_latest():
 def try_git_install_or_update():
     global repo
     global local_sha
-    if os.path.exists(BAAS_ROOT_PATH / ".git"):
+    if os.path.exists(YAB_ROOT_PATH / ".git"):
         git_update_baas()
     else:
         git_install_baas()
-        repo = Repository(str(BAAS_ROOT_PATH))
+        repo = Repository(str(YAB_ROOT_PATH))
         local_sha = str(repo.head.target)
-    config.set_and_save("General.current_BAAS_version", local_sha)
+    config.set_and_save("General.current_YAB_version", local_sha)
 
 if __name__ == "__main__":
     try:

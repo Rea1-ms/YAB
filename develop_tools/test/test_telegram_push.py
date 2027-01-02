@@ -10,7 +10,7 @@ from core import pushkit
 
 BOT_TOKEN = "123456:ABC-DEF_TELEGRAM_TEST_TOKEN"
 CHAT_ID = "987654321"
-DATA = {"title": "Baas Error", "desp": "something went wrong"}
+DATA = {"title": "YAB Error", "desp": "something went wrong"}
 
 
 class CapturingLogger:

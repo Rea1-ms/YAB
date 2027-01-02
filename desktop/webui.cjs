@@ -18,10 +18,10 @@ function readWebSettings(root, configRoot, env = process.env) {
       || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`网页服务设置不合法：${filename}`);
   }
-  const override = env.BAAS_DESKTOP_PORT?.trim();
+  const override = env.YAB_DESKTOP_PORT?.trim();
   if (override) {
     if (!/^\d+$/.test(override) || Number(override) < 1 || Number(override) > 65535) {
-      throw new Error('BAAS_DESKTOP_PORT 需要填写 1 至 65535 的整数');
+      throw new Error('YAB_DESKTOP_PORT 需要填写 1 至 65535 的整数');
     }
     settings.port = Number(override);
   }

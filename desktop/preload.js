@@ -37,7 +37,6 @@ const desktopInfo = {
   },
 };
 contextBridge.exposeInMainWorld('yabDesktop', desktopInfo);
-contextBridge.exposeInMainWorld('baasDesktop', desktopInfo); // Compatibility for existing integrations.
 
 // Only the local startup page receives this read-only bridge. The backend
 // webpage and embedded frames have no access to startup logs or local paths.

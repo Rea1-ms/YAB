@@ -311,10 +311,10 @@ export default {
     网页端口: 'Web port',
     '127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。':
       '127.0.0.1 allows local access only; 0.0.0.0 allows LAN access.',
-    '局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。':
-      'Set an access password using the BAAS_WEBUI_TOKEN environment variable before enabling LAN access.',
-    '当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
-      'BAAS_DESKTOP_PORT overrides the port. Remove that environment variable to use this setting.',
+    '局域网访问需要先通过 YAB_WEBUI_TOKEN 环境变量设置访问密码。':
+      'Set an access password using the YAB_WEBUI_TOKEN environment variable before enabling LAN access.',
+    '当前端口由 YAB_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
+      'YAB_DESKTOP_PORT overrides the port. Remove that environment variable to use this setting.',
     '设置已更改，重启应用后生效。': 'Settings changed. Restart the application to apply them.',
     '端口需要填写 1 至 65535 的整数': 'The port must be an integer from 1 to 65535.',
     '网页服务设置已保存，重启应用后生效':
@@ -449,7 +449,7 @@ export default {
     '通常为 5555，以设备实际配置为准': 'Usually 5555; refer to your device settings',
     '这部分只用于自动打开本机模拟器。使用真机或 redroid（容器安卓设备）时保持关闭，无需填写模拟器路径。':
       'This section only auto-launches a local emulator. Keep it off when using a real phone or redroid (containerized Android); no emulator path is needed.',
-    启动Baas时打开模拟器: 'Open the emulator when Baas starts',
+    启动YAB时打开模拟器: 'Open the emulator when YAB starts',
     '等待时间（秒）': 'Wait time (s)',
     模拟器多开: 'Multi-instance emulator',
     模拟器路径: 'Emulator path',
@@ -878,10 +878,10 @@ export default {
     网页端口: 'Webポート',
     '127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。':
       '127.0.0.1 はこのPCのみ、0.0.0.0 はLANからのアクセスを許可します。',
-    '局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。':
-      'LANアクセスを有効にする前に、環境変数 BAAS_WEBUI_TOKEN でパスワードを設定してください。',
-    '当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
-      'ポートは環境変数 BAAS_DESKTOP_PORT が優先されます。この設定を使うには環境変数を解除してください。',
+    '局域网访问需要先通过 YAB_WEBUI_TOKEN 环境变量设置访问密码。':
+      'LANアクセスを有効にする前に、環境変数 YAB_WEBUI_TOKEN でパスワードを設定してください。',
+    '当前端口由 YAB_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
+      'ポートは環境変数 YAB_DESKTOP_PORT が優先されます。この設定を使うには環境変数を解除してください。',
     '设置已更改，重启应用后生效。': '設定が変更されました。再起動後に反映されます。',
     '端口需要填写 1 至 65535 的整数': 'ポートには1から65535までの整数を入力してください。',
     '网页服务设置已保存，重启应用后生效': 'Web設定を保存しました。再起動後に反映されます。',
@@ -1016,7 +1016,7 @@ export default {
     '通常为 5555，以设备实际配置为准': '通常は 5555。デバイスの実際の設定に従ってください',
     '这部分只用于自动打开本机模拟器。使用真机或 redroid（容器安卓设备）时保持关闭，无需填写模拟器路径。':
       'このセクションはローカルのエミュレーターを自動起動するためのものです。実機や redroid（コンテナ Android）を使用する場合はオフのままにし、エミュレーターのパスを入力する必要はありません。',
-    启动Baas时打开模拟器: 'Baas 起動時にエミュレーターを開く',
+    启动YAB时打开模拟器: 'YAB 起動時にエミュレーターを開く',
     '等待时间（秒）': '待機時間（秒）',
     模拟器多开: 'エミュレーターのマルチ起動',
     模拟器路径: 'エミュレーターのパス',
@@ -1431,10 +1431,10 @@ export default {
     网页端口: '웹 포트',
     '127.0.0.1 仅允许本机访问；0.0.0.0 允许局域网访问。':
       '127.0.0.1은 이 PC만, 0.0.0.0은 LAN 접속을 허용합니다.',
-    '局域网访问需要先通过 BAAS_WEBUI_TOKEN 环境变量设置访问密码。':
-      'LAN 접속 전에 BAAS_WEBUI_TOKEN 환경 변수로 접속 비밀번호를 설정하세요.',
-    '当前端口由 BAAS_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
-      'BAAS_DESKTOP_PORT 환경 변수가 포트보다 우선합니다. 이 설정을 사용하려면 해당 환경 변수를 해제하세요.',
+    '局域网访问需要先通过 YAB_WEBUI_TOKEN 环境变量设置访问密码。':
+      'LAN 접속 전에 YAB_WEBUI_TOKEN 환경 변수로 접속 비밀번호를 설정하세요.',
+    '当前端口由 YAB_DESKTOP_PORT 环境变量覆盖，移除后才使用此设置。':
+      'YAB_DESKTOP_PORT 환경 변수가 포트보다 우선합니다. 이 설정을 사용하려면 해당 환경 변수를 해제하세요.',
     '设置已更改，重启应用后生效。': '설정이 변경되었습니다. 앱을 다시 시작하면 적용됩니다.',
     '端口需要填写 1 至 65535 的整数': '포트는 1부터 65535까지의 정수여야 합니다.',
     '网页服务设置已保存，重启应用后生效': '웹 설정을 저장했습니다. 앱을 다시 시작하면 적용됩니다.',
@@ -1570,7 +1570,7 @@ export default {
     '通常为 5555，以设备实际配置为准': '보통 5555이며 기기의 실제 설정에 따릅니다',
     '这部分只用于自动打开本机模拟器。使用真机或 redroid（容器安卓设备）时保持关闭，无需填写模拟器路径。':
       '이 섹션은 로컬 에뮬레이터 자동 실행에만 사용됩니다. 실제 기기 또는 redroid(컨테이너 Android) 사용 시에는 꺼 두고 에뮬레이터 경로를 입력할 필요가 없습니다.',
-    启动Baas时打开模拟器: 'Baas 시작 시 에뮬레이터 열기',
+    启动YAB时打开模拟器: 'YAB 시작 시 에뮬레이터 열기',
     '等待时间（秒）': '대기 시간(초)',
     模拟器多开: '에뮬레이터 멀티 인스턴스',
     模拟器路径: '에뮬레이터 경로',

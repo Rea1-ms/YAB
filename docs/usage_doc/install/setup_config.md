@@ -1,27 +1,27 @@
 # 安装配置
 ::: info
 阅读前你可能需要知道
-1. `BlueArchiveAutoScript.exe` 由 `installer.py` 生成, 每次更新时不会被覆盖, 但是`installer.py`如果有更新, 会被覆盖
+1. `YAB.exe` 由 `installer.py` 生成, 每次更新时不会被覆盖, 但是`installer.py`如果有更新, 会被覆盖
 :::
 ## 总览 (General)
-自 [Ver 1.2.0](https://github.com/pur1fying/blue_archive_auto_script/releases/tag/v1.2.0)版本后, **BAAS**新增了安装配置 `setup.toml` , 你可以修改参数来自定义**BAAS**的安和运行
+自 [Ver 1.2.0](https://github.com/pur1fying/blue_archive_auto_script/releases/tag/v1.2.0)版本后, **YAB**新增了安装配置 `setup.toml` , 你可以修改参数来自定义**YAB**的安和运行
 
 ## 安装步骤
 installer.py的运行步骤:
 1. 检查`python`安装
 2. 安装`pip`
-3. 克隆 / 更新`BAAS`的源码
+3. 克隆 / 更新`YAB`的源码
 4. 安装`requirements.txt`中的依赖
 5. 启动
 
 ## 参数说明
 
-### current_BAAS_version
+### current_YAB_version
 - **type**: `str`
-- **description** : 当前`BAAS`的版本号
+- **description** : 当前`YAB`的版本号
 - **note**: 一般不需要修改, 该值会在每次更新时自动更新
 
-### current_BAAS_Cpp_version
+### current_YAB_Cpp_version
 - **type**: `str`
 - **description** : 当前`BAAS_Cpp`的版本号
 - **note**: 一般不需要修改, 该值会在每次更新时自动更新
@@ -49,7 +49,7 @@ installer.py的运行步骤:
 
 ### force_launch
 - **type**: `bool`
-- **description** : 如果为 `false`, 则会关闭上一个已经启动的`BAAS`
+- **description** : 如果为 `false`, 则会关闭上一个已经启动的`YAB`
 
 ### internal_launch
 - **type**: `bool`
@@ -57,7 +57,7 @@ installer.py的运行步骤:
 
 ### no_build
 - **type**: `bool`
-- **description** : 如果为 `false`, 则会重新编译installer.py生成对应`BlueArchiveAutoScript.exe`
+- **description** : 如果为 `false`, 则会重新编译installer.py生成对应`YAB.exe`
 
 ### debug
 - **type**: `bool`
@@ -88,7 +88,7 @@ installer.py的运行步骤:
 :::
 ### REPO_URL_HTTP
 - **type**: `str`
-- **description** : 获取/更新`BAAS`源码的地址, 可选项如下
+- **description** : 获取/更新`YAB`源码的地址, 可选项如下
    1. `github`原始仓库, 可直连`github`用户可选
        ```shell
        https://github.com/pur1fying/blue_archive_auto_script.git
@@ -121,7 +121,7 @@ installer.py的运行步骤:
 - **type**: `str`
 - **description** : Python的下载地址
 
-### BAAS_ROOT_PATH
+### YAB_ROOT_PATH
 **type**: `str`
 **description**: 安装根目录, 一般不需要修改。 如需修改, 切记填写绝对路径
 
@@ -138,8 +138,8 @@ installer.py的运行步骤:
 ## 默认配置
 ```toml
 [General]
-current_BAAS_version = ""
-current_BAAS_Cpp_version = ""
+current_YAB_version = ""
+current_YAB_Cpp_version = ""
 get_remote_sha_method = ""
 dev = false
 refresh = false
@@ -172,7 +172,7 @@ GET_ENV_PATCH_URL = "https://gitee.com/kiramei/blue_archive_auto_script_assets/r
 GET_PYTHON_URL = "https://gitee.com/pur1fy/blue_archive_auto_script_assets/raw/master/python-3.9.13-embed-amd64.zip"
 
 [Paths]
-BAAS_ROOT_PATH = ""
+YAB_ROOT_PATH = ""
 TMP_PATH = "tmp"
 TOOL_KIT_PATH = "toolkit"
 ```

@@ -93,6 +93,20 @@
 !macroend
 
 !macro customInstall
+  ; electron-builder leaves unchanged shortcut paths untouched on upgrade.
+  !ifdef APP_ID
+    ${if} $keepShortcuts == "true"
+      ${if} $oldStartMenuLink == $newStartMenuLink
+      ${andIf} ${FileExists} "$newStartMenuLink"
+        WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+      ${endIf}
+      ${ifNot} ${isNoDesktopShortcut}
+      ${andIf} $oldDesktopLink == $newDesktopLink
+      ${andIf} ${FileExists} "$newDesktopLink"
+        WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+      ${endIf}
+    ${endIf}
+  !endif
   !ifmacrodef UAC_AsUser_Call
     !insertmacro yabPrepareInstallData
   !endif

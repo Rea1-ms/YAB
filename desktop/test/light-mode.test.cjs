@@ -24,7 +24,7 @@ test('close action defaults to asking and persists an explicit choice', async ()
 test('real windows release renderers and restore once while the service keeps running', { timeout: 90000 }, async t => {
   const scratch = await newTestDirectory('light-mode-ui-');
   const env = { ...process.env, PYTHONUTF8: '1', YAB_LIGHT_MODE_TEST_DATA: scratch };
-  for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'BAAS_WEBUI_TOKEN']) delete env[key];
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'YAB_CONFIG_DIR', 'YAB_DATA_DIR', 'YAB_WEBUI_TOKEN']) delete env[key];
   const controller = new AbortController();
   const backend = await serve(scratch, env, AbortSignal.any([t.signal, controller.signal]));
   t.after(async () => {

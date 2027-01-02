@@ -184,10 +184,10 @@ test('registered values at arbitrary boundaries and multiple auth continuations'
 test('combine registered ranges, field cutoffs and continuations at first receipt', async t => {
   const fs = require('node:fs'), path = require('node:path');
   const { redact } = require('../diagnostics.cjs');
-  const original = process.env.BAAS_WEBUI_TOKEN;
+  const original = process.env.YAB_WEBUI_TOKEN;
   t.after(() => {
-    if (original === undefined) delete process.env.BAAS_WEBUI_TOKEN;
-    else process.env.BAAS_WEBUI_TOKEN = original;
+    if (original === undefined) delete process.env.YAB_WEBUI_TOKEN;
+    else process.env.YAB_WEBUI_TOKEN = original;
   });
   const main = 'Lm6pqR7Q';
   const base = await require('./output.cjs').testDirectories([])('journal-');
@@ -195,7 +195,7 @@ test('combine registered ranges, field cutoffs and continuations at first receip
   for (const overlap of [1, 3, 6]) {
     const neighbor = main.slice(-overlap) + 'Bx93';
     for (const [first, second] of [[main, ''], [main, neighbor], [neighbor, main]]) {
-      process.env.BAAS_WEBUI_TOKEN = second;
+      process.env.YAB_WEBUI_TOKEN = second;
       const input = new PassThrough(), other = new PassThrough();
       const write = journal(base, first);
       const close = connectStream(input, m => { received.push(m); write(3, m, 'stderr'); }, first);

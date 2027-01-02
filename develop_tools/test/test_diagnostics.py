@@ -21,7 +21,7 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.root = new_test_directory(self, 'diagnostics-')
-        env = patch.dict(os.environ, YAB_DATA_DIR=str(self.root), BAAS_WEBUI_TOKEN='FAKE_MARK')
+        env = patch.dict(os.environ, YAB_DATA_DIR=str(self.root), YAB_WEBUI_TOKEN='FAKE_MARK')
         env.start()
         self.addCleanup(env.stop)
 
